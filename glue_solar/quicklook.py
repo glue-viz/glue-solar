@@ -567,15 +567,19 @@ class Coordinator(HubListener):
     def _pin(self, state):
         """
         Make a click the point, a detector pixel at every wavelength, its other free axes from the clicked viewer's
-        sliders; a click on a panel showing wavelength moves the maps, but the second (`_wing`), to it instead.
+        sliders; a click on a panel showing wavelength moves the maps, but the second (`_wing`), to it instead, and one
+        on an analysis's map is its raster's there, as the map has no wavelength.
         """
         data = state.reference_data
         spectral = describe.spectral_axes(data)
+        loaded = {other.uuid: other for other in self.data_collection}
+        made_from = [loaded.get(uuid) for uuid in getattr(data.coords, "follows", ())]
+        raster = next((d for d in made_from if describe.role(d) == "raster" and d.shape[:-1] == data.shape), None)
         # outside its quicklook, a DKIST point takes only its Stokes, repeat and measurement from the sliders and keeps
         # its clicked wavelength: its profile runs along the axes left, wavelength, raster step or time, where glue's
         # spanned them all
         held = set() if self.group in self._owners else _held_axes(data)
-        if not spectral and not held:
+        if not spectral and not held and raster is None:
             return  # a slit-jaw point is a detector pixel in every frame
         clicked = {axis for axis, s in enumerate(state.slices) if s.start is not None}
         candidates = [v for v in self._viewers_of(data) if _shown(v.state) == clicked]
@@ -599,7 +603,9 @@ class Coordinator(HubListener):
             for other in self._viewers_of(data):
                 if not _wing(other):
                     self._set_slices(other, wavelengths)
-            if slices != list(state.slices):
+            if raster is not None:
+                self.group.subset_state = PixelSubsetState(raster, [*slices, slice(None)])
+            elif slices != list(state.slices):
                 self.group.subset_state = PixelSubsetState(data, slices)
 
     def _link_points(self, state=None, groups=None):

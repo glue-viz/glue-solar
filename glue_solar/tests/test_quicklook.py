@@ -56,6 +56,7 @@ from glue_solar.quicklook import (
     QuicklookImageViewer,
     _curve,
     _PointCurves,
+    _PointWindow,
     _refit,
     _RegionNote,
     _viewers,
@@ -1082,6 +1083,28 @@ def test_a_pixel_click_moves_the_point_with_a_dataset_selected(bare_app, qtbot, 
     assert [s.start for s in point.subset_state.slices[:2]] == [1, 30]
     assert (mode.edit_subset, collection.subset_groups) == ([point], (point,))
     assert bare_app._layer_widget.selected_layers() == [point]
+
+
+def test_a_pixel_click_on_an_analysis_s_map_moves_the_point_to_its_step_slit_and_scan(bare_app, qtbot, scans):
+    # the map has no wavelength: the point stayed a selection on it, which emptied the Point window
+    for raster, scan in zip(scans, ([], [2])):
+        viewers = quicklook(bare_app, [raster])
+        collection, [point] = bare_app.data_collection, bare_app.session.edit_subset_mode.edit_subset
+        maps = analysis.dataset(raster, f"{raster.label} maps")
+        maps.add_component(np.zeros(raster.shape[:-1]), "map")
+        collection.append(maps)
+        viewer = analysis.view(collection, maps)
+        if scan:
+            viewer.state.slices = (*scan, 0, 0)
+        select_point(viewer, 1, 30)
+        assert point.subset_state.reference_data is raster
+        assert [s.start for s in point.subset_state.slices] == [*scan, 1, 30, None]
+        assert crosshair(viewers["map"]) == crosshair(viewer) == (1, 30)
+        assert [int(i) for i in viewers["spectrogram"].state.slices[:-2]] == [*scan, 1]
+        table = next(t for t in bare_app.findChildren(_PointWindow) if t.item(0, 0).text() == raster.label)
+        qtbot.waitUntil(lambda: "step 1, slit 30" in table.item(0, 1).text())
+        bare_app.session.command_stack.undo()
+        assert [s.start for s in point.subset_state.slices[-3:-1]] == [n // 2 for n in raster.shape[-3:-1]]
 
 
 def test_an_added_dataset_leaves_none_create_new_as_the_active_subset(bare_app, scans):
