@@ -128,7 +128,8 @@ def test_a_row_clicked_beside_its_box_loads_with_none_ticked(dialog, qtbot):
     row.setExpanded(True)
 
     def click(item):
-        QTest.mouseClick(tree.viewport(), Qt.LeftButton, pos=tree.visualItemRect(item).center())
+        shown = tree.visualItemRect(item).intersected(tree.viewport().rect())  # a wide font's text runs out of sight
+        QTest.mouseClick(tree.viewport(), Qt.LeftButton, pos=shown.center())
         assert item.checkState(0) == Qt.Unchecked
         return [name for _, _, name in dialog.selected()]
 

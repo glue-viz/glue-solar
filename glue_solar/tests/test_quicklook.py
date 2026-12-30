@@ -6366,9 +6366,19 @@ def with_windows(qtbot, viewers, *names):
     return viewers
 
 
+def skip_without_a_font(app):
+    """
+    Skip where Qt has no font, as its offscreen platform on Windows: a character then measures a square of the font's
+    size, twice a letter's width, and glue's side panel and the Point window's readouts leave too little room.
+    """
+    if not QFontInfo(app.font()).family():
+        pytest.skip("Qt has no font here, and measures text too wide for the window")
+
+
 def test_a_quicklook_fits_a_laptop_s_window_and_its_images_their_panels(bare_app, qtbot, irispy_test_files):
     # rows 1200 pixels wide put the wavelength panel, the spectrum and the Panels list partly out of sight, and an
     # image filled a sixth of its panel, whose hidden axes kept their margins
+    skip_without_a_font(bare_app)
     raster, sji = sit_and_stare(irispy_test_files)
     bare_app.resize(1440, 900)
     bare_app.show()
@@ -7704,10 +7714,7 @@ def test_the_panels_have_small_toolbar_icons(bare_app, scans):
 
 
 def test_the_point_window_fits_its_columns(bare_app, qtbot, scans):
-    if not QFontInfo(bare_app.font()).family():
-        # as on Windows, where Qt's offscreen platform finds none: a character then measures a square of the font's
-        # size, twice a letter's width, and the readouts leave the label no width
-        pytest.skip("Qt has no font here, and measures text too wide for the window's readouts")
+    skip_without_a_font(bare_app)
     bare_app.resize(1600, 900)  # at 1440 pixels the readouts leave a label in Linux's wider font less than its width
     bare_app.show()  # the Point window's size
     quicklook(bare_app, [scans[0]])
