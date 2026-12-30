@@ -110,10 +110,12 @@ and can lead it. Every Image viewer of the leading dataset moves with the one wh
 one opened later shows the same frame.
 
 The "Frame time" line under each panel gives the time of day of the frame shown, such as
-``17:19:13``; its tooltip gives the date and milliseconds. It also says "leads time", or gives the
-offset Δt from the leading dataset's time. A dataset with nothing within half its time step of that
-time keeps its frame, is grayed and says "NO MATCH" with that frame's offset. A slit-jaw image keeps
-the frame you click, and is not grayed, until the point moves again.
+``17:19:13``; its tooltip gives the date and milliseconds. "no data" there means that exposure
+or frame holds only missing values and draws blank, as the later frames of some AIA cutouts do. It
+also says "leads time", or gives the offset Δt from the leading dataset's time. A dataset with nothing
+within half its time step of that time keeps its frame, is grayed and says "NO MATCH" with that
+frame's offset. A slit-jaw image keeps the frame you click, and is not grayed, until the point moves
+again.
 
 - **Go to a time.** "Go to UTC…" in the Coordinate menu moves the dataset that leads the time to its
   frame nearest a typed time, such as ``2013-09-02T17:00:00``.

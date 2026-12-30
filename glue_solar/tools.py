@@ -347,6 +347,19 @@ def _frame_time(data, view, decimals=3, clock=False):
     return f"{first} UTC" if first == last else f"{first} – {last} UTC"
 
 
+def _blank(data, view):
+    """
+    Whether ``view``, a `_shown_slice` of ``data``, is one exposure or frame of IRIS or AIA data, and holds the fill
+    value alone, as an AIA cutout's frames past the last it has: such a frame draws nothing.
+    """
+    whole = slice(None)
+    if view[-2:] != (whole, whole) or not all(isinstance(index, int | np.integer) for index in view[:-2]):
+        return False
+    if not isinstance(data, Data) or describe.role(data) not in describe.IRIS_ROLES:  # as a path diagram
+        return False
+    return bool(np.isnan(data[data.main_components[0], view]).all())
+
+
 @viewer_tool
 class FrameTimeTool(Tool, HubListener):
     """
@@ -532,6 +545,8 @@ class FrameTimeTool(Tool, HubListener):
             missing, files = data._missing(view)
             if missing:
                 text += " · file missing" if files == 1 else f" · {missing} of {files} files missing"
+        elif _blank(data, view):
+            text += " · no data"
         exposure = data.find_component_id("Exposure time")
         if exposure is not None:
             seconds = unbroadcast(data[exposure, view])  # one per frame, as the time

@@ -92,11 +92,11 @@ from sunpy.coordinates import get_earth
 
 import glue_solar
 from glue_solar import describe, glue_patches, tools
-from glue_solar.conftest import MD5, OBS_A, find_irispy_test_file
+from glue_solar.conftest import MD5, OBS_A, find_irispy_test_file, int16_copy
 from glue_solar.fitters import GaussianConstantFitter, _component, _label, _Settings
 from glue_solar.lines import rest_wavelength_iris
 from glue_solar.quicklook import QuicklookImageViewer
-from glue_solar.regrid import north_up_iris, rebin_iris, regrid_iris, regrid_on_time
+from glue_solar.regrid import north_up_iris, rebin, rebin_iris, regrid_iris, regrid_on_time
 from glue_solar.sources.bursts import bursts_iris
 from glue_solar.sources.calibration import radiometric_calibration_iris, remove_dust_iris
 from glue_solar.sources.dkist_actions import download_dkist, frame_quality_dkist, mosaic_dkist
@@ -672,6 +672,22 @@ def test_frame_time_tool_follows_the_sliders(app, irispy_test_files):
     assert other.toolbar.tools["solar:frame_time"].label.text() == "12:00:00"
     other.figure.canvas.draw()  # WCSAxes only formats positions once drawn
     assert other.axes.format_coord(1, 1).endswith(" (world) · 2020-01-01T12:00:00.000 UTC")  # the mouse-over readout
+
+
+def test_the_frame_time_says_that_a_frame_holds_no_data(app, tmp_path, irispy_test_files):
+    # the last hour's frames of an AIA cutout drew blank under a time and an exposure time as any other's
+    path = int16_copy(find_irispy_test_file(irispy_test_files, SJI), tmp_path / SJI, [0])
+    with fits.open(path, mode="update", do_not_scale_image_data=True) as hdul:
+        hdul[0].data[-2:] = -32768  # the fill value, -200
+        hdul[0].data[-1, 3, 4] = 0
+    sji = load_data(str(path))
+    for data in (sji, rebin(sji, (1, 2, 2))):  # rebinned, held as numbers with NaN in place of the fill value
+        app.data_collection.append(data)
+        viewer = app.new_data_viewer(ImageViewer, data=data)
+        label = viewer.toolbar.tools["solar:frame_time"].label
+        for back, said in ((3, False), (2, True), (1, False)):
+            viewer.state.slices = (data.shape[0] - back, 0, 0)
+            assert (" · no data" in label.text()) == said
 
 
 @pytest.mark.filterwarnings("ignore:Mean of empty slice:RuntimeWarning")  # glue's Collapse of the NaN beside the image
