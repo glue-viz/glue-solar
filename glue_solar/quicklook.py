@@ -3206,9 +3206,9 @@ def _sync_text(status):
     if kind == "master":
         return "leads time" + (f", step {value}" if value is not None else "")
     if kind == "match":
-        return f"Δt {value / np.timedelta64(1, 's'):+.1f} s"
+        return f"Δt {value / np.timedelta64(1, 's'):+z.1f} s"
     # a master in a gap of data regridded on time has no time, so no offset
-    return "NO MATCH" + ("" if np.isnat(value) else f" Δt = {value / np.timedelta64(1, 's'):+.1f} s")
+    return "NO MATCH" + ("" if np.isnat(value) else f" Δt = {value / np.timedelta64(1, 's'):+z.1f} s")
 
 
 _POINT_COLUMNS = ("Dataset", "Pixel", "Position", "Time", "Exposure", "Value", "Time sync")

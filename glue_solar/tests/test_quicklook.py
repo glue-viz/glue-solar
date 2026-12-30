@@ -59,6 +59,7 @@ from glue_solar.quicklook import (
     _PointWindow,
     _refit,
     _RegionNote,
+    _sync_text,
     _viewers,
     coordinator,
     quicklook,
@@ -2329,6 +2330,12 @@ def test_the_exposure_s_subset_goes_with_the_light_curves_it_marks(bare_app, qtb
         tree.grab()  # not its row, which raises
         qtbot.wait(20)
         assert list(collection.subset_groups) == ([point] if left else [])
+
+
+@pytest.mark.parametrize(("ms", "offset"), [(-49, "+0.0 s"), (0, "+0.0 s"), (-51, "-0.1 s"), (3251, "+3.3 s")])
+def test_a_time_offset_that_rounds_to_zero_has_no_minus_sign(ms, offset):
+    assert _sync_text(("match", np.timedelta64(ms, "ms"))) == f"Δt {offset}"
+    assert _sync_text(("no match", np.timedelta64(ms, "ms"))) == f"NO MATCH Δt = {offset}"
 
 
 def test_each_follower_viewer_reads_its_own_frame(bare_app, qtbot, irispy_test_files):
