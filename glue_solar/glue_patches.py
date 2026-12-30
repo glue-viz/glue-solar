@@ -1568,8 +1568,8 @@ if _needs_applies_workaround:
 
 
 def _application(data_collection):
-    """The glue window of ``data_collection``, or None."""
-    windows = QtWidgets.QApplication.topLevelWidgets()
+    """The glue window of ``data_collection``, or None, as once it closed, which glue-qt marks by its ``app``."""
+    windows = [w for w in QtWidgets.QApplication.topLevelWidgets() if getattr(w, "app", None) is not None]
     return next((window for window in windows if getattr(window, "data_collection", None) is data_collection), None)
 
 

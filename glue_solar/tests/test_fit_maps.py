@@ -7,6 +7,7 @@ seconds to start.
 
 import gc
 import sys
+import threading
 import weakref
 
 import dask.local
@@ -16,6 +17,7 @@ import numpy as np
 import pytest
 from glue.core.fitters import PolynomialFitter
 from glue.core.link_helpers import LinkSame
+from glue_qt.app.application import GlueApplication
 from glue_qt.viewers.profile import ProfileViewer
 from qtpy import QtWidgets
 
@@ -25,6 +27,7 @@ from astropy import constants
 from astropy.io import fits
 from astropy.modeling import models
 
+import glue_solar
 from glue_solar import describe
 from glue_solar.fitters import GaussianConstantFitter, _component
 from glue_solar.sources import analysis, fit_maps
@@ -615,6 +618,25 @@ def test_cancel_adds_nothing(app, qtbot, monkeypatch, scan_path):
     assert len(collection) == 1
     assert shown == [f"Could not fit the line maps\nThe line fit maps of {raster.label} are being computed."]
     assert app.statusBar().currentMessage() == ""
+
+
+def test_the_fit_of_every_spectrum_ends_with_its_window(qtbot, monkeypatch, scan_path, calls):
+    glue_solar.setup()
+    app = GlueApplication()  # not given to qtbot, which cannot close a window glue-qt deletes as it closes
+    [raster] = raster_data([scan_path], ["Si IV 1403"])
+    app.data_collection.append(raster)
+    tools = profile(app, raster)
+    fit(qtbot, tools)
+    gone, starts = threading.Event(), irispy.utils.fitting.starts_from_model
+    monkeypatch.setattr(irispy.utils.fitting, "starts_from_model", lambda *args: gone.wait(60) and starts(*args))
+    tools.button_fit_every.click()
+    [worker] = iris._RUNNING
+    results = []
+    worker.result.connect(results.append)
+    app.destroyed.connect(lambda: gone.set())
+    qtbot.addWidget(app._reset_session())  # as Open Session and 'Restore last session' replace it
+    qtbot.waitUntil(lambda: not iris._RUNNING, timeout=60000)
+    assert results == [None]  # canceled, not fitted to the end
 
 
 def test_refusals_show_why(app, qtbot, monkeypatch, scan_path):

@@ -10,6 +10,7 @@ import gc
 import json
 import os
 import shutil
+import threading
 import weakref
 
 import dask.array as da
@@ -46,11 +47,13 @@ from glue_solar import describe, glue_patches
 from glue_solar.conftest import MD5, OBS_A, SCAN, find_irispy_test_file
 from glue_solar.quicklook import MARK, _off, _PointWindow, _viewers, coordinator, quicklook
 from glue_solar.regrid import north_up, rebin, regrid_on_time
+from glue_solar.sources import analysis
 from glue_solar.sources.bursts import si_iv_bursts, sji_bursts
 from glue_solar.sources.calibration import radiometric_calibration, remove_dust
 from glue_solar.sources.iris import browse_iris, link_iris
 from glue_solar.sources.loaders.iris import (
     _RESTORING,
+    _RUNNING,
     QtIRISImporter,
     _raster_windows_data,
     image_data,
@@ -1149,6 +1152,28 @@ def test_the_last_session_with_a_path_diagram_restores_twice_alike(qtbot, monkey
         app = app._new_application
         assert [data.label for data in app.data_collection] == ["cube", "path"]
     qtbot.addWidget(app)
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_run_that_outlives_its_window_adds_and_raises_nothing(qtbot, monkeypatch, fails):
+    glue_solar.setup()
+    app = GlueApplication()  # not given to qtbot, as above
+    collection, go = app.data_collection, threading.Event()
+    collection.append(Data(x=np.ones(3), label="x"))
+
+    def compute():
+        go.wait(60)
+        if fails:
+            raise ValueError("failed")
+        return Data(label="result", x=np.ones((2, 2)))
+
+    analysis.start(collection, "Computing…", "Could not compute", compute, view=True)
+    new = app._reset_session()  # as Open Session and 'Restore last session' replace it
+    qtbot.addWidget(new)
+    go.set()
+    qtbot.waitUntil(lambda: not _RUNNING)  # an error in a slot fails the test
+    assert [data.label for data in collection] == ["x"]
+    assert len(new.data_collection) == 0
 
 
 @pytest.mark.parametrize(

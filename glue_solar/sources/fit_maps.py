@@ -290,6 +290,7 @@ def _fit_every_spectrum(tools, *_):
     text = f"Fitting every spectrum of {data.label}…"
     dialog = QtWidgets.QProgressDialog(text, "Cancel", 0, 0, _application(data_collection))
     dialog.canceled.connect(progress.cancel)
+    tools.viewer.session.application.destroyed.connect(progress.cancel)  # its window closed, or another session's opened
     timer = QtCore.QTimer(dialog, interval=100)
     timer.timeout.connect(partial(_shown, dialog, progress))
     timer.start()

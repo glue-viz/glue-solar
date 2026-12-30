@@ -108,7 +108,8 @@ To fit a line in every spectrum of a raster window, or of each scan of a stack:
 
 The viewer's last such fit is fitted to every spectrum over the range dragged, on all processor
 cores. A fit made in ``km / s`` is converted to Angstrom exactly. A progress dialog shows the run;
-"Cancel" stops it and adds nothing. Where the window and a subset of it are both shown at the fit,
+"Cancel", or opening another session, stops it and adds nothing. Where the window and a subset of it
+are both shown at the fit,
 the fit of the layer listed last, usually the subset, is the one taken. A linear or polynomial
 background with a bound or a fixed term needs a fit against a length. Each spectrum starts at its
 own background and line peaks; the widths, fixed values, bounds and ties are as fitted. A line's

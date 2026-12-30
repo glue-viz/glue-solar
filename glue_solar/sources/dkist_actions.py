@@ -383,8 +383,6 @@ def _watch_download(data_collection, label, pending):
     """
     # shortcut: a transfer stalled one look mid-file reads as whole; Globus's task status if that happens
     app, total, seen, idle = _application(data_collection), len(pending), {}, 0
-    if app is None:  # its window closed while the transfer started: its files read as they are, as a session's
-        return
     datasets, folder = next(iter(pending.values()))[0]._mosaic, Path(next(iter(pending))).parent
     _ARRIVING.update(pending)
     timer = QtCore.QTimer(app)  # gone with glue's window, its files then read as they are, as a session restores them

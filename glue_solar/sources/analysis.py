@@ -224,7 +224,7 @@ def view(data_collection, result):
     on 4000255147's sit-and-stare. Return the last viewer opened, or None.
     """
     app, viewer = _application(data_collection), None
-    if app is None:  # its window closed meanwhile
+    if app is None:  # a script's, without a window
         return
     coord = coordinator(data_collection)
     for data in result if isinstance(result, list) else [result]:
@@ -251,8 +251,8 @@ def view(data_collection, result):
     return viewer
 
 
-def _add(data_collection, said, add, to_view, result):
-    if result is None:  # a run canceled
+def _add(data_collection, app, said, add, to_view, result):
+    if result is None or _application(data_collection) is not app:  # a run canceled, or its window closed meanwhile
         return
     if add is None:
         for data in result if isinstance(result, list) else [result]:  # each run of an analysis its own name
@@ -264,7 +264,7 @@ def _add(data_collection, said, add, to_view, result):
     if to_view:
         view(data_collection, result)
     message = said(result) if said else None
-    status = status_bar(data_collection)  # none once its window closed meanwhile
+    status = status_bar(data_collection)
     if message and status is not None:  # in place of what it says while it is computed
         status.showMessage(message)
 
@@ -281,8 +281,9 @@ def clear(data_collection, text):
         status.clearMessage()
 
 
-def reraise(exc_info):
-    raise exc_info[1]
+def reraise(data_collection, app, exc_info):
+    if _application(data_collection) is app:  # else its window closed meanwhile
+        raise exc_info[1]
 
 
 def start(data_collection, text, title, function, *args, said=None, add=None, view=False):
@@ -290,13 +291,14 @@ def start(data_collection, text, title, function, *args, said=None, add=None, vi
     Compute ``function(*args)`` on glue-qt's `Worker`, while glue's status bar says ``text``, and add it, a dataset or
     a list, to ``data_collection``, or give it to ``add``, on the main thread, with ``view``, an analysis's, opening its
     maps (`view`), the status bar then saying ``said(result)``, if anything; or show its error in glue-qt's error box
-    ``title``; then refresh the right-click entries (`refresh_layer_actions`).
+    ``title``; then refresh the right-click entries (`refresh_layer_actions`). A run that outlives its glue window,
+    closed or replaced by another session's, adds and shows nothing.
     """
     worker = Worker(function, *args)
-    status = status_bar(data_collection)
-    worker.result.connect(partial(_add, data_collection, said, add, view))
+    app, status = _application(data_collection), status_bar(data_collection)
+    worker.result.connect(partial(_add, data_collection, app, said, add, view))
     # glue-qt's decorator, as its GLUE_TESTING bypass is in it alone
-    worker.error.connect(messagebox_on_error(title)(reraise))
+    worker.error.connect(messagebox_on_error(title)(partial(reraise, data_collection, app)))
     if status is not None:  # until the dataset is added or the error shown
         status.showMessage(text)
         worker.finished.connect(partial(clear, data_collection, text))
