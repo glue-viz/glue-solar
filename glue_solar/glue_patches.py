@@ -442,10 +442,20 @@ def apply_subset_state(self, session):
     glue-core's ``ApplySubsetState.do``, whose Redo puts back the subset states its first run made: glue-core
     applies the state again, from the viewers of then, so a Redo after the quicklook's frame moved gave another exposure
     (#182). A Redo whose subsets Undo deleted, as a new subset group's, stays glue's. Installed whatever the probe says,
-    as `undo_subset_state` needs what each run made; the probe switches the put-back alone.
+    as `undo_subset_state` needs what each run made; the probe switches the put-back alone. A region that glue would put
+    in place of a quicklook's point is a new subset (`Coordinator.region_beside`): here, as each glue-qt viewer class
+    has its own copy of glue's ``Viewer.apply_subset_state``.
     """
-    made = getattr(self, "_solar_made", None)
-    if not _put_back_on_redo or made is None or any(subset not in subset.data.subsets for subset in made):
+    made, region = getattr(self, "_solar_made", None), getattr(self, "_solar_region", None)
+    put_back = _put_back_on_redo and made is not None and all(subset in subset.data.subsets for subset in made)
+    if region is None and not put_back:
+        coordinator = getattr(self.data_collection, "_solar_coordinator", None)
+        region = coordinator and coordinator.region_beside(self.subset_state, session.edit_subset_mode.edit_subset)
+        self._solar_region = region
+    if region is not None:
+        region.do(session)
+        return
+    if not put_back:
         _original_apply_subset_state(self, session)
         subsets = [subset for data in self.data_collection for subset in data.subsets]
         self._solar_made = {s: s.subset_state for s in subsets if s.subset_state is not self.old_states.get(s)}
@@ -491,7 +501,10 @@ def undo_subset_state(self, session):
     not a click, which other points would follow. It deletes only the groups the command made: glue deletes every
     subset made since, as a later quicklook's point, cut or exposure mark, whose group then stays dead.
     """
-    made = getattr(self, "_solar_made", None)  # set by `apply_subset_state`
+    if getattr(self, "_solar_region", None) is not None:  # both set by `apply_subset_state`
+        self._solar_region.undo(session)
+        return
+    made = getattr(self, "_solar_made", None)
     if made is not None:
         created = {getattr(s, "group", s) for s in made if s not in self.old_states}
         for data in self.data_collection:

@@ -207,7 +207,7 @@ collection has the keyboard. The others act in the image, toolbar or browser las
        diagram's table. In the observation browser, presses "Load selected", except in a text field.
    * - :kbd:`Esc`
      - In "Path diagram", clears the path; in "Slope", the points; in "Follow/lock", unlocks the
-       point.
+       point. In a quicklook, ends any other tool: a click moves the point again.
    * - :kbd:`W`
      - With the mouse over the image, switches the cursor readout between world and pixel positions.
 

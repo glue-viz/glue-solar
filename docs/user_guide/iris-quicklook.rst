@@ -85,8 +85,9 @@ detector pixel, a step or exposure and a slit position, at every wavelength.
 - **Follow the mouse.** Choose "Follow/lock" in a panel's toolbar: the point follows the mouse over
   that panel until a left click locks it. A right click or :kbd:`Esc` unlocks it.
 
-Each image panel takes the Pixel tool as it becomes active, so the first click on any panel moves
-the point. Undo (:kbd:`Ctrl+Z`, :kbd:`Cmd+Z` on macOS) takes a move back. "Clear point", in the
+Each image panel takes the Pixel tool as it becomes active, and again after a region, a zoom, a button
+such as Home, or :kbd:`Esc`, so a click on any panel moves the point, whatever the toolbar's "Active
+Subset" is. Undo (:kbd:`Ctrl+Z`, :kbd:`Cmd+Z` on macOS) takes a move back. "Clear point", in the
 Coordinate menu's "Point" submenu (the link icon), removes the point until the next click, as does
 removing the point's dataset from the data collection.
 
@@ -136,8 +137,9 @@ Draw a region with glue's region tools, such as "Rectangular ROI" (:kbd:`R`), an
 adds its spectrum, the mean until you pick another function: on a stack that of every scan the region
 covers, not of the one shown, as the panel says. A region on the map or a slit-jaw image also selects
 that place on the Sun in the other data; one on the spectrogram or the wavelength panel selects on
-that raster only. The Pixel tool still moves the point. To change a region, such as adding to it, pick
-it as the toolbar's "Active Subset" first, and pick "Point" again after.
+that raster only. Each region is a new subset, "Region 1", "Region 2" and on, and the next click moves
+the point again. To change a region, such as adding to it, pick it as the toolbar's "Active Subset"
+before drawing.
 
 Light curves, rows and columns
 ------------------------------

@@ -786,13 +786,13 @@ def test_a_layer_removed_from_a_quicklook_s_panel_stays_removed(app, qtbot, monk
     viewers = quicklook(app, [raster, other, *map(image_data, files[1:2])], window=["Si IV 1403", "Mg II k 2796"])
     draw_region(app, viewers["map"], RectangularROI(80.3, 100.6, 10.3, 19.8))
     for panel in (viewers["sji"][0], viewers["spectrum"]):
-        [region] = [layer.layer for layer in panel.layers if layer.layer.label == "Subset 2"]
+        [region] = [layer.layer for layer in panel.layers if layer.layer.label == "Region 1"]
         panel.remove_subset(region)
 
     def shows(tab):
         viewers = tab._solar_quicklook.viewers
         panels = (viewers["map"], viewers["sji"][0], viewers["spectrum"])
-        return ["Subset 2" in [layer.layer.label for layer in panel.state.layers] for panel in panels]
+        return ["Region 1" in [layer.layer.label for layer in panel.state.layers] for panel in panels]
 
     assert shows(app.tab(1)) == [True, False, False]
     app.save_session(str(tmp_path / "removed.glu"), absolute_paths=False)

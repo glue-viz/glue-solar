@@ -15,7 +15,6 @@ from glue.core.link_helpers import LinkSame
 from glue.core.util import disambiguate
 from glue_qt.utils.decorators import messagebox_on_error
 from glue_qt.utils.threading import Worker
-from glue_qt.viewers.image import ImageViewer
 from qtpy import QtCore, QtWidgets
 
 import astropy.units as u
@@ -24,7 +23,7 @@ from astropy.wcs.wcsapi.wrappers import SlicedLowLevelWCS
 
 from glue_solar import describe
 from glue_solar.glue_patches import _application, refresh_layer_actions
-from glue_solar.quicklook import _show, coordinator, edit_point
+from glue_solar.quicklook import QuicklookImageViewer, _show, coordinator
 from glue_solar.sources.loaders.iris import (
     _AXIS_NAMES,
     _HPC,
@@ -217,11 +216,11 @@ def form(title):
 
 def view(data_collection, result):
     """
-    Open each map of ``result``, a dataset or a list, in a glue Image viewer in the current tab, at its first component
-    and with its subsets, of the quicklooks' Points the followed one alone, longitude along x as on a quicklook's map;
-    a table, such as the burst events, opens none. Its pixels are linked to those of the dataset it is made from:
-    through the helioprojective links alone, glue inverts the WCS for the Point, 5 exposures off and 0.2 s more a step
-    on 4000255147's sit-and-stare. Return the last viewer opened, or None.
+    Open each map of ``result``, a dataset or a list, in a `QuicklookImageViewer` in the current tab, at its first
+    component and with its subsets, of the quicklooks' Points the followed one alone, longitude along x as on a
+    quicklook's map; a table, such as the burst events, opens none. Its pixels are linked to those of the dataset it is
+    made from: through the helioprojective links alone, glue inverts the WCS for the Point, 5 exposures off and 0.2 s
+    more a step on 4000255147's sit-and-stare. Return the last viewer opened, or None.
     """
     app, viewer = _application(data_collection), None
     if app is None:  # a script's, without a window
@@ -235,12 +234,7 @@ def view(data_collection, result):
         if source is not None:  # its leading axes are the map's
             pairs = zip(source.pixel_component_ids, data.pixel_component_ids)
             data_collection.add_link([LinkSame(*pair) for pair in pairs])
-        viewer = app.new_data_viewer(ImageViewer, data=data)
-        # glue-qt's default mouse mode empties the edit subset, the Point, at a click with no tool on (#244)
-        viewer.toolbar._default_mouse_mode.deactivate()
-        viewer.toolbar._default_mouse_mode = None
-        viewer._edit_point = partial(edit_point, viewer)  # as a quicklook's panel's, which Follow/lock calls
-        viewer.figure.canvas.mpl_connect("button_press_event", viewer._edit_point)
+        viewer = app.new_data_viewer(QuicklookImageViewer, data=data)
         for group in coord._owners:  # the followed Point alone, as on the quicklook's panels
             if group is not coord.group:
                 _show(viewer, group, False)

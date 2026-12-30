@@ -6,7 +6,7 @@ CRISP or CHROMIS cube; and the DKIST quicklook, of a spectrograph's dataset and 
 import sys
 from contextlib import contextmanager, suppress
 from functools import partial
-from itertools import pairwise
+from itertools import count, pairwise
 from typing import NamedTuple
 
 import numpy as np
@@ -29,7 +29,7 @@ from glue.core.message import (
 from glue.core.roi import PolygonalROI
 from glue.core.subset import RangeSubsetState, RoiSubsetState, SliceSubsetState, SubsetState
 from glue.core.units import UnitConverter
-from glue.utils import compute_statistic
+from glue.utils import as_list, compute_statistic
 from glue.viewers.image.pixel_selection_mode import PixelSelectionTool
 from glue.viewers.image.pixel_selection_subset_state import PixelSubsetState
 from glue.viewers.image.state import AggregateSlice
@@ -102,17 +102,6 @@ def coordinator(data_collection):
 
 def _pixel_tool_on(viewer):
     return isinstance(viewer.toolbar.active_tool, PixelSelectionTool)  # Pixel, or glue-solar's Follow/lock
-
-
-def edit_point(viewer, event):
-    """
-    Make the followed point the edit subset as a Pixel click on ``viewer``, of an analysis's map, starts, or the mouse
-    moves over it in Follow/lock, while there is none, as glue-qt empties it when the dataset is selected for the
-    analysis: the click made a new subset.
-    """
-    mode, coord = viewer.session.edit_subset_mode, coordinator(viewer.session.data_collection)
-    if _pixel_tool_on(viewer) and not mode.edit_subset and coord.group in coord.data_collection.subset_groups:
-        mode.edit_subset = [coord.group]
 
 
 def _shown(state):
@@ -490,6 +479,15 @@ class Coordinator(HubListener):
             if group in self.data_collection.subset_groups:
                 self.group = group
             self._timer.start()
+
+    def region_beside(self, state, edit):
+        """
+        The command that makes ``state``, a region or range on any viewer, a new subset where glue would put it in place
+        of a quicklook's point: that is ``edit``, glue's edit subset, after a click on a panel. Else None.
+        """
+        if isinstance(state, PixelSubsetState) or all(group not in self._owners for group in as_list(edit or [])):
+            return None
+        return _NewSubset(data_collection=self.data_collection, subset_state=state)
 
     @contextmanager
     def showing(self, viewer, data):
@@ -1425,15 +1423,17 @@ def _new_group(session, collection, **kwargs):
 
 class _NewSubset(Command):
     """
-    A new subset group, the edit subset left as it is; undo removes the group, which glue's undo leaves emptied,
-    and keeps the edit subset, which glue-qt's removal empties.
+    A new subset group, 'Region 1' and on, the edit subset left as it is; undo removes the group, which glue's undo
+    leaves emptied, and keeps the edit subset, which glue-qt's removal empties.
     """
 
     kwargs = ["data_collection", "subset_state"]
     label = "new subset"
 
     def do(self, session):
-        self.group = _new_group(session, self.data_collection, subset_state=self.subset_state.copy())
+        taken = {group.label for group in self.data_collection.subset_groups}
+        label = next(name for name in map("Region {}".format, count(1)) if name not in taken)
+        self.group = _new_group(session, self.data_collection, label=label, subset_state=self.subset_state.copy())
 
     def undo(self, session):
         edit = session.edit_subset_mode.edit_subset
@@ -1443,38 +1443,67 @@ class _NewSubset(Command):
 
 class QuicklookImageViewer(ImageViewer):
     """
-    The quicklook's Image viewer, whose regions on a raster map or a slit-jaw frame reach other data by their outline.
+    The Image viewer of a quicklook and of an analysis's maps (`analysis.view`), whose regions on a raster map or a
+    slit-jaw frame reach other data by their outline.
 
     A region on a raster map selects the raster's pixels inside it, and on other data, such as each slit-jaw frame
     at its own pointing, what lies inside its outline in helioprojective longitude and latitude. One on a slit-jaw
     image selects its pixels inside it in every frame, as glue's own does, and on other data, such as the raster, what
     lies inside its outline at the pointing of the frame it was drawn on. A region on any other panel is glue's own.
-    While a quicklook's point is the edit subset, a region on any panel is a new subset and the point stays the edit
-    subset, so the Pixel tool keeps moving it; a region picked to edit takes glue's selection mode.
+    A region on any panel is a new subset, and the edit subset stays; one drawn while a region is picked to edit
+    changes that one, in glue's selection mode.
 
-    The panel takes the Pixel tool whenever it becomes the active window, unless it has another mouse mode on.
+    The panel takes the Pixel tool whenever it becomes the active window, unless it has another mouse mode on, and as
+    that mode ends: a click on it moves the point, whatever the edit subset is.
     """
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         # before the mouse modes' own presses, which glue connects as each is turned on
         self.figure.canvas.mpl_connect("button_press_event", self._edit_point)
+        self.figure.canvas.mpl_connect("button_release_event", self._zoomed)
+        self.toolbar_added.connect(lambda: self.toolbar.tool_deactivated.connect(self._point_again))
+
+    def _point_again(self):
+        """Take the Pixel tool back as another mouse mode, or a button such as Home, ends in the active panel."""
+        tool, sub = self.toolbar.tools["image:point_selection"], self.parent()
+        # its tools are closed, and have no viewer, by the time glue-qt ends the mode of a panel being closed
+        if tool.viewer is not None and self.toolbar.active_tool is None and sub.mdiArea().activeSubWindow() is sub:
+            self.toolbar.active_tool = tool
+
+    def _zoomed(self, _event):
+        """End Zoom once matplotlib has zoomed, which a click without a drag does not, as glue ends its region tools."""
+        if getattr(self.toolbar.active_tool, "tool_id", None) == "mpl:zoom":
+            before = self.axes.viewLim.bounds
+            QTimer.singleShot(
+                0, lambda: before == self.axes.viewLim.bounds or setattr(self.toolbar, "active_tool", None)
+            )
+
+    def keyPressEvent(self, event):
+        """End the mouse mode at Esc, but for Follow/lock and Path diagram, which have their own use of it."""
+        tool = self.toolbar.active_tool
+        if event.key() == Qt.Key_Escape and not _pixel_tool_on(self) and tool is not self.toolbar.tools["solar:path"]:
+            self.toolbar.active_tool = None
+        super().keyPressEvent(event)
 
     def _edit_point(self, event):
         """
-        Make the panel's point the edit subset as a Pixel click starts, or the mouse moves in Follow/lock, while there
-        is no edit subset: glue-qt empties it as a dataset is selected or a region deleted, and the click made a new
-        subset that no panel follows. With a dataset selected, any press does: a region drawn then became the edit
-        subset, which the next click replaced.
+        Make the panel's point, or on an analysis's map the one followed, the edit subset as a Pixel click starts,
+        whatever it is: a region picked to edit would become the pixel clicked, and with none, as glue-qt leaves when a
+        dataset is selected or a region deleted, the click would make a new subset. A panel whose point was deleted has
+        the pixel clicked since, or none: neither another quicklook's point nor a region. Follow/lock calls it with none
+        only.
         """
-        session = self.session
-        mode, groups = session.edit_subset_mode, session.data_collection.subset_groups
-        if mode.edit_subset or not (_pixel_tool_on(self) or session.application._layer_widget.selected_layers()):
-            return
-        owners = coordinator(session.data_collection)._owners
-        point = next((group for group, viewers in owners.items() if self in viewers and group in groups), None)
-        if point is not None:
-            mode.edit_subset = [point]
+        coord, mode = coordinator(self.session.data_collection), self.session.edit_subset_mode
+        points, groups, panel = coord._owners, coord.data_collection.subset_groups, hasattr(self, "_solar_key")
+        own = [group for group, viewers in points.items() if self in viewers]
+        clicked = [
+            group
+            for group in [coord.group, *(mode.edit_subset or ())]
+            if group in groups and (not panel if group in points else isinstance(group.subset_state, PixelSubsetState))
+        ]
+        if _pixel_tool_on(self):
+            mode.edit_subset = (own or clicked)[:1]
 
     def tile_at(self, x, y):
         """
@@ -1511,9 +1540,9 @@ class QuicklookImageViewer(ImageViewer):
                 self.toolbar.active_tool = "image:point_selection"
 
     def apply_subset_state(self, subset_state, override_mode=None):
-        session = self.session
-        points = coordinator(session.data_collection)._owners
-        if any(group in points for group in session.edit_subset_mode.edit_subset):
+        session, edit = self.session, self.session.edit_subset_mode.edit_subset
+        # with none, glue would edit the new one next, and a pixel clicked is the point of a panel whose own is deleted
+        if not edit or any(isinstance(group.subset_state, PixelSubsetState) for group in edit):
             session.command_stack.do(_NewSubset(data_collection=session.data_collection, subset_state=subset_state))
         else:
             super().apply_subset_state(subset_state, override_mode=override_mode)

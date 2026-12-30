@@ -3461,6 +3461,32 @@ def test_a_raster_region_edits_only_a_region_picked_to_edit(bare_app, irispy_tes
     assert mode.edit_subset == []
 
 
+def test_a_region_on_any_viewer_is_a_new_subset_beside_the_point(bare_app, scans):
+    # one on a viewer other than a quicklook's image panels, whose edit subset is the point after a click on them, took
+    # the point's place: the panels lost it
+    scan, _ = scans
+    viewers = quicklook(bare_app, [scan])
+    collection, stack = bare_app.data_collection, bare_app.session.command_stack
+    plain = bare_app.new_data_viewer(ImageViewer, data=scan)
+    [point] = collection.subset_groups
+    for viewer, roi in ((viewers["spectrum"], XRangeROI(1334, 1335)), (plain, RectangularROI(0.5, 2.5, 5.5, 9.5))):
+        select_point(viewers["map"], 1, 30)
+        moved, before = point.subset_state, collection.subset_groups
+        viewer.apply_roi(roi)
+        assert (point.subset_state, collection.subset_groups[:-1]) == (moved, before)
+        assert bare_app.session.edit_subset_mode.edit_subset == [point]
+        stack.undo()
+        assert (point.subset_state, collection.subset_groups) == (moved, before)
+        assert bare_app.session.edit_subset_mode.edit_subset == [point]
+        stack.redo()
+    assert [group.label for group in collection.subset_groups] == ["Point", "Region 1", "Region 2"]
+    # and one picked to edit changes, there as on any viewer of glue's
+    region = collection.subset_groups[1]
+    drawn, bare_app.session.edit_subset_mode.edit_subset = region.subset_state, [region]
+    viewers["spectrum"].apply_roi(XRangeROI(1335, 1336))
+    assert (region.subset_state is drawn, len(collection.subset_groups)) == (False, 3)
+
+
 def inside_in_frame(raster, sji, frame, roi):
     """
     Whether each raster pixel lies inside ``roi`` within slit-jaw frame ``frame``, to its outer pixels' edges, from the
@@ -3541,11 +3567,14 @@ def test_a_slit_jaw_region_edits_only_a_region_picked_to_edit(bare_app, irispy_t
     expected = [inside_in_frame(raster, sji, 0, roi) for roi in (first, second)]
     assert all(mask.any() for mask in expected)  # each on the raster, so that replacing one with the other shows
     np.testing.assert_array_equal(raster.get_mask(region.subset_state), expected[0] | expected[1])
-    # and the Pixel tool replaces it with the slit-jaw pixel clicked, as on the raster panels, leaving the point
+    # and a Pixel click moves the point to the raster there, as on the raster panels, leaving the region
+    drawn = region.subset_state
     select_point(sji_viewer, 15, 15)
-    assert region.subset_state.reference_data is sji
-    assert [s.start for s in region.subset_state.slices] == [None, 15, 15]
-    assert point.subset_state is state
+    assert region.subset_state is drawn
+    assert mode.edit_subset == [point]
+    index = describe.sji_to_raster(sji, sji_viewer.state.slices[0], 15, 15, raster)
+    assert point.subset_state is not state
+    assert [s.start for s in point.subset_state.slices] == [*index, None]
 
 
 def test_a_slit_jaw_range_or_frame_axis_region(bare_app, irispy_test_files):
@@ -5122,8 +5151,62 @@ def test_pixel_pressed_in_another_panel_is_on(bare_app, qtbot, irispy_test_files
         qtbot.wait(20)
         assert viewer.parent().mdiArea().activeSubWindow() is viewer.parent()
         assert getattr(viewer.toolbar.active_tool, "tool_id", None) == "image:point_selection"
-    press_pixel(raster_map)  # the active panel's, off as any tool
-    assert raster_map.toolbar.active_tool is None
+    press_pixel(raster_map)  # the active panel's, which has no other tool to give the click to
+    assert raster_map.toolbar.active_tool.tool_id == "image:point_selection"
+    assert raster_map.toolbar.actions["image:point_selection"].isChecked()
+
+
+def test_a_panel_takes_the_pixel_tool_back_as_another_tool_ends(bare_app, qtbot, irispy_test_files):
+    # with no tool on, a click moved nothing, and glue's default mouse mode emptied the edit subset
+    viewers = quicklook(bare_app, sit_and_stare(irispy_test_files))
+    bare_app.show()
+    qtbot.waitUntil(bare_app.isActiveWindow)
+    raster_map = viewers["map"]
+    toolbar, state = raster_map.toolbar, raster_map.state
+    QTest.keyClick(raster_map.figure.canvas, Qt.Key_Escape)  # Pixel stays
+
+    def on():
+        return getattr(toolbar.active_tool, "tool_id", None)
+
+    def drag(tool, start, end):
+        toolbar.active_tool = tool
+        mouse(raster_map, "button_press_event", *start)
+        if tool == "select:rectangle":
+            mouse(raster_map, "motion_notify_event", *end)
+        mouse(raster_map, "button_release_event", *end)
+        qtbot.wait(20)
+
+    assert on() == "image:point_selection"
+    whole = state.x_min, state.x_max
+    for _ in range(2):
+        drag("select:rectangle", (20, 5), (40, 15))
+        assert on() == "image:point_selection"
+    drag("mpl:zoom", (20, 5), (20, 5))  # a click alone zooms nothing
+    assert (on(), state.x_min, state.x_max) == ("mpl:zoom", *whole)
+    drag("mpl:zoom", (20, 5), (80, 25))
+    assert (on(), state.x_max - state.x_min < whole[1] - whole[0]) == ("image:point_selection", True)
+    toolbar.actions["mpl:home"].trigger()
+    assert (on(), state.x_min, state.x_max) == ("image:point_selection", *whole)
+    for tool in ("select:rectangle", "select:polygon", "mpl:pan", MeasureTool.tool_id):
+        for widget in (raster_map.figure.canvas, toolbar):  # which has the keyboard once a button is pressed
+            toolbar.active_tool = tool
+            QTest.keyClick(widget, Qt.Key_Escape)
+            assert on() == "image:point_selection"
+    for tool in ("solar:path", "solar:follow_lock"):  # which clear the path and unlock the point
+        toolbar.active_tool = tool
+        QTest.keyClick(raster_map.figure.canvas, Qt.Key_Escape)
+        assert on() == tool
+    # each region is a new subset, of a name no other has, whatever the edit subset was
+    collection, mode = bare_app.data_collection, bare_app.session.edit_subset_mode
+    [point, first, second] = collection.subset_groups
+    assert [first.label, second.label, mode.edit_subset] == ["Region 1", "Region 2", [point]]
+    collection.remove_subset_group(first)
+    assert mode.edit_subset == []
+    drag("select:rectangle", (50, 5), (60, 15))
+    drag("select:rectangle", (70, 5), (80, 15))
+    assert [group.label for group in collection.subset_groups] == ["Point", "Region 2", "Region 1", "Region 3"]
+    raster_map.close(warn=False)
+    assert on() is None
 
 
 def test_the_first_click_on_any_panel_moves_the_point(bare_app, qtbot, irispy_test_files):
@@ -5170,17 +5253,14 @@ def test_the_first_click_on_any_panel_moves_the_point(bare_app, qtbot, irispy_te
     assert (mode.edit_subset, collection.subset_groups) == ([point], (point,))
     assert [s.start for s in point.subset_state.slices[:2]] == [60, 7]
     assert moved(viewers["map"], 50, 7) == (label, (50, 7, None))
-    # another subset, picked in glue's Active Subset, takes the coordination from the point until "Point" is edited
-    # again, and stays as it was
-    new = collection.new_subset_group(label="other")
+    # and with another subset, picked in glue's Active Subset, which stays as it was: the click made it a crosshair
+    new = collection.new_subset_group(label="other", subset_state=raster.pixel_component_ids[1] > 5)
+    kept = new.subset_state
     assert mode.edit_subset == [new]
     mouse_click(viewers["wavelength"], 12, 60)
-    assert collection.subset_groups == (point, new)
-    press(viewers["map"], Qt.Key_F)
-    assert point.subset_state.slices[0].start == 50
-    kept = new.subset_state
-    mode.edit_subset = [point]
-    assert stepped(Qt.Key_F) == (label, (51, 7, None))
+    assert (mode.edit_subset, collection.subset_groups) == ([point], (point, new))
+    assert [s.start for s in point.subset_state.slices[:2]] == [60, 7]
+    assert stepped(Qt.Key_F) == (label, (61, 7, None))
     assert new.subset_state is kept
 
 
@@ -6337,6 +6417,30 @@ def test_a_click_after_the_point_is_deleted_moves_the_panels(bare_app, qtbot, ir
     [window] = viewers["windows"]
     moved = [viewer.state.slices[axis] for viewer, axis in ((viewers["spectrogram"], 0), (window["wavelength"], 1))]
     assert (moved, sji_viewer.state.slices[0]) == ([150, 10], frame)
+
+
+def test_a_click_after_the_point_is_deleted_leaves_the_regions_and_another_quicklook_s_point(bare_app, scans):
+    scan, stack = scans
+    other, viewers = quicklook(bare_app, [scan]), quicklook(bare_app, [stack])
+    collection, mode = bare_app.data_collection, bare_app.session.edit_subset_mode
+    theirs, mine = collection.subset_groups
+    select_point(viewers["map"], 1, 30)
+    viewers["map"].apply_roi(RectangularROI(0.5, 2.5, 10.5, 20.5))
+    region = collection.subset_groups[-1]
+    collection.remove_subset_group(mine)
+    kept, drawn = theirs.subset_state, region.subset_state
+    # a region picked to edit became the pixel clicked, as did the other quicklook's point once its tab was shown
+    for n, edit in enumerate(([region], [theirs], [region])):
+        mode.edit_subset = edit
+        select_point(viewers["map"], n, 31)
+        assert (theirs.subset_state, region.subset_state) == (kept, drawn)
+        clicked = collection.subset_groups[-1]
+        assert [s.start for s in clicked.subset_state.slices[1:3]] == [n, 31]
+    assert (mode.edit_subset, len(collection.subset_groups)) == ([clicked], 4)  # twice new, then moved
+    viewers["map"].apply_roi(RectangularROI(0.5, 2.5, 20.5, 30.5))  # and a region leaves it
+    assert (mode.edit_subset, len(collection.subset_groups)) == ([clicked], 5)
+    select_point(other["map"], 1, 12)
+    assert [s.start for s in theirs.subset_state.slices[:2]] == [1, 12]
 
 
 def test_a_switch_after_the_point_is_deleted_gives_a_new_point(bare_app, qtbot, irispy_test_files):

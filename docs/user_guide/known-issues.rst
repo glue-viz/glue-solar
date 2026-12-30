@@ -35,8 +35,6 @@ Viewers
   quicklook's map opens: choose "Hide axes" in the View menu.
 - **Time axes:** exposures, scans and frames show evenly spaced, whatever their cadence. Use
   :ref:`"IRIS: regrid on time" <glue_solar_users_guide_iris_regrid>`.
-- **Regions:** to change a region, pick it as the toolbar's "Active Subset" first, and pick "Point"
-  again before moving the point.
 - **Regions from other viewers:** draw regions on a quicklook's panels. One drawn on a raster in
   another Image viewer is slow to show on a slit-jaw image.
 - **Navigate and Collapse:** keep the Profile viewer's "x unit" at ``Angstrom``, the data's own.
