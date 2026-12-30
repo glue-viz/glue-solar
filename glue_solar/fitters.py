@@ -460,15 +460,21 @@ class GaussianConstantFitter(AstropyFitter1D):
         return model, fitter
 
     def parameter_guesses(self, x, y, dy):
-        level, spacing = np.median(y), np.ptp(x) / (len(x) - 1)
+        spacing = np.ptp(x) / (len(x) - 1)
         lines = [
             (index, leaf, settings)
             for index, (leaf, settings) in enumerate(self.components)
             if roles(leaf)
         ]
+        # of a line that may be up or down, the median of the range's ends: its samples' lies within a line that fills
+        # over half of them, whose wings are then the line, upside down
+        heights = [settings[_of_role(leaf, "height")] for _, leaf, settings in lines]
+        ends = max(len(y) // 5, 1)
+        either = any(height["value"] is None and _sign(height) is None for height in heights)
+        level = np.median(np.r_[y[:ends], y[-ends:]] if either else y)
         centered = [settings[_of_role(leaf, "center")] for _, leaf, settings in lines]  # each center's settings
         unset = [setting for setting in centered if setting["tie"] is None and setting["value"] is None]
-        # above the median, or below it, where those lines' amplitude bounds agree, so that a range edge or a central
+        # above the level, or below it, where those lines' amplitude bounds agree, so that a range edge or a central
         # reversal on the other side is no line, as in an Mg II core; zero beyond the range, so that a line at its
         # edge is a peak
         signs = {
@@ -515,7 +521,7 @@ class GaussianConstantFitter(AstropyFitter1D):
                 start = x[peak] if role == "center" else getattr(unit, name).value * scale.get(role, 1)
                 starts[_name(name, index, self.components)] = start
         backgrounds = [(index, leaf) for index, (leaf, _) in enumerate(self.components) if not roles(leaf)]
-        for number, (index, leaf) in enumerate(backgrounds):  # the first at the median, flat
+        for number, (index, leaf) in enumerate(backgrounds):  # the first at the level, flat
             for name in leaf.param_names:
                 starts[_name(name, index, self.components)] = (
                     level if number == 0 and name in ("amplitude", "intercept", "c0") else 0

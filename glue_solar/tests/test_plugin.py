@@ -3274,6 +3274,15 @@ def test_a_fit_is_the_same_whatever_the_size_of_the_values(function):
     np.testing.assert_allclose(small_errors, errors * scales, rtol=1e-6)
 
 
+@pytest.mark.parametrize("sign", [1, -1])
+@pytest.mark.parametrize("function", [GaussianConstantFitter, LorentzianConstantFitter])
+def test_a_line_that_fills_the_range_is_not_fitted_upside_down(function, sign):
+    x = 1402.45 + 0.025 * np.arange(29)  # 1.5 times the line's full width at half maximum
+    model, _ = function().build_and_fit(x, 100 + sign * models.Gaussian1D(60, 1402.8, 0.2)(x))
+    _, height, center, _ = model.parameters
+    assert (np.sign(height), center) == (sign, pytest.approx(1402.8, abs=0.02))
+
+
 def test_a_voigt_converges_on_a_gaussian_in_noise():
     """Its Lorentzian width then goes as low as it may, in more iterations than astropy's 100."""
     x = 1401.5 + 0.025 * np.arange(105)
