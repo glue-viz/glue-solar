@@ -3637,7 +3637,8 @@ def test_the_three_entry_points_open_the_same_quicklook(qtbot, monkeypatch, tmp_
             # IRIS data on glue-core (with glue-viz/glue#2595 it asks, before any startup action)
             app.data_collection.extend([data for p in sorted(folder.iterdir()) for data in as_list(load_data(str(p)))])
             if path == "action":  # 'Quicklook…' on the slit-jaw image
-                quicklook_cube(app.data_collection[0], app.data_collection)
+                # by name: Windows sorts the files without regard to case, the raster first
+                quicklook_cube(next(d for d in app.data_collection if "SJI" in d.label), app.data_collection)
             else:
                 iris_quicklook(app.session, app.data_collection)
         rows.append(viewer_rows(app))
