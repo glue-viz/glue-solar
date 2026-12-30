@@ -2020,6 +2020,9 @@ def _fill(app, tab, datasets, window=None, main=None, group=None, shown=()):
                 # at the point, which its sliders would move otherwise (`Coordinator._move_point`)
                 at = tuple(index if s.start is None else s.start for s, index in zip(state.slices, at))
             new[row] = make(row._replace(at=at))
+            if row.role == "sji":  # an AIA or SOT cube's: its whole image, once `_arrange` gives the panel its size too
+                rows, columns = row.data.shape[-2:]
+                _zoom(new[row], np.array([0, columns - 1]), np.array([0, rows - 1]), 0.5)
         images = [viewer for row, viewer in new.items() if row.x is not None]
         if group is not None:  # a slit-jaw-only quicklook has no point
             coord.own(group, images)

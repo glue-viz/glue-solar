@@ -719,8 +719,13 @@ def test_a_restored_quicklook_has_the_aia_panels_ticked(app, qtbot, monkeypatch,
     panels = panels_list(app)
     tick(panels, "AIA 1700")
     qtbot.waitUntil(lambda: viewers["windows"] != [])
+    zoomed = viewers["windows"][0]["sji"].state
+    zoomed.x_min, zoomed.x_max = 5, 15
     app.save_session(str(tmp_path / "aia.glu"), absolute_paths=False)
     restored = restore(qtbot, monkeypatch, tmp_path / "aia.glu")
+    [again] = restored.tab(1)._solar_quicklook.viewers["windows"][0].values()
+    for limit in ("x_min", "x_max", "y_min", "y_max"):  # its zoom, not its whole image
+        assert getattr(again.state, limit) == pytest.approx(getattr(zoomed, limit))
     assert entries(panels)[-1] == ("AIA", False, [("AIA 1600", False), ("AIA 1700", True)])
     assert entries(panels_list(restored)) == entries(panels)
     titles = [[viewer.state.title for viewer in each.viewers[-1]] for each in (restored, app)]

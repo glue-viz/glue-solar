@@ -1808,6 +1808,40 @@ def test_an_observation_s_aia_cutout_is_linked_as_it_loads_and_a_panel_once_tick
     assert linked_data(collection) == {stack, sji, aia, other}
 
 
+def test_an_aia_panel_opens_on_its_whole_image(bare_app, qtbot, irispy_test_files):
+    # the row's shape cropped it to the middle half of its rows, as glue keeps the area shown once a panel is resized
+    raster, sji = sit_and_stare(irispy_test_files)
+    aia = image_data(find_irispy_test_file(irispy_test_files, SNS.format("SJI_1400_t000")))
+    aia.meta.update(INSTRUME="AIA_3", TDESC1="1600")
+    bare_app.resize(1600, 1000)
+    bare_app.show()
+    viewers = quicklook(bare_app, [raster, sji, aia])
+    panels = panels_list(bare_app)
+    tick(panels, "AIA 1600")
+    qtbot.waitUntil(lambda: viewers["windows"] != [])
+    [panel] = viewers["windows"][0].values()
+    rows, columns = aia.shape[1:]
+
+    def whole():
+        state = panel.state
+        inside = state.x_min <= -0.5 < columns - 0.5 <= state.x_max and state.y_min <= -0.5 < rows - 0.5 <= state.y_max
+        # and no more: the rows or the columns fill the panel
+        fills = pytest.approx(columns) == state.x_max - state.x_min or pytest.approx(rows) == state.y_max - state.y_min
+        return inside and fills
+
+    qtbot.wait(20)
+    assert whole()
+    tick(panels, "SJI 1400", on=False)  # laid out again
+    qtbot.wait(20)
+    assert whole()
+    panel.state.x_min, panel.state.x_max = 5, 15
+    zoomed = panel.state.x_min + panel.state.x_max, panel.state.y_min + panel.state.y_max
+    tick(panels, "SJI 1400")
+    qtbot.wait(20)
+    assert (panel.state.x_min + panel.state.x_max, panel.state.y_min + panel.state.y_max) == pytest.approx(zoomed)
+    assert not whole()
+
+
 def test_iris_field_of_view_boxes_the_raster_and_the_slit_jaw_image_on_an_aia_panel(
     bare_app, qtbot, tmp_path, irispy_test_files
 ):
