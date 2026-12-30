@@ -1901,6 +1901,8 @@ def _iris_table(app, datasets, window, main):
     for cube in [data for data in datasets if describe.role(data) == "aia" and describe.placeable(data)]:
         kind = str(cube.meta["INSTRUME"])[:3]  # AIA or SOT
         name = f"{kind} {_sji_title(cube)}"
+        if kind == "SOT":  # as the labels of its band's cubes, which can hold some hours each
+            name += f" from {np.datetime_as_string(describe.times(cube, None)[0], 'm')[11:]}"
         name = name if name not in labels else f"{name} ({sum(each.startswith(name) for each in labels) + 1})"
         labels[name] = kind
         panels.append(_Panel("sji", cube, name, cube.ndim - 1, cube.ndim - 2, (0,) * cube.ndim, "equal", name))

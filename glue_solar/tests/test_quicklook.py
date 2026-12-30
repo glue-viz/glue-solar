@@ -6581,18 +6581,19 @@ def test_a_slit_jaw_only_quicklook_turns_its_panels_on_and_off(bare_app, qtbot, 
 
 
 def test_a_slit_jaw_only_quicklook_lists_its_sot_cubes_each_by_a_name_of_its_own(bare_app, qtbot, irispy_test_files):
-    # with no raster and so no point: two SOT cubes of one band, as an observation's SOTFG files give, each a
-    # panel once ticked
-    cubes = [image_data(find_irispy_test_file(irispy_test_files, SNS.format("SJI_1400_t000"))) for _ in range(2)]
-    for cube in cubes:  # read as SOT cubes are, with the slit-jaw image's frames
+    # with no raster and so no point: SOT cubes of one band, as an observation's SOTFG files give for some hours each,
+    # each a panel once ticked
+    cubes = [image_data(find_irispy_test_file(irispy_test_files, SNS.format("SJI_1400_t000"))) for _ in range(3)]
+    for cube, hours in zip(cubes, (0, 3, 3)):  # read as SOT cubes are, with the slit-jaw image's frames
         cube.meta.update(INSTRUME="SOT/WB", TDESC1="G band 4305")
+        cube.update_components({cube.id["Time"]: cube["Time"] + np.timedelta64(hours, "h")})
     viewers = quicklook(bare_app, [*slit_jaws(irispy_test_files)[:1], *cubes])
     panels = panels_list(bare_app)
     assert entries(panels) == [
         ("SJI 1400", True),
-        ("SOT", False, [("SOT G band 4305", False), ("SOT G band 4305 (2)", False)]),
+        ("SOT", False, [(f"SOT G band 4305 from {at}", False) for at in ("00:18", "03:18", "03:18 (2)")]),
     ]
-    tick(panels, "SOT G band 4305 (2)")
+    tick(panels, "SOT G band 4305 from 03:18")
     qtbot.waitUntil(lambda: viewers["windows"] != [])
     assert viewers["windows"][0]["sji"].state.reference_data is cubes[1]
     assert not viewers["windows"][0]["sji"].parent().isHidden()

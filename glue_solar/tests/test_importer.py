@@ -469,7 +469,7 @@ def test_sot_cubes_are_listed_by_observation_and_loaded(qtbot, tmp_path, irispy_
     assert [data.label for data in dialog.datasets] == [
         "SOT 6302A B_LOS 2016-01-08 19:12 scan 18:50:06",
         "SOT 6302A B_LOS 2016-01-08 19:12 scan 19:00:00",
-        "SOT TF Na I 5896 2016-01-08 19:12",
+        "SOT TF Na I 5896 2016-01-08 19:12 from 19:04",
     ]
     assert [data.main_components[0].label for data in dialog.datasets] == ["SOT 6302A B_LOS"] * 2 + ["SOT TF Na I 5896"]
     assert dialog.first_image is dialog.datasets[0]
