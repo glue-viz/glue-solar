@@ -144,15 +144,15 @@ Light curves, rows and columns
 
 The Coordinate menu's "Point" submenu plots the data through the point. Each plot follows the point.
 
-- **"Light curves at the point"**, on any Image viewer of IRIS, AIA or SOT data, plots the value at
-  the point, in DN / s, against time in one Scatter viewer. It has a curve for each window with
-  exposures or scans, and one for each slit-jaw channel the quicklook shows. A window's curve is over
-  the wavelength or band its map shows when the entry is chosen, else its line core. Each curve is a
-  new dataset: ``<label> light curve <wavelength>``, a band's written as ``2796.17–2796.37``, or
-  ``<label> light curve`` for a slit-jaw image. That one ends in ``under the slit`` where the point is
-  under it in most frames, so that the curve is of the slit's shadow: on a sit-and-stare raster, and on
-  one of a few steps at the step its slit-jaw channel is taken at.
-  "ECSV (with Time)" exports a curve (see :ref:`Exporting derived data
+- **"Light curves at the point"**, on any Image viewer of IRIS, AIA or SOT data once a raster has a
+  point, as a quicklook's does, plots the value at the point, in DN / s, against time in one Scatter
+  viewer. It has a curve for each window with exposures or scans, and one for each slit-jaw channel
+  the quicklook shows. A window's curve is over the wavelength or band its map shows when the entry
+  is chosen, else its line core. Each curve is a new dataset: ``<label> light curve <wavelength>``,
+  a band's written as ``2796.17–2796.37``, or ``<label> light curve`` for a slit-jaw image. That one
+  ends in ``under the slit`` where the point is under it in most frames, so that the curve is of the
+  slit's shadow: on a sit-and-stare raster, and on one of a few steps at the step its slit-jaw
+  channel is taken at. "ECSV (with Time)" exports a curve (see :ref:`Exporting derived data
   <glue_solar_users_guide_exporting_derived_data>`).
 - **"Row at the point"** and **"Column at the point"**, on any raster map: the map's row along x, or
   its column along the slit, through the point.
