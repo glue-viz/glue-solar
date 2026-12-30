@@ -353,6 +353,8 @@ def _ask_download(tiles, at):
                 box.setValue(value)
                 box.valueChanged.connect(update)
                 row.addWidget(box)
+            first, last = boxes[axis]
+            first.valueChanged.connect(last.setMinimum)  # which raises a last step before it
             form.addRow(f"{name} ({size}):", row)
             continue
         value = str(at[axis])

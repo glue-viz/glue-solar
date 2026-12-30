@@ -2642,15 +2642,19 @@ def test_download_these_frames_offers_again_the_files_of_a_transfer_that_stopped
 @small_visp_dated_2044
 def test_download_these_frames_says_why_it_has_no_file_to_send(app, qtbot, monkeypatch, tmp_path):
     shutil.copy(small_visp(), tmp_path)
+    shutil.copy(small_visp().parent / "0.fits", tmp_path)
     shutil.copytree(small_visp().parent, tmp_path / "there")
-    with pytest.warns(UserWarning, match="0 of 3 files"):
+    with pytest.warns(UserWarning, match="1 of 3 files"):
         tiles = [load_data(str(tmp_path / "test_visp.asdf")), load_data(str(tmp_path / "there" / "test_visp.asdf"))]
     app.data_collection.extend(tiles)
-    for tile in tiles:  # a mosaic's two tiles, the first's files missing
+    for tile in tiles:  # a mosaic's two tiles, two of the first's files missing
         tile._mosaic = tiles
-    # a range of no step
+    # a step that is there
     with pytest.raises(ValueError, match="No FITS file of VISP qVXjk to download at this choice"):
-        download(app, qtbot, monkeypatch, tiles[0], {"first": 2, "last": 0})
+        download(app, qtbot, monkeypatch, tiles[0], {"last": 0})
+    # no last step before the first: it said that the files missing were there or on their way
+    _, transfer = download(app, qtbot, monkeypatch, tiles[0], {"last": 1, "first": 2})
+    assert [path.name for path in transfer.call_args.args[0]] == ["2.fits"]
     # those missing of a tile removed from glue, before a dialog
     app.data_collection.remove(tiles[0])
     with pytest.raises(ValueError, match=re.escape(f"of VISP qVXjk in glue is in {tmp_path / 'there'} or on its way")):
