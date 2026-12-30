@@ -115,9 +115,15 @@ To fit a line in every spectrum of a raster window, or of each scan of a stack:
    :ref:`The spectrum panel <glue_solar_users_guide_iris_spectrum_panel>`).
 2. Set the viewer's function to "Mean" or "Median", and its x unit to a length, such as
    ``Angstrom``, or to ``km / s`` from the rest wavelength.
-3. Fit one spectrum with "Gaussian + constant": drag over the line and press "Fit". "Settings"
-   builds the model (see :ref:`Building the model <glue_solar_users_guide_iris_fit_settings>`).
-4. Press "Fit every spectrum", beside "Fit". Its tooltip says why while it is grayed.
+3. Fit one spectrum: pick a line in "Function", such as "Gaussian + constant", drag over the line
+   and press "Fit". :ref:`Choosing the line <glue_solar_users_guide_iris_fit_functions>` tells the
+   functions apart, and "Settings" changes the model (see :ref:`Building the model
+   <glue_solar_users_guide_iris_fit_settings>`). Pick a spectrum whose line stands well above the
+   noise: in every other one, the line is sought within two widths of this fit's center, a Gaussian's
+   width being its ``stddev``. From a fit of a noise peak, all the maps are wrong, and may still have
+   ``quality`` 0.
+4. Press "Fit every spectrum", beside "Fit". While it is grayed, as after a fit that did not
+   converge, its tooltip says why.
 
 The viewer's last such fit is fitted to every spectrum over the range dragged, on all processor
 cores. A fit made in ``km / s`` is converted to Angstrom exactly. A progress dialog shows the run;
@@ -141,16 +147,52 @@ has samples left out, missing or saturated. Then comes each parameter of the mod
 A script of your own that starts glue needs Python's ``if __name__ == "__main__":`` guard, as the
 fits run in processes that import it.
 
+.. _glue_solar_users_guide_iris_fit_functions:
+
+**Choosing the line.** Each of these functions of the "Fit" tab is ready to fit, its starts from the
+data, and keeps its own "Settings" in each viewer:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Function
+     - For
+   * - Gaussian + constant
+     - most optically thin lines
+   * - Two Gaussians + constant
+     - a narrow core on a broad wing, or two peaks, as of Mg II k and h: both in emission or both in
+       absorption, unless "Settings" bounds one amplitude above 0 and the other below. Line 1 is the
+       bluer of two peaks. "Fit" tries several starts and keeps the closest fit. "Fit every spectrum"
+       starts each spectrum once, from your fit, so a pixel's maps can be further off than "Fit"
+       there, most often in absorption, even with ``quality`` 0. On a line that is one Gaussian, the
+       second fits its noise. Each is centered within the fitted range and, at half maximum, from one
+       sample to that range wide, unless "Settings" bounds its ``mean`` or ``stddev``: "Fit every
+       spectrum" gives one that stops there ``quality`` 3
+   * - Lorentzian + constant
+     - a line with broad wings
+   * - Moffat + constant
+     - a line whose wings are between a Lorentzian's, at ``alpha`` 1, and a Gaussian's, at 100, the
+       ends of its range unless "Settings" says otherwise. A line that is a Gaussian stops at 100, with
+       ``quality`` 3 in "Fit every spectrum"
+   * - Voigt + constant
+     - a Lorentzian broadened by a Gaussian, ``fwhm_L`` and ``fwhm_G`` wide, such as by the
+       instrument's profile, whose width you can fix in "Settings". Neither width goes below a tenth
+       of a sample. It fits single spectra only: use the Moffat to fit every spectrum
+
+glue's own "Gaussian" and "Polynomial" take no "Fit every spectrum".
+
 .. _glue_solar_users_guide_iris_fit_settings:
 
-**Building the model.** "Settings" on the "Fit" tab lists the components of "Gaussian + constant",
-at first a constant background and a Gaussian. Pick a Gaussian, a Lorentzian, or a constant,
-linear or polynomial background (with its degree) and press "Add"; "Remove" drops one. Each parameter
-has a start (blank: from the data), "Fixed", and a lower and an upper bound, either alone. A line's
-parameter can be "Tied to" the same parameter of a line above it. A tied amplitude or width is that
-line's times the ratio (blank: the same). A tied center is that line's plus the separation, in the x
-unit. A tie to a tied line follows it, its separations adding up and its ratios multiplying. For
-C II 1334.53 Å and its 1335.66 and 1335.71 Å blend:
+**Building the model.** "Settings" on the "Fit" tab lists the components of the function picked, such
+as a constant background and a Gaussian. Pick a Gaussian, a Lorentzian, a Moffat, a Voigt, or a
+constant, linear or polynomial background (with its degree) and press "Add"; "Remove" drops one. Each
+parameter has a start (blank: from the data), "Fixed", and a lower and an upper bound, either alone. A
+line's parameter can be "Tied to" the same parameter of a line above it, or to the like one of a line
+of another kind, such as a Gaussian's ``stddev`` to a Lorentzian's ``fwhm``. A tied amplitude or width
+is that parameter times the ratio (blank: the same). A tied center is that line's plus the
+separation, in the x unit. A tie to a tied line follows it, its separations adding up and its ratios
+multiplying. For C II 1334.53 Å and its 1335.66 and 1335.71 Å blend:
 
 1. Add two Gaussians and give ``mean_1`` the start 1334.53.
 2. Tie ``mean_2`` to ``mean_1`` by 1.1305, and ``mean_3`` to ``mean_1`` by 1.1756.
@@ -173,10 +215,10 @@ separations then in it.
 tie to a file, and "Open…" reads one back. Its values are in the x unit it was made in.
 
 **Mg II.** Mg II k and h are each double-peaked. Drag the Fit range over one line's core, about
-±40 km / s, and press "Mg II two peaks" in Settings. The model is then two Gaussians on a constant,
-one for each emission peak (k2v and k2r, or h2v and h2r), each starting at its peak. Fit the other
-line in its own range. For the peaks' and line centers' positions without a fit, use "IRIS: Mg II
-features…".
+±40 km / s, and fit "Two Gaussians + constant", or press "Mg II two peaks" in Settings, which keeps
+both in emission. The model is then two Gaussians on a constant, one for each emission peak (k2v and
+k2r, or h2v and h2r). Fit the other line in its own range. For the peaks' and line centers'
+positions without a fit, use "IRIS: Mg II features…".
 
 **Rest wavelength from a measured line.** Level 2 wavelengths can be off by 5 to 10 km / s, and the
 FUV and NUV drift apart. Measure the offset in a quicklook's spectrum panel, on a line nearly at

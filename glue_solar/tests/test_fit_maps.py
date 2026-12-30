@@ -26,10 +26,11 @@ import astropy.units as u
 from astropy import constants
 from astropy.io import fits
 from astropy.modeling import models
+from astropy.modeling.fitting import TRFLSQFitter
 
 import glue_solar
 from glue_solar import describe
-from glue_solar.fitters import GaussianConstantFitter, _component
+from glue_solar.fitters import GaussianConstantFitter, VoigtConstantFitter, _component
 from glue_solar.sources import analysis, fit_maps
 from glue_solar.sources.loaders import iris
 from glue_solar.sources.loaders.iris import WCS_LOCK, keep_hpc_linked, link_hpc, raster_data
@@ -107,7 +108,10 @@ def test_the_button_follows_the_viewer_s_iris_fit(app, qtbot, scan_path):
     button = tools.button_fit_every
     [row] = [row for row in tools.findChildren(QtWidgets.QHBoxLayout) if row.indexOf(button) >= 0]
     assert row.indexOf(button) == row.indexOf(tools.ui.button_fit) + 1  # beside Fit
-    none = "This viewer has no IRIS fit: fit a spectrum of a raster window with 'Gaussian + constant' first."
+    none = (
+        "This viewer has no IRIS fit: fit a spectrum of a raster window with 'Gaussian + constant', or another line on a "
+        "constant, first."
+    )
     assert (button.isEnabled(), button.toolTip()) == (False, none)
     tools.fit_function = PolynomialFitter  # glue's own
     tools.rng_mode.state.x_min, tools.rng_mode.state.x_max = LINE
@@ -119,6 +123,10 @@ def test_the_button_follows_the_viewer_s_iris_fit(app, qtbot, scan_path):
     fit(qtbot, tools)
     assert button.isEnabled()
     assert button.toolTip() == f"Fit every spectrum of {raster.label} with this viewer's last IRIS fit"
+    tools.fit_function = VoigtConstantFitter
+    fit(qtbot, tools)
+    voigt = "A Voigt line fits single spectra only: fit with 'Moffat + constant', whose wings vary too, to fit every one."
+    assert (button.isEnabled(), button.toolTip()) == (False, voigt)
 
 
 def test_a_failed_fit_shows_its_reason_alone(app, qtbot, monkeypatch, scan_path):
@@ -152,7 +160,24 @@ def test_a_failed_fit_shows_its_reason_alone(app, qtbot, monkeypatch, scan_path)
         assert tools._fit_artists == []  # not the curve of the fit before
 
 
-@pytest.mark.parametrize("line", [models.Gaussian1D(), models.Lorentz1D()])
+@pytest.mark.filterwarnings("ignore:The fit may be unsuccessful")  # astropy's, which no one sees in glue
+def test_a_fit_that_did_not_converge_fits_no_other_spectrum(app, qtbot, monkeypatch, scan_path):
+    """Its line may lie on noise, where every spectrum's line would be sought, and called good."""
+    [raster] = raster_data([scan_path], ["Si IV 1403"])
+    app.data_collection.append(raster)
+    tools = profile(app, raster)
+    call = TRFLSQFitter.__call__
+    monkeypatch.setattr(TRFLSQFitter, "__call__", lambda *args, **kw: call(*args, **{**kw, "maxiter": 1}))
+    fit(qtbot, tools)
+    assert "Not converged" in tools.ui.text_log.toPlainText()
+    button = tools.button_fit_every
+    assert (button.isEnabled(), button.toolTip()) == (
+        False,
+        f"The last IRIS fit of {raster.label} did not converge: fit a spectrum whose line is brighter, or another range.",
+    )
+
+
+@pytest.mark.parametrize("line", [models.Gaussian1D(), models.Lorentz1D(), models.Moffat1D()])
 @pytest.mark.parametrize("unit", ["Angstrom", "km / s"])
 def test_the_report_gives_a_line_as_every_spectrums_maps_do(app, qtbot, monkeypatch, scan_path, line, unit):
     """
@@ -292,6 +317,32 @@ def test_a_fit_in_km_s_converts_to_the_same_fit_in_angstrom(background):
         # a width's lower bound is astropy's least positive float32, which converts as a width
         for got, want in zip(km_s.bounds[name], angstrom.bounds[name]):  # pytest 9.2's approx takes no None
             assert got is want is None or got == pytest.approx(want, rel=1e-12, abs=1e-30)
+
+
+@pytest.mark.parametrize(
+    ("line", "converted"),
+    [
+        (models.Moffat1D(40, -30, 12, 2.5), [40, 1402.6296, 0.05615, 2.5]),
+        (models.Voigt1D(-30, 40, 12, 24), [1402.6296, 40, 0.05615, 0.1123]),
+    ],
+)
+def test_the_widths_of_a_line_convert_from_km_s_and_its_shape_does_not(line, converted):
+    """From -30 and 12 km / s, by 1402.77 Å / 299792.458 km / s, 0.0046791 Å each, from 1402.77 Å."""
+    fitted = fit_maps._in_angstrom(line, *fit_maps._to_angstrom("km / s", REST))
+    assert fitted.parameters == pytest.approx(converted, rel=1e-4)
+
+
+def test_a_line_stopped_at_an_end_of_the_range_is_within_it_in_angstrom(app, qtbot, scan_path):
+    """As one of Two Gaussians on a line of one: km / s and back round it out of the window's samples."""
+    [raster] = raster_data([scan_path], ["Si IV 1403"])
+    app.data_collection.append(raster)
+    tools = profile(app, raster, "km / s")
+    model = fit(qtbot, tools, (-180, 180))
+    speeds, wavelengths = tools.viewer.layers[0].state.profile[0], describe.wavelengths(raster)[0]
+    inside = np.abs(speeds) <= 180
+    for end in (0, -1):
+        model.mean_1 = speeds[inside][end] * (1 + 1e-12)
+        assert fit_maps._last_fit(raster, model)[0].mean_1.value == wavelengths[inside][end]
 
 
 def test_a_tied_separation_reaches_the_window_in_angstrom():

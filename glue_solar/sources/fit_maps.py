@@ -77,14 +77,16 @@ def _in_angstrom(model, scale, shift):
     """
     from astropy.modeling import models
 
-    from glue_solar.fitters import _LINES, _leaves, _tie
+    from glue_solar.fitters import _leaves, _tie, roles
 
     model, compound = model.copy(), model.n_submodels > 1
     for index, leaf in enumerate(_leaves(model)):
         parameters = [getattr(model, name + (f"_{index}" if compound else "")) for name in leaf.param_names]
-        if isinstance(leaf, _LINES):
-            _, center, width = parameters
-            for parameter, offset in ((center, shift), (width, 0)):
+        if line := roles(leaf):
+            for name, parameter in zip(leaf.param_names, parameters, strict=True):
+                if line[name] in ("height", "shape"):  # not along x
+                    continue
+                offset = shift if line[name] == "center" else 0
                 parameter.value = parameter.value * scale + offset
                 parameter.bounds = tuple(
                     None if bound is None else bound * scale + offset for bound in parameter.bounds
@@ -109,19 +111,30 @@ def _in_angstrom(model, scale, shift):
 def _viewer_fit(tools):
     """
     The data of the last IRIS fit on ``tools``, a Profile viewer's Fit tab (`glue_solar.fitters._fit`), of data in its
-    collection, and the fit's model; raises why for none, or for data that is not an IRIS raster window or stack.
+    collection, and the fit's model; raises why for none, for data that is not an IRIS raster window or stack, or for a
+    Voigt line, of which irispy's ``maps_from_fit`` gives no velocity, width or intensity.
     """
-    from glue_solar.fitters import GaussianConstantFitter
+    from astropy.modeling import models
+
+    from glue_solar.fitters import GaussianConstantFitter, _leaves
 
     collection = tools.viewer.session.data_collection
     fits = [(data, model) for data, model in vars(tools).get("_iris_fits", {}).items() if data in collection]
     if not fits:
         raise ValueError(
-            f"This viewer has no IRIS fit: fit a spectrum of a raster window with '{GaussianConstantFitter.label}' "
-            "first."
+            f"This viewer has no IRIS fit: fit a spectrum of a raster window with '{GaussianConstantFitter.label}', or "
+            "another line on a constant, first."
         )
     data, model = max(fits, key=lambda fit: fit[1].meta["fitted"])
     analysis.check(data)
+    if not model.meta["converged"]:  # its line may lie on noise, where every other spectrum's would then be sought
+        raise ValueError(
+            f"The last IRIS fit of {data.label} did not converge: fit a spectrum whose line is brighter, or another range."
+        )
+    if any(isinstance(leaf, models.Voigt1D) for leaf in _leaves(model)):
+        raise ValueError(
+            "A Voigt line fits single spectra only: fit with 'Moffat + constant', whose wings vary too, to fit every one."
+        )
     return data, model
 
 
@@ -131,7 +144,7 @@ def _last_fit(data, model):
     its range, the unit of the values it fits, whether they are DN / s, and the rest wavelength of ``data``; raises why
     for one the window cannot take.
     """
-    from glue_solar.fitters import _LINES, _leaves
+    from glue_solar.fitters import _leaves, roles
 
     meta, last = model.meta, f"The last IRIS fit of {data.label}"
     if meta["function"] == "sum":
@@ -160,13 +173,15 @@ def _last_fit(data, model):
     crop, _ = analysis.window(data, (low, high), f"the range of the last IRIS fit, {low:.3f} to {high:.3f} Å")
     low, high = describe.wavelengths(data)[0][crop][[0, -1]]
     for index, leaf in enumerate(_leaves(model)):
-        if isinstance(leaf, _LINES):
-            center = getattr(model, leaf.param_names[1] + (f"_{index}" if model.n_submodels > 1 else ""))
-            if not low <= center.value <= high:  # irispy's ``starts_from_model`` takes none, once the run began
+        for name in [name for name, role in roles(leaf).items() if role == "center"]:
+            center = getattr(model, name + (f"_{index}" if model.n_submodels > 1 else ""))
+            # irispy's ``starts_from_model`` takes none, once the run began; one stopped at an end may be out by rounding
+            if not low - 1e-6 <= center.value <= high + 1e-6:
                 raise ValueError(
                     f"{last} has a line at {center.value:.3f} Å, outside the wavelengths fitted, {low:.3f} to "
                     f"{high:.3f} Å: fit again over a range with the line inside it."
                 )
+            center.value = np.clip(center.value, low, high)
             if center.bounds == (None, None) and not (center.fixed or center.tied):
                 center.bounds = low, high  # else noise is fitted by a line far outside, flagged as good
     per_second = meta["attribute"] == rate

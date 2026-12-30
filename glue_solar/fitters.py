@@ -3,11 +3,13 @@ Lines on a background, composed in Settings, for the Fit tab of glue's Profile v
 first Profile viewer.
 """
 
+import contextlib
 import copy
 import functools
 import json
 import operator
 import time
+import warnings
 import weakref
 
 import numpy as np
@@ -18,7 +20,7 @@ from glue_qt.utils.decorators import messagebox_on_error
 from glue_qt.viewers.profile.profile_tools import ProfileTools
 from matplotlib.colors import to_hex, to_rgb
 from qtpy import QtWidgets
-from scipy import signal
+from scipy import signal, special
 
 import astropy.units as u
 from astropy import constants
@@ -32,16 +34,76 @@ from glue_solar.sources.loaders.lazy import at_ceiling
 _KINDS = {
     "Gaussian": models.Gaussian1D,
     "Lorentzian": models.Lorentz1D,
+    "Moffat": models.Moffat1D,
+    "Voigt": models.Voigt1D,
     "Constant": models.Const1D,
     "Linear": models.Linear1D,
     "Polynomial": models.Polynomial1D,
 }
-_LINES = (models.Gaussian1D, models.Lorentz1D)  # amplitude, center and width, as irispy's maps_from_fit takes them
+# What each parameter of a line is, by its name in astropy, whose lines share neither names, number nor order
+_ROLES = {
+    models.Gaussian1D: {"amplitude": "height", "mean": "center", "stddev": "width"},
+    models.Lorentz1D: {"amplitude": "height", "x_0": "center", "fwhm": "width"},
+    models.Moffat1D: {"amplitude": "height", "x_0": "center", "gamma": "width", "alpha": "shape"},
+    models.Voigt1D: {"amplitude_L": "height", "x_0": "center", "fwhm_G": "width", "fwhm_L": "width"},
+}
+_POSITIVE = ("width", "shape")
+
+
+def roles(leaf):
+    """What each parameter of ``leaf``, a component of a model, is, by its name (`_ROLES`): none for a background."""
+    return _ROLES.get(type(leaf), {})
+
+
+def _of_role(leaf, role):
+    """The parameter of ``leaf`` that is its ``role``, the first of two, or None."""
+    return next((name for name, its in roles(leaf).items() if its == role), None)
+
+
+def _tied_to(leaf, name, line):
+    """The parameter of ``line`` that ``name`` of ``leaf`` ties to, the same or of its role, or None but between lines."""
+    return name if roles(leaf) and name in roles(line) else _of_role(line, roles(leaf).get(name))
+
+
+def _measures(leaf):
+    """
+    The full width at half maximum of ``leaf``, a line, and its integral, each with its slope with every parameter that
+    enters it, by name. They are those of irispy's ``maps_from_fit``, which takes no Voigt: the width of one is within
+    0.02 % of its profile's (Olivero & Longbothum 1977), and the integral that of the Lorentzian its amplitude is of.
+    """
+    value = dict(zip(leaf.param_names, leaf.parameters, strict=True))
+    value.update({name: abs(value[name]) for name, role in roles(leaf).items() if role == "width"})
+    if isinstance(leaf, models.Voigt1D):
+        height, lorentz, gauss = (value[name] for name in ("amplitude_L", "fwhm_L", "fwhm_G"))
+        root = np.hypot(np.sqrt(0.2166) * lorentz, gauss)
+        fwhm = 0.5346 * lorentz + root, {"fwhm_L": 0.5346 + 0.2166 * lorentz / root, "fwhm_G": gauss / root}
+        half = np.pi / 2
+        return fwhm, (half * height * lorentz, {"amplitude_L": half * lorentz, "fwhm_L": half * height})
+    if isinstance(leaf, models.Moffat1D):
+        alpha = value["alpha"]
+        to_fwhm = 2 * np.sqrt(np.expm1(np.log(2) / alpha))
+        to_area = special.beta(alpha - 0.5, 0.5) if alpha > 0.5 else np.inf  # of wings too broad for one
+    elif isinstance(leaf, models.Gaussian1D):
+        to_fwhm, to_area = np.sqrt(8 * np.log(2)), np.sqrt(2 * np.pi)
+    else:
+        to_fwhm, to_area = 1, np.pi / 2
+    amplitude, _, width, *shape = roles(leaf)
+    height, spread = value[amplitude], value[width]
+    fwhm = to_fwhm * spread, {width: to_fwhm}
+    area = to_area * height * spread, {amplitude: to_area * spread, width: to_area * height}
+    if shape:
+        fwhm[1]["alpha"] = -2 * np.log(2) * 2 ** (1 / alpha) / (alpha**2 * to_fwhm) * spread
+        area[1]["alpha"] = area[0] * (special.digamma(alpha - 0.5) - special.digamma(alpha))
+    return fwhm, area
 
 
 def _component(leaf):
-    """``leaf``, an astropy model, as a component of `GaussianConstantFitter`, each parameter's settings blank."""
-    return leaf, {name: {"value": None, "fixed": False, "limits": None, "tie": None} for name in leaf.param_names}
+    """``leaf``, an astropy model, as a component of `GaussianConstantFitter`, each parameter's settings at first."""
+    settings = {name: {"value": None, "fixed": False, "limits": None, "tie": None} for name in leaf.param_names}
+    if isinstance(leaf, models.Moffat1D):
+        # from a Lorentzian to nearly a Gaussian: above, alpha runs away with gamma, and at 0.5 the integral is infinite
+        settings["alpha"]["limits"] = (1, 100)
+    return leaf, settings
 
 
 def _name(name, index, components):
@@ -148,7 +210,7 @@ class _Settings(QtWidgets.QDialog):
             remove = QtWidgets.QPushButton("Remove")
             remove.clicked.connect(functools.partial(self._remove, index))
             grid.addWidget(remove, row, 6)
-            for position, name in enumerate(leaf.param_names):
+            for name in leaf.param_names:
                 setting = settings[name]
                 target, tied_by = setting["tie"] or (None, None)
                 start, lower, upper, by = (
@@ -158,9 +220,9 @@ class _Settings(QtWidgets.QDialog):
                 fixed, tie = QtWidgets.QCheckBox(), QtWidgets.QComboBox()
                 fixed.setChecked(setting["fixed"])
                 tie.addItem("", None)
-                for other, (line, _) in enumerate(self.components[:index] if isinstance(leaf, _LINES) else []):
-                    if isinstance(line, _LINES):  # a line above it, the same parameter
-                        tie.addItem(_name(line.param_names[position], other, self.components), other)
+                for other, (line, _) in enumerate(self.components[:index]):
+                    if like := _tied_to(leaf, name, line):  # of a line above it
+                        tie.addItem(_name(like, other, self.components), other)
                 tie.setCurrentIndex(max(tie.findData(target), 0))
                 tie.setEnabled(tie.count() > 1)
                 by.setEnabled(tie.count() > 1)
@@ -250,10 +312,10 @@ class _Settings(QtWidgets.QDialog):
         for index, (leaf, settings) in enumerate(self.components):
             for name, setting in settings.items():
                 full, (lower, upper) = _name(name, index, self.components), setting["limits"] or (None, None)
-                if isinstance(leaf, _LINES) and name == leaf.param_names[-1]:  # a width, positive as `fit` keeps it
+                if (role := roles(leaf).get(name)) in _POSITIVE:  # as `fit` keeps it
                     lower = max(lower or 0, 0)
                     if setting["value"] is not None and setting["value"] <= 0:
-                        raise ValueError(f"The width {full}, {setting['value']:g}, is not above 0.")
+                        raise ValueError(f"The {role} {full}, {setting['value']:g}, is not above 0.")
                 if None not in (lower, upper) and not lower < upper:
                     raise ValueError(f"The lower bound of {full}, {lower:g}, is not below its upper bound, {upper:g}.")
         self.fitter.components = self.components
@@ -262,26 +324,27 @@ class _Settings(QtWidgets.QDialog):
 
 class GaussianConstantFitter(AstropyFitter1D):
     """
-    The sum of the components set in Settings (`_Settings`), by default a Gaussian on a constant, fitted with astropy's
+    The sum of the components set in Settings (`_Settings`), at first the ``lines`` on a constant, fitted with astropy's
     ``TRFLSQFitter`` to the finite samples, as an IRIS window's fill is NaN, one at least per free parameter, but for
     those ``saturated``, a lower bound only, which place the starts alone. Starts left blank come from the data:
     the first background at their median, flat, and each line at its peak from it, emission or absorption, among the
     samples nearer its center than any other line's, the center its start, its tie, or else one of the most prominent
-    peaks, of the sign the amplitude bounds of the lines so started agree on, if any, and its width that of its
-    samples above half the peak, a Gaussian's standard deviation or a Lorentzian's full width at half maximum. An
-    amplitude with no bounds keeps its start's sign, as a blend otherwise fits as one line up and one down. The
-    summary says why a fit did not converge and adds each line's center, its Doppler velocity and full width at half
-    maximum from the layer's rest wavelength and its integrated intensity, as irispy's ``maps_from_fit`` gives them,
-    each value's standard deviation, from the fit's covariance to first order, but for those a fixed or tied parameter
-    enters, how many saturated samples were left out and how many kept include saturated pixels.
+    peaks, of the sign the amplitude bounds of the lines so started agree on, if any, and its full width at half
+    maximum that of its samples above half the peak (`_measures`). An amplitude with no bounds keeps its start's sign,
+    as a blend otherwise fits as one line up and one down. The summary says why a fit did not converge and adds each
+    line's center, its Doppler velocity and full width at half maximum from the layer's rest wavelength and its
+    integrated intensity, as irispy's ``maps_from_fit`` gives them, each value's standard deviation, from the fit's
+    covariance to first order, but for those a fixed or tied parameter enters, how many saturated samples were left out
+    and how many kept include saturated pixels.
     """
 
     label = "Gaussian + constant"
     fitting_cls = fitting.TRFLSQFitter
     settings_widget = _Settings  # glue-qt's Settings, with `glue_patches._on_settings`
+    lines = ("Gaussian",)  # of `_KINDS`, at first
 
     def __init__(self, **params):
-        self.components = [_component(models.Const1D()), _component(models.Gaussian1D())]
+        self.components = [_component(_KINDS[kind]()) for kind in ("Constant", *self.lines)]
         super().__init__(**params)
 
     @property
@@ -300,22 +363,23 @@ class GaussianConstantFitter(AstropyFitter1D):
     def model_cls(self, **starts):  # glue's hook, given each parameter's start
         model = functools.reduce(operator.add, [leaf.copy() for leaf, _ in self.components])
         for index, (leaf, settings) in enumerate(self.components):
-            for position, name in enumerate(leaf.param_names):
+            for name in leaf.param_names:
+                role = roles(leaf).get(name)
                 full, tie = _name(name, index, self.components), settings[name]["tie"]
                 parameter = getattr(model, full)
                 if starts.get(full) is not None:
                     parameter.value = starts[full]
-                if isinstance(leaf, _LINES) and position == 0:  # keeps its sign
+                if role == "height":  # keeps its sign
                     parameter.bounds = (0, None) if parameter.value >= 0 else (None, 0)
-                if isinstance(leaf, _LINES) and position == 2:  # positive, as irispy's
+                if role in _POSITIVE:  # as irispy's
                     parameter.bounds = (models.Gaussian1D.stddev.bounds[0], None)
                 if tie is not None:  # a center's separation, an amplitude's or width's ratio, blank for the same
                     target, by = tie
-                    other = _name(self.components[target][0].param_names[position], target, self.components)
+                    other = _name(_tied_to(leaf, name, self.components[target][0]), target, self.components)
                     # to the root of a chain, through its target's tie, set above: astropy computes each tie from the
                     # values before any tie (fitting.py `fitter_to_model_params_array`), so a tie to a tied one is stale
                     root, factor, offset = getattr(getattr(model, other).tied, "args", (other, 1, 0))
-                    ratio, separation = (1, by or 0) if position == 1 else (1 if by is None else by, 0)
+                    ratio, separation = (1, by or 0) if role == "center" else (1 if by is None else by, 0)
                     parameter.tied = _tie(root, factor * ratio, offset * ratio + separation)
         return model
 
@@ -333,11 +397,22 @@ class GaussianConstantFitter(AstropyFitter1D):
             if constraints[name]["fixed"] and constraints[name]["value"] is None:
                 constraints[name]["value"] = start
         model, fitter = self._get_model_fitter(x, y, dy, constraints)
-        # widths positive, as irispy's, whatever the bounds set in Settings, as an upper one alone, (None, upper)
+        voigt = any(isinstance(leaf, models.Voigt1D) for leaf, _ in self.components)
+        # positive, as irispy's, whatever the bounds set in Settings, as an upper one alone, (None, upper); a Voigt's
+        # widths, which astropy divides by, a tenth of a sample at least, as the samples resolve no less
         for index, (leaf, _) in enumerate(self.components):
-            width = getattr(model, _name(leaf.param_names[-1], index, self.components))
-            if isinstance(leaf, _LINES):
-                width.min = max(width.min or 0, 0)
+            least = 0.1 * np.ptp(x) / (len(x) - 1) if isinstance(leaf, models.Voigt1D) else 0
+            for name, role in roles(leaf).items():
+                if role in _POSITIVE:
+                    full = _name(name, index, self.components)
+                    parameter = getattr(model, full)
+                    parameter.min = max(parameter.min or 0, least)
+                    bounded = parameter.max is not None and not (parameter.fixed or parameter.tied)
+                    if bounded and parameter.max <= parameter.min:
+                        raise ValueError(
+                            f"{full} is bounded to {parameter.max:g} at most and fitted from a tenth of a sample, "
+                            f"{least:.3g}: raise its upper bound in Settings, or fix it"
+                        )
         for name, (lower, upper) in model.bounds.items():  # a start from the data within the bounds set in Settings
             if not (model.fixed[name] or model.tied[name]):
                 parameter = getattr(model, name)
@@ -345,24 +420,25 @@ class GaussianConstantFitter(AstropyFitter1D):
                     parameter.value, -np.inf if lower is None else lower, np.inf if upper is None else upper
                 )
         x, y, dy = x[fitted], y[fitted], dy if dy is None else dy[fitted]
-        return fitter(model, x, y, weights=self._sigma_to_weights(dy)), fitter
+        # a Voigt takes up to some 600, not astropy's 100, as its height and widths make up for each other
+        return fitter(model, x, y, weights=self._sigma_to_weights(dy), maxiter=1000 if voigt else 100), fitter
 
     def parameter_guesses(self, x, y, dy):
         level, spacing = np.median(y), np.ptp(x) / (len(x) - 1)
         lines = [
             (index, leaf, settings)
             for index, (leaf, settings) in enumerate(self.components)
-            if isinstance(leaf, _LINES)
+            if roles(leaf)
         ]
-        centered = [settings[leaf.param_names[1]] for _, leaf, settings in lines]  # each center's settings
+        centered = [settings[_of_role(leaf, "center")] for _, leaf, settings in lines]  # each center's settings
         unset = [setting for setting in centered if setting["tie"] is None and setting["value"] is None]
         # above the median, or below it, where those lines' amplitude bounds agree, so that a range edge or a central
         # reversal on the other side is no line, as in an Mg II core; zero beyond the range, so that a line at its
         # edge is a peak
         signs = {
-            _sign(settings[leaf.param_names[0]])
+            _sign(settings[_of_role(leaf, "height")])
             for _, leaf, settings in lines
-            if settings[leaf.param_names[1]] in unset
+            if settings[_of_role(leaf, "center")] in unset
         }
         peaked = next(iter(signs)) * (y - level) if signs in ({1}, {-1}) else np.abs(y - level)
         peaks, found = signal.find_peaks(np.pad(peaked, 1), prominence=0)
@@ -374,7 +450,7 @@ class GaussianConstantFitter(AstropyFitter1D):
         peaks = iter(np.sort(peaks[np.argsort(-found["prominences"], kind="stable")[: len(unset)]]) - 1)
         centers = {}
         for index, leaf, settings in lines:  # a center's start, tie, to a line above, or else a peak
-            setting = settings[leaf.param_names[1]]
+            setting = settings[_of_role(leaf, "center")]
             if setting["tie"] is not None:
                 target, by = setting["tie"]
                 centers[index] = centers[target] + (by or 0)
@@ -383,7 +459,7 @@ class GaussianConstantFitter(AstropyFitter1D):
         starts = {}
         for index, leaf, settings in lines:
             # emission or absorption, as its amplitude's bounds set, else the stronger
-            sign = _sign(settings[leaf.param_names[0]])
+            sign = _sign(settings[_of_role(leaf, "height")])
             excess = np.abs(y - level) if sign is None else sign * (y - level)
             distance = np.abs(x - centers[index])
             # the samples nearer its center than any other line's, its nearest at least
@@ -393,10 +469,16 @@ class GaussianConstantFitter(AstropyFitter1D):
             near = np.where(cell, excess, -np.inf)
             peak = np.argmax(near)
             fwhm = (np.count_nonzero(near >= near[peak] / 2) or 1) * spacing
-            amplitude, center, width = (_name(name, index, self.components) for name in leaf.param_names)
-            starts.update({amplitude: y[peak] - level, center: x[peak]})
-            starts[width] = fwhm / np.sqrt(8 * np.log(2)) if isinstance(leaf, models.Gaussian1D) else fwhm
-        backgrounds = [(index, leaf) for index, (leaf, _) in enumerate(self.components) if not isinstance(leaf, _LINES)]
+            unit = type(leaf)()  # astropy's own line, at 0, scaled to the peak
+            if shape := _of_role(leaf, "shape"):
+                setattr(unit, shape, settings[shape]["value"] or 1)  # by it the width
+            elif isinstance(leaf, models.Voigt1D):  # nearly a Gaussian, as most lines are: from others some fits stick
+                unit.fwhm_L = 0.1 * unit.fwhm_G
+            scale = {"height": (y[peak] - level) / unit(0), "width": fwhm / _measures(unit)[0][0]}
+            for name, role in roles(leaf).items():
+                start = x[peak] if role == "center" else getattr(unit, name).value * scale.get(role, 1)
+                starts[_name(name, index, self.components)] = start
+        backgrounds = [(index, leaf) for index, (leaf, _) in enumerate(self.components) if not roles(leaf)]
         for number, (index, leaf) in enumerate(backgrounds):  # the first at the median, flat
             for name in leaf.param_names:
                 starts[_name(name, index, self.components)] = (
@@ -418,9 +500,9 @@ class GaussianConstantFitter(AstropyFitter1D):
         linewidth = 3 * (linewidth or 0.5)  # 1.5 times the layer's: glue-qt passes half its width
         artists = super().plot(fit_result, axes, x, linewidth, alpha, color, normalize)
         leaves = _leaves(fit_result[0])
-        background = sum(leaf(x) for leaf in leaves if not isinstance(leaf, _LINES))
+        background = sum(leaf(x) for leaf in leaves if not roles(leaf))
         for leaf in leaves:
-            if isinstance(leaf, _LINES):
+            if roles(leaf):
                 y = background + leaf(x)
                 y = y if normalize is None else normalize(y)
                 artists += axes.plot(x, y, color=color, lw=linewidth, alpha=alpha, ls="--", scalex=False, scaley=False)
@@ -434,17 +516,17 @@ class GaussianConstantFitter(AstropyFitter1D):
         free = [name for name in model.param_names if not (model.fixed[name] or model.tied[name])]
         covariance = fitter.fit_info["param_cov"]  # of the free parameters; None with no sample more than those
 
-        def error(**gradient):
-            """' ± ' and the standard deviation of what has ``gradient`` by parameter name."""
+        def error(gradient, scale=1):
+            """' ± ' and the standard deviation of ``scale`` times what has ``gradient`` by parameter name."""
             if covariance is None or not set(gradient) <= set(free):
                 return ""
             slopes = np.array([gradient.get(name, 0) for name in free])
-            return f" ± {np.sqrt(slopes @ covariance @ slopes):.2g}"
+            return f" ± {scale * np.sqrt(slopes @ covariance @ slopes):.2g}"
 
         converged, blank, *values = super().summarize(fit_result, x, y, dy).split("\n")
         if not fitter.fit_info["success"]:  # glue says 'Converged' of any fit
             converged = f"Not converged: {fitter.fit_info['message']}"
-        values = [value + error(**{value.split(" ")[0]: 1}) for value in values]
+        values = [value + error({value.split(" ")[0]: 1}) for value in values]
         text = "\n".join([converged, blank, *values, ""])
         angstrom, units = 1, [unit, model.meta.get("y_unit")]  # the integrated intensity's, in Angstrom where known
         if rest is not None:
@@ -453,25 +535,118 @@ class GaussianConstantFitter(AstropyFitter1D):
             angstrom = one - zero
             speed = constants.c.to_value(KM_S) / rest * angstrom
         for index, leaf in enumerate(leaves):
-            if not isinstance(leaf, _LINES):
+            if not roles(leaf):
                 continue
-            gaussian = isinstance(leaf, models.Gaussian1D)
-            to_fwhm, to_area = (np.sqrt(8 * np.log(2)), np.sqrt(2 * np.pi)) if gaussian else (1, np.pi / 2)
-            amplitude, center, width = (_name(name, index, leaves) for name in leaf.param_names)
-            height, middle, spread = *leaf.parameters[:2], abs(leaf.parameters[2])
-            text += f"\ncenter_{index} = {middle:.6f}{error(**{center: 1})}"
+            (fwhm, by_fwhm), (area, by_area) = [
+                (value, {_name(name, index, leaves): slope for name, slope in slopes.items()})
+                for value, slopes in _measures(leaf)
+            ]
+            center = _of_role(leaf, "center")
+            middle, moved = getattr(leaf, center).value, {_name(center, index, leaves): 1}
+            text += f"\ncenter_{index} = {middle:.6f}{error(moved)}"
             if rest is not None:
-                velocity, fwhm = (middle * u.Unit(unit)).to_value(KM_S, doppler), to_fwhm * speed
-                text += f", {velocity:+.2f}{error(**{center: speed})} {KM_S} from {rest} Å"
-                text += f"\nfwhm_velocity_{index} = {fwhm * spread:.2f}{error(**{width: fwhm})} {KM_S}"
-            area = to_area * angstrom
-            text += f"\nintegrated_intensity_{index} = {area * height * spread:.5g}"
-            text += f"{error(**{amplitude: area * spread, width: area * height})} {' × '.join(filter(None, units))}"
+                velocity = (middle * u.Unit(unit)).to_value(KM_S, doppler)
+                text += f", {velocity:+.2f}{error(moved, speed)} {KM_S} from {rest} Å"
+                text += f"\nfwhm_velocity_{index} = {speed * fwhm:.2f}{error(by_fwhm, speed)} {KM_S}"
+            if not np.isfinite(area):  # a Moffat's, once Settings lets its wings fall so slowly
+                text += f"\nintegrated_intensity_{index} infinite, as alpha is not above 0.5"
+                continue
+            text += f"\nintegrated_intensity_{index} = {angstrom * area:.5g}"
+            text += f"{error(by_area, angstrom)} {' × '.join(filter(None, units))}"
         if count := model.meta.get("saturated"):
             text += f"\n{count} saturated sample{'s' if count > 1 else ''} left out"
         if count := model.meta.get("partly_saturated"):  # their mean biased low
             text += f"\n{count} wavelength{'s include' if count > 1 else ' includes'} saturated pixels"
         return text
+
+
+class TwoGaussiansFitter(GaussianConstantFitter):
+    """
+    Two Gaussians on a constant, both up or both down: the closest of the fits from three starts each way (`_starts`),
+    as no one start suits both a narrow core with a broad wing and two peaks. Once Settings starts or ties a center,
+    bounds one line up and one down or changes the lines, it fits as any `GaussianConstantFitter`, from one start.
+    """
+
+    label = "Two Gaussians + constant"
+    lines = ("Gaussian", "Gaussian")
+
+    def fit(self, x, y, dy, constraints, saturated=False, **options):
+        lines = {index: settings for index, (leaf, settings) in enumerate(self.components) if roles(leaf)}
+        two = [type(self.components[index][0]) for index in lines] == [models.Gaussian1D] * 2
+        two = two and {_sign(settings["amplitude"]) for settings in lines.values()} != {1, -1}
+        fits = []
+        if two and all(settings["mean"]["value"] is settings["mean"]["tie"] is None for settings in lines.values()):
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")  # of a start that leads nowhere: the report says so of the closest fit
+                for start in self._starts(x, y, saturated):
+                    started = GaussianConstantFitter(components=copy.deepcopy(self.components))
+                    for index, line in zip(lines, start, strict=True):
+                        settings = started.components[index][1]
+                        for name, value in line.items():
+                            if settings[name]["value"] is None:
+                                settings[name]["value"] = value
+                        if settings["stddev"]["limits"] is None:  # at half maximum a sample wide at least, as a
+                            # narrower line lies in between two, and the range at most, as a wider one is background:
+                            # any height fits either
+                            narrow, wide = np.ptp(x) / [len(x) - 1, 1] / np.sqrt(8 * np.log(2))
+                            settings["stddev"]["limits"] = narrow, wide
+                        if settings["mean"]["limits"] is None:  # else a line of noise lies far outside
+                            settings["mean"]["limits"] = np.min(x), np.max(x)
+                    with contextlib.suppress(ValueError):  # of too few samples, as said below
+                        fits.append(started.fit(x, y, dy, started.constraints, saturated))
+        if not fits:
+            return super().fit(x, y, dy, constraints, saturated, **options)
+        costs = [fitter.fit_info["cost"] for _, fitter in fits]
+        # several starts may reach it: the first of them, so that of two peaks the bluer is the first line
+        return next(fit for fit, cost in zip(fits, costs, strict=True) if cost <= 1.001 * min(costs))
+
+    @staticmethod
+    def _starts(x, y, saturated):
+        """
+        The parameters of the two lines, by name, at each start, up and then down: the two most prominent peaks, two
+        halves of the highest one, the second twice as wide, and a Gaussian's fit and the most it leaves.
+        """
+        keep = np.isfinite(y)
+
+        def lines(fitter, y):
+            starts = fitter.parameter_guesses(x[keep], y[keep], None)
+            count = len(fitter.components)
+            return [{name: starts[f"{name}_{index}"] for name in fitter.components[1][1]} for index in range(1, count)]
+
+        for limits in ((0, None), (None, 0)):
+            one, two = GaussianConstantFitter(), GaussianConstantFitter()
+            two.components.append(_component(models.Gaussian1D()))
+            for _, settings in one.components[1:] + two.components[1:]:
+                settings["amplitude"]["limits"] = limits
+            with contextlib.suppress(ValueError):  # of one peak alone
+                yield lines(two, y)
+            with contextlib.suppress(ValueError):  # of no peak, or of too few samples
+                [line] = lines(one, y)
+                half = {**line, "amplitude": line["amplitude"] / 2}
+                yield half, {**half, "stddev": 2 * half["stddev"]}
+                model, _ = one.fit(x, y, None, one.constraints, saturated)
+                yield dict(zip(line, model[1].parameters, strict=True)), *lines(one, y - model(x))
+
+
+class LorentzianConstantFitter(GaussianConstantFitter):
+    """A Lorentzian on a constant."""
+
+    label = "Lorentzian + constant"
+    lines = ("Lorentzian",)
+
+
+class MoffatConstantFitter(GaussianConstantFitter):
+    """A Moffat on a constant."""
+
+    label = "Moffat + constant"
+    lines = ("Moffat",)
+
+
+class VoigtConstantFitter(GaussianConstantFitter):
+    """A Voigt on a constant."""
+
+    label = "Voigt + constant"
+    lines = ("Voigt",)
 
 
 _profile_fit = ProfileTools._fit
@@ -536,6 +711,7 @@ def _fit(self, fitter, xlim=None):
                     x_range=tuple(sorted(xlim)),
                     saturated=int(saturated.sum()),
                     partly_saturated=int((keep & some).sum()),
+                    converged=bool(results[layer][1].fit_info["success"]),
                     fitted=time.monotonic(),
                 )
                 fits[layer.layer.data] = model  # a subset's data too
@@ -546,5 +722,12 @@ ProfileTools._fit = _fit
 
 
 def setup():
-    if GaussianConstantFitter not in fit_plugin:  # glue_solar.setup() may run more than once
-        fit_plugin.add(GaussianConstantFitter)
+    for fitter in (
+        GaussianConstantFitter,
+        TwoGaussiansFitter,
+        LorentzianConstantFitter,
+        MoffatConstantFitter,
+        VoigtConstantFitter,
+    ):
+        if fitter not in fit_plugin:  # glue_solar.setup() may run more than once
+            fit_plugin.add(fitter)
