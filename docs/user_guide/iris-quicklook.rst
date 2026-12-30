@@ -108,7 +108,7 @@ and can lead it.
 The "Frame time" line under each panel gives the time of day of the frame shown, such as
 ``17:19:13``; its tooltip gives the date and milliseconds. It also says "leads time", or gives the
 offset Δt from the leading dataset's time. A dataset with nothing within half its time step of that
-time keeps its frame, is grayed and says "NO MATCH".
+time keeps its frame, is grayed and says "NO MATCH" with that frame's offset.
 
 - **Go to a time.** "Go to UTC…" in the Coordinate menu moves the dataset that leads the time to its
   frame nearest a typed time, such as ``2013-09-02T17:00:00``.

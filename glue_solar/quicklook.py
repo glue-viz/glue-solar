@@ -1005,10 +1005,9 @@ class Coordinator(HubListener):
         What ``viewer``'s readout says about time: ("master", timing step or None), ("match", offset) or
         ("no match", offset), with the offset of its time from the master's; None outside time sync.
 
-        A follower with no frame within half its cadence of the master's time is NO MATCH with the
-        nearest frame's offset; otherwise the offset is its displayed frame's, a match if that frame is
-        within half a cadence. A scanning raster's offset is its timing step's, a match while the
-        master's time is within its steps' span.
+        A follower's offset is its displayed frame's, or the nearest frame's while it displays its time
+        axis, a match within half its cadence. A scanning raster's is its timing step's, a match while
+        the master's time is within its steps' span.
         """
         data = viewer.state.reference_data
         key = observation_key(data) if data is not None else None
@@ -1026,8 +1025,6 @@ class Coordinator(HubListener):
             offset = times[follower_step] - when
             return ("match" if times.min() - margin <= when <= times.max() + margin else "no match", offset)
         _, [offset] = nearest([when], times)
-        if abs(offset) > margin:
-            return ("no match", offset)
         state = viewer.state
         if axis not in _shown(state) and len(state.slices) == data.ndim:
             offset = times[int(getattr(state.slices[axis], "center", state.slices[axis]))] - when

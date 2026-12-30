@@ -1638,21 +1638,21 @@ def nearest_frame(data, when):
 def check_follower(app, qtbot, master_time, follower, viewer):
     """
     The follower's frame is the nearest to the master's time, or NO MATCH when half a cadence away,
-    and then the frame is kept. Call it after moving the master, before Qt runs the sync.
+    and then the frame is kept; the readout gives the offset of the frame shown. Call it after moving the
+    master, before Qt runs the sync.
     """
     before = viewer.state.slices[0]
     times = follower[follower.id["Time"]][:, 0, 0]
-    index = expected_nearest(master_time, times)
-    delta = (times[index] - master_time) / np.timedelta64(1, "s")
     matched = nearest_frame(follower, master_time) is not None
+    index = expected_nearest(master_time, times) if matched else before
+    delta = (times[index] - master_time) / np.timedelta64(1, "s")
     if matched:
         qtbot.waitUntil(lambda: f" · Δt {delta:+.1f} s" in readout(viewer))
-        assert viewer.state.slices[0] == index
         assert not viewer.toolbar.tools["solar:frame_time"]._gray.get_visible()
     else:
         qtbot.waitUntil(lambda: f"NO MATCH Δt = {delta:+.1f} s" in readout(viewer))
-        assert viewer.state.slices[0] == before
         assert viewer.toolbar.tools["solar:frame_time"]._gray.get_visible()
+    assert viewer.state.slices[0] == index
     return matched
 
 
@@ -3577,7 +3577,7 @@ def test_what_moves_on_a_sit_and_stare(bare_app, qtbot, irispy_test_files):
         return changes(bare_app, qtbot, viewers, action)
 
     def no_match(n, when):
-        """SJI ``n`` keeps its frame, grayed, and reads NO MATCH with the nearest frame's offset from ``when``."""
+        """SJI ``n`` keeps its frame, grayed, and reads NO MATCH with that frame's offset from ``when``."""
         return not check_follower(bare_app, qtbot, when, sjis[n], viewers["sji"][n])
 
     start, _, wavelength = expected_start(raster)
