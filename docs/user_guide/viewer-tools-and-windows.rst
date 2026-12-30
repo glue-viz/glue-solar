@@ -189,8 +189,9 @@ closes its diagrams.
   the same diagrams from it.
 - **Path from points…** makes the diagrams of a path whose vertices you type, each an x and a y in the
   image's pixels on a line of its own, for a path placed exactly.
-- **Path on other data…** places the path, by its longitude and latitude, on the datasets you tick,
-  such as the other windows and the slit-jaw images.
+- **Path on other data…** places the path, by its helioprojective longitude and latitude, on the
+  datasets you tick, such as the other windows and the slit-jaw images. It offers those seen from the
+  same place, and takes no path of a heliographic map, such as a synoptic one.
 
 Windows and keys
 ----------------

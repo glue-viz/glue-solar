@@ -2008,6 +2008,38 @@ def test_a_path_is_drawn_on_every_viewer_of_its_image_and_placed_on_other_data(a
     assert [_paths_drawn(restored) for restored in shown] == [[], [], []]
 
 
+def test_a_path_goes_on_other_data_of_its_own_frame_alone(app, monkeypatch):
+    # the longitude and latitude of a synoptic map, angles at the Sun's center, taken as helioprojective, put its path at
+    # a meaningless place on helioprojective data, as did those of data seen from another place, without a word
+    frame, sky = ("", "", 1, 1, 0), [("HPLN-TAN", "arcsec", 20, 20, 0), ("HPLT-TAN", "arcsec", 20, 15, 0)]
+    carrington = [("CRLN-CAR", "deg", 1, 20, 180), ("CRLT-CAR", "deg", 1, 15, 0)]
+    stonyhurst = [("HGLN-CAR", "deg", 1, 20, 0), ("HGLT-CAR", "deg", 1, 15, 0)]
+    kinds = {"earth": sky, "stereo": sky, "carrington": carrington, "stonyhurst": stonyhurst, "beside": sky}
+    cubes = {label: _sky_cube(label, (3, 30, 40), [*axes, frame]) for label, axes in kinds.items()}
+    cubes["stereo"].coords.wcs.aux.hgln_obs = 90
+    app.data_collection.extend(cubes.values())
+    offered = []
+
+    def cancel(dialog):
+        offered.extend(tick.text() for tick in dialog.findChildren(QCheckBox))
+        return QDialog.Rejected
+
+    monkeypatch.setattr(QDialog, "exec", cancel)
+    for label in ("carrington", "stonyhurst"):
+        viewer = app.new_data_viewer(ImageViewer, data=cubes[label])
+        _draw_path(viewer, [3, 30], [5, 25])
+        with pytest.raises(ValueError, match=f"{label} .* has no helioprojective longitude and latitude to place"):
+            tools._reuse_path(viewer)
+        assert offered == []
+    viewer = app.new_data_viewer(ImageViewer, data=cubes["earth"])
+    _draw_path(viewer, [3, 30], [5, 25])
+    tools._reuse_path(viewer)
+    assert offered == ["beside"]
+    app.data_collection.remove(cubes["beside"])
+    with pytest.raises(ValueError, match="No other 3D or 4D dataset has helioprojective coordinates, seen from the same"):
+        tools._reuse_path(viewer)
+
+
 def test_a_path_on_an_sst_cube_has_its_sky_coordinates(app, monkeypatch, tmp_path):
     # astropy gives an SST cube's longitude and latitude as quantities, not a SkyCoord (`_TabularWCS.has_celestial`):
     # the path is still saved with them, placed by them on other data, and timed by Slope; its km, as Measure's, at

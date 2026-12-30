@@ -111,7 +111,7 @@ from glue_solar.quicklook import (
 from glue_solar.sources import analysis
 from glue_solar.sources.dkist import DKISTData, _frame_axis, _held_axes, _slit, _SlitPlace, _time_axes
 from glue_solar.sources.iris import _write_ecsv
-from glue_solar.sources.loaders.iris import _HPC, _axes_of
+from glue_solar.sources.loaders.iris import _HPC, _axes_of, one_observer
 from glue_solar.sources.loaders.lazy import RawComponent
 
 _WATCHED = ("reference_data", "x_att", "y_att", "slices")
@@ -1919,13 +1919,13 @@ def _reused(viewer):
 @messagebox_on_error("Could not place the path on other data")
 def _reuse_path(viewer):
     """
-    Diagrams of `_reused`'s path on each ticked dataset it can be placed in by longitude and latitude (`_on_sky`), each
-    in a new viewer and linked to it sample by sample (#200).
+    Diagrams of `_reused`'s path on each ticked dataset it can be placed in by helioprojective longitude and latitude
+    (`_on_sky`), those seen from the same place, each in a new viewer and linked to it sample by sample (#200).
     """
     path, collection = _reused(viewer), viewer.session.data_collection
+    if describe.hpc(path.original_data) is None:  # a synoptic map's are heliographic
+        raise ValueError(f"{path.label} has no helioprojective longitude and latitude to place its path by.")
     table = _path_table(path)
-    if "lon" not in table.colnames:
-        raise ValueError(f"{path.label} has no helioprojective coordinates to place its path by.")
     time = _time_component(path)
     at = np.asarray(path[time, (0,) * (path.ndim - 1) + (slice(None),)]) if time is not None else np.array([], "M8")
     when = next(iter(at[~np.isnat(at)]), None)
@@ -1934,10 +1934,12 @@ def _reuse_path(viewer):
         (data, placed)
         for data in collection
         if isinstance(data, Data) and data is not path.original_data and data.ndim >= 3
-        if (placed := _on_sky(data, *sky)) is not None
+        if (placed := _on_sky(data, *sky)) is not None and one_observer(data, path.original_data)
     ]
     if not offered:
-        raise ValueError("No other 3D or 4D dataset has helioprojective coordinates to place the path in.")
+        raise ValueError(
+            "No other 3D or 4D dataset has helioprojective coordinates, seen from the same place, to place the path in."
+        )
     dialog = QtWidgets.QDialog(viewer, windowTitle="Path on other data")
     form = QtWidgets.QFormLayout(dialog)
     form.addRow(QtWidgets.QLabel(f"Diagrams of the path of {path.label} on:"))
