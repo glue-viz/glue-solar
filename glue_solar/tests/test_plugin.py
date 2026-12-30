@@ -1613,6 +1613,8 @@ def test_path_diagram_of_a_stack(app, irispy_test_files):
     viewer.state.x_att, viewer.state.y_att = stack.pixel_component_ids[1], stack.pixel_component_ids[2]  # step, slit
     viewer.state.slices = (1, 0, 0, 12)
     assert viewer.toolbar.tools["solar:path"].enabled  # 4D, which glue-core's is not
+    image = viewer.state.layers[0]
+    image.stretch = "sqrt"
     [path] = _draw_path(viewer, [0.5, 3, 6.5], [10, 60, 100])
     # scans and wavelength against the path, with the stack's own wavelengths and scans
     assert path.shape == (stack.shape[0], stack.shape[3], len(path.x))
@@ -1626,6 +1628,9 @@ def test_path_diagram_of_a_stack(app, irispy_test_files):
     # the crosshair moves every slider to the index the diagram's y axis shows, as glue-core's does: the scan with the
     # wavelength, up to the last scan
     diagrams = viewer.toolbar.tools["solar:path"]._slice_viewer
+    look = diagrams.state.layers[0]  # titled by its dataset and as its image: "2D Image" was black for a few hot pixels
+    assert (diagrams.parent().windowTitle(), look.percentile, look.stretch) == (path.label, 99.5, "sqrt")
+    assert look.cmap is image.cmap is not colormaps.members[0][1]
     assert not diagrams.toolbar.tools["solar:path"].enabled  # a diagram, 3D too, is not a dataset to draw on
     diagrams.toolbar.active_tool = "solar:path_crosshair"
     scan, _, _, wavelength = viewer.options_widget().slice_helper._sliders

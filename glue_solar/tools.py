@@ -85,6 +85,7 @@ from glue_solar import describe
 from glue_solar.glue_patches import _takes, actions_on
 from glue_solar.lines import KM_S, _icon, rest_wavelength
 from glue_solar.quicklook import (
+    PERCENTILE,
     QuicklookImageViewer,
     _across,
     _check_cut,
@@ -1640,12 +1641,26 @@ def _diagrams(collection, placed, made=()):
     for data, ((cid_x, x), (cid_y, y)) in placed:
         count = sum(path.original_data is data for path in {*made, *(d for d in collection if isinstance(d, PathData))})
         path = PathData(data, cid_x, x, cid_y, y, label=f"{data.label} [slice {count + 1}]")
+        path.style.preferred_cmap = data.style.preferred_cmap
         collection.append(path)
         link_path_sliced_to_parent(collection, path)
         for other in trace:  # sample by sample
             link_path_sliced_pair_paths(collection, path, other)
         trace.append(path)
     return trace
+
+
+def _open_diagram(viewer, path):
+    """
+    Open the diagram ``path`` in a new viewer (`add_result`), and return it: at 99.5 % limits and with the stretch
+    ``viewer`` shows its data with, if it does, as at glue's Min/Max, of a few hot pixels, it was all but black.
+    """
+    opened = open_slice_viewer_for(viewer, ImageViewer, [path])
+    look = opened.state.layers[0]
+    look.percentile = PERCENTILE
+    look.stretch = next((s.stretch for s in viewer.state.layers if s.layer is path.original_data), look.stretch)
+    add_result(opened)
+    return opened
 
 
 def _drawn(state, collection):
@@ -1736,9 +1751,8 @@ class PathTool(BasePathSlicerMode, HubListener):
         self._traces.append(trace)
         # the reference data's only: glue cannot show the others on its axes, such as a raster window's wavelength
         # on a slit-jaw image's frames, and lists them disabled
-        self._slice_viewer = open_slice_viewer_for(self.viewer, self.slice_viewer_cls, trace[:1])
+        self._slice_viewer = _open_diagram(self.viewer, trace[0])
         self._slice_viewers.append(self._slice_viewer)
-        add_result(self._slice_viewer)
 
     def _close_slice_viewers(self):
         # as the viewer closes, without the prompt of glue-qt's close, which glue-core gives: Cancel would leave
@@ -1922,7 +1936,7 @@ def _reuse_path(viewer):
     ticked = [placed for placed, tick in zip(offered, ticks, strict=True) if tick.isChecked()]
     for diagram in _diagrams(collection, ticked):
         link_path_sliced_pair_paths(collection, diagram, path)
-        add_result(open_slice_viewer_for(viewer, ImageViewer, [diagram]))
+        _open_diagram(viewer, diagram)
 
 
 def _track(viewer, x, y):

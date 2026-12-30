@@ -3334,17 +3334,17 @@ def _dress(viewer):
 
 def add_result(viewer):
     """
-    Lay out ``viewer``, just opened by an analysis or a tool, in the rows below the panels of its tab's quicklook, not
-    over them, a map with axes if they have them, titled by its dataset, and scroll to it; a tab without a quicklook
+    Lay out ``viewer``, just opened by an analysis or a tool and titled by its dataset, in the rows below the panels of
+    its tab's quicklook, not over them, a map with axes if they have them, and scroll to it; a tab without a quicklook
     keeps it where glue put it.
     """
     tab = viewer.parent().mdiArea()
+    if viewer.window_title == viewer.LABEL:  # which tells two path's diagrams apart no more than "2D Image" does
+        viewer.state.title = viewer.state.layers_data[0].label
     if hasattr(tab, "_solar_quicklook"):
         viewers = tab._solar_quicklook.viewers
         if isinstance(viewer, QuicklookImageViewer):  # not a path's diagram, whose axes are read
             viewer.state.show_axes = next(p for p in _viewers(viewers) if isinstance(p, ImageViewer)).state.show_axes
-        elif viewer.window_title == viewer.LABEL:  # which tells two diagrams apart no more than "2D Image" does
-            viewer.state.title = viewer.state.layers_data[0].label
         _keep_result(tab, viewer)
         _arrange(tab, viewers)
         bar = tab.verticalScrollBar()

@@ -173,7 +173,7 @@ Path diagrams
 Choose "Path diagram" (:kbd:`L`), which takes the place of glue's "Slice Extraction". Click the
 path's vertices on the image and press :kbd:`Enter`; :kbd:`Esc` clears the path. Each dataset shown
 gets a new dataset of its values along the path, each sample the value of the nearest pixel. The
-image's opens in a new viewer with the path along x:
+image's opens in a new viewer, in the image's colors and at 99.5 % limits, with the path along x:
 
 - a slit-jaw image gives its frames against the path, a distance-time diagram;
 - a raster window gives its wavelengths against the path;
