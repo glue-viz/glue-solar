@@ -110,16 +110,17 @@ cores. A fit made in ``km / s`` is converted to Angstrom exactly. A progress dia
 the fit of the layer listed last, usually the subset, is the one taken. A linear or polynomial
 background with a bound or a fixed term needs a fit against a length. Each spectrum starts at its
 own background and line peaks; the widths, fixed values, bounds and ties are as fitted. A line's
-center stays within the fitted range, unless you gave it a bound or a tie. Missing
-samples are left out, and saturated ones, which are only a lower bound. A large window takes minutes
-and several GB of memory.
+center stays within the fitted range, unless you gave it a bound or a tie. Missing samples are left
+out, and saturated ones, which are only a lower bound. A spectrum left with fewer samples than the
+model has free parameters is not fitted, as with "Fit". A large window takes minutes and several GB
+of memory.
 
 The result, ``<label> fit <rest>``, holds for each line ``i`` its ``velocity_i`` and
 ``fwhm_velocity_i`` in km / s, from the rest wavelength, its ``fwhm_i`` in Angstrom and its
-``integrated_intensity_i``. Then comes ``quality``: 0 for a good fit, 1 for none (every sample
-missing), 2 where the fitter did not converge, 3 where a parameter stopped at a bound and 4 where
-the spectrum has samples left out, missing or saturated. Then comes each parameter of the model.
-Each map but ``quality`` has ``<map> error``, from the fit's covariance.
+``integrated_intensity_i``. Then comes ``quality``: 0 for a good fit, 1 for none (too few samples),
+2 where the fitter did not converge, 3 where a parameter stopped at a bound and 4 where the spectrum
+has samples left out, missing or saturated. Then comes each parameter of the model. Each map but
+``quality`` has ``<map> error``, from the fit's covariance.
 
 A script of your own that starts glue needs Python's ``if __name__ == "__main__":`` guard, as the
 fits run in processes that import it.

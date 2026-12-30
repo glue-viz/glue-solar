@@ -173,10 +173,11 @@ def _last_fit(data, model):
 
 def _fit_maps(data, model, crop, unit, per_second, rest, progress):
     """
-    ``model`` fitted from irispy's ``starts_from_model`` to every spectrum of ``data`` at ``crop``, in ``unit``, a slab
-    of steps, or of a stack's whole scans, at a time (`~glue_solar.sources.analysis.slab_rows`), on dask's processes, and irispy's ``maps_from_fit``
-    of it about ``rest``, without the residual cube: a dataset of its maps, with ``<name> error`` where irispy gives one,
-    or None once ``progress`` is canceled; on any thread.
+    ``model`` fitted from irispy's ``starts_from_model`` to every spectrum of ``data`` at ``crop``, in ``unit``, with a
+    usable sample per free parameter, as `glue_solar.fitters.GaussianConstantFitter.fit` needs, a slab of steps, or of
+    a stack's whole scans, at a time (`~glue_solar.sources.analysis.slab_rows`), on dask's processes, and irispy's
+    ``maps_from_fit`` of it about ``rest``, without the residual cube: a dataset of its maps, with ``<name> error``
+    where irispy gives one, or None once ``progress`` is canceled; on any thread.
     """
     import dask.multiprocessing
     from irispy.utils.fitting import maps_from_fit, starts_from_model
@@ -184,6 +185,7 @@ def _fit_maps(data, model, crop, unit, per_second, rest, progress):
     from astropy.modeling.fitting import TRFLSQFitter, parallel_fit_dask
 
     wavelengths = describe.wavelengths(data)[0][crop]
+    free = sum(not (model.fixed[name] or model.tied[name]) for name in model.param_names)
     # processes, as the fits on threads hold the GIL, slower than on one; one pool a run, as one takes 1.4 s to start;
     # a chunk a task, as dask's default of six a task leaves all but a sixth of a call's chunks' processes idle
     pool = ProcessPoolExecutor(mp_context=dask.multiprocessing.get_context())
@@ -195,6 +197,7 @@ def _fit_maps(data, model, crop, unit, per_second, rest, progress):
         for rows in analysis.slab_rows(data, crop, scans=True):
             values, _, saturated = analysis.read(data, rows, crop, per_second)
             cube = analysis.cube(data, values, rows, crop, unit, saturated)
+            cube.mask[(~cube.mask).sum(-1) < free] = True  # as the Profile fit refuses them
             # masked samples, missing or saturated, a lower bound only, left out as NaN by filter_non_finite
             spectra = np.where(cube.mask, np.nan, values)
             fitter = TRFLSQFitter(calc_uncertainties=True)

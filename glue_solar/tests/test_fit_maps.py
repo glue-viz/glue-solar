@@ -304,6 +304,31 @@ def test_saturated_samples_are_left_out_of_the_fits(app, qtbot, monkeypatch, sca
     np.testing.assert_array_equal(call["data"], np.where(cube.mask, np.nan, cube.data))
 
 
+def test_a_spectrum_with_fewer_samples_than_free_parameters_is_not_fitted(app, qtbot, scan_path, calls, once):
+    """The fewest usable samples 'Fit every spectrum' fits are those the Profile fit does: one per free parameter."""
+    with fits.open(scan_path, mode="update", do_not_scale_image_data=True) as hdulist:  # Si IV 1403's raw int16
+        hdulist[5].data[:, 10:12] = 0
+        [raster] = raster_data([scan_path], ["Si IV 1403"])
+        [low, high] = np.searchsorted(describe.wavelengths(raster)[0], LINE)
+        for slit, usable in ((10, 3), (11, 4)):  # the others saturated, left out
+            hdulist[5].data[:, slit, low + usable : high] = 32760
+            hdulist[5].data[:, slit, low + 1] = 100  # a line
+    [raster] = raster_data([scan_path], ["Si IV 1403"])
+    app.data_collection.append(raster)
+    tools = profile(app, raster)
+    fitted = fit(qtbot, tools)
+    fitter, x = GaussianConstantFitter(), describe.wavelengths(raster)[0][low:high]
+    three, four = np.asarray(raster[raster.main_components[0]][0, 10:12, low:high])
+    with pytest.raises(ValueError, match="needs at least 4 finite, unsaturated samples in the range, .* and has 3"):
+        fitter.fit(x, three, None, fitter.constraints, three >= 16182)
+    fitter.fit(x, four, None, fitter.constraints, four >= 16182)
+    maps = run(app, qtbot, tools)
+    assert (maps["quality"][:, 10] == 1).all()  # irispy's no fit
+    assert all(np.isnan(maps[name][:, 10]).all() for name in fitted.param_names)
+    assert (maps["quality"][:, 11] != 1).all()
+    assert np.isfinite(maps["mean_1"][:, 11]).all()
+
+
 def test_the_fit_reaches_the_window_in_angstrom_with_its_settings(app, qtbot, monkeypatch, scan_path, calls):
     """A fit of DN / s, in nm, with a fixed background and a bound set in Settings, reaches the window in Angstrom."""
     [raster] = raster_data([scan_path], ["Si IV 1403"])
