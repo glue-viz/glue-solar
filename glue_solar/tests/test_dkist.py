@@ -1195,11 +1195,12 @@ def observed(label, sizes, along, world, inverse, by):
 
 
 def visp_like(
-    repeats=1, step=0.5, drift=0, start=1.7e9, inverse=False, stokes=2, wave_start=500, spacing=0.01, steps=3, **meta
+    repeats=1, step=0.5, drift=0, start=1.7e9, inverse=False, stokes=2, wave_start=500, spacing=0.01, steps=3, waves=25,
+    **meta,
 ):
     """
     A ViSP raster of ``stokes`` Stokes parameters, I and Q as TXIPCV's 4-D by default, of ``steps`` steps ``step``
-    arcsec and 10 s apart from unix ``start`` s along a slit of 10 pixels of 0.5", at 25 wavelengths ``spacing`` nm
+    arcsec and 10 s apart from unix ``start`` s along a slit of 10 pixels of 0.5", at ``waves`` wavelengths ``spacing`` nm
     apart from ``wave_start`` nm; ``repeats`` of it 30 s apart, if more than one, on an axis after Stokes, as
     CZKPML's, each ``drift`` arcsec west of the last; with ``inverse`` its inverse, which takes the step and repeat from
     the time, as dkist's gWCS; with ``meta``, its headers' keys as `dkist_data` keeps them.
@@ -1207,7 +1208,7 @@ def visp_like(
     repeat = {"repeat": repeats} if repeats > 1 else {}
     data = observed(
         "VISP RASTER",
-        {"stokes": stokes, **repeat, "step": steps, "slit": 10, "wave": 25},
+        {"stokes": stokes, **repeat, "step": steps, "slit": 10, "wave": waves},
         {
             "wave": ("wave",),
             "lon": ("repeat", "step", "slit") if drift else ("step", "slit"),
@@ -1763,6 +1764,31 @@ def test_a_full_stokes_dkist_raster_s_quicklook_scales_q_u_and_v_by_their_noise_
     repeated.update_components({repeated.main_components[0]: values})
     noise = {k: pytest.approx(min(mad_std(values[k, :, 1, :, end]) for end in (0, -1))) for k in (1, 2, 3)}
     assert repeated._noise == noise
+
+
+def test_a_spike_at_a_detector_s_edge_does_not_flatten_q_u_and_v(qtbot, monkeypatch):
+    # AIOMGG's few bad samples near its first wavelength, 25 times as far out as the rest, set the spectra's range
+    app = bare_app_for(qtbot, monkeypatch)
+    raster = visp_like(stokes=4, waves=900)
+    values = np.random.default_rng(0).normal(0, 1, raster.shape)
+    values[..., 400:420] = 12  # polarized in a line
+    values[..., 12:16] = 500
+    raster.update_components({raster.main_components[0]: values})
+    app.data_collection.append(raster)
+    spectrum = quicklook(app, [raster])["spectra"][1].state
+    limit = 5 * raster._noise[1]
+    qtbot.waitUntil(lambda: spectrum.y_max == pytest.approx(12))
+    assert spectrum.y_min == pytest.approx(-limit)
+    [viewer] = [viewer for viewer in app.viewers[-1] if viewer.state is spectrum]
+    viewer.toolbar.actions["mpl:home"].trigger()  # Home shows it
+    assert spectrum.y_max == 500
+    # the point moved, the refits go on, without the spike; a line of a few samples, no farther out, shows whole
+    values[:, 0, 2, 12:16], values[:, 0, 2, 408:411] = 1, 20
+    raster.update_components({raster.main_components[0]: values})
+    app.data_collection.subset_groups[0].subset_state = PixelSubsetState(
+        raster, [slice(1, 2), slice(0, 1), slice(2, 3), slice(None)]
+    )
+    qtbot.waitUntil(lambda: spectrum.y_max == 20)
 
 
 def as_dkist(tile):

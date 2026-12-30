@@ -2382,12 +2382,26 @@ def _show_point(app, group, own, viewers=None):
                 layer._solar_own = True  # as hidden_cube_profile's
 
 
-def _fit(viewer):
-    """Fit the spectrum panel's y range to its profiles and the y = 0 line, and any Stokes limit about it (`_fill`)."""
+def _fit(viewer, whole=False):
+    """
+    Fit the spectrum panel's y range to its profiles and the y = 0 line, and any Stokes limit about it (`_fill`): then,
+    unless ``whole``, but for a spike, up to 0.5 % of the samples over three times as far out as the others.
+    """
     state, limit = viewer.state, getattr(viewer, "_solar_limit", 0)
     state.reset_limits()
     home = _range(state)  # what glue's Home gives
-    state.y_min, state.y_max = min(state.y_min, -limit), max(state.y_max, limit)
+    low, high = min(state.y_min, -limit), max(state.y_max, limit)
+    if limit and not whole and not state.normalize:
+        values = [np.empty(0)]
+        for layer in state.layers:
+            with suppress(Exception):  # none, of a hidden layer or a subset glue cannot profile
+                values.append(layer.profile[1])
+        values = np.concatenate(values)
+        if np.isfinite(values).any():
+            below, above = np.nanpercentile(values, [0.5, 99.5])
+            low = below if low < 3 * min(below, -limit) else low
+            high = above if high > 3 * max(above, limit) else high
+    state.y_min, state.y_max = min(low, -limit), max(high, limit)
     viewer._solar_fitted = home, _range(state)
 
 
@@ -2484,7 +2498,8 @@ def _fit_spectrum(viewer, group):
     if data is None:
         return  # the panel could not add the raster
     _fit(viewer)
-    viewer.toolbar.actions["mpl:home"].triggered.connect(lambda *_: _fit(viewer))  # Home resumes the refits
+    # Home resumes the refits, and shows any spike they leave out
+    viewer.toolbar.actions["mpl:home"].triggered.connect(lambda *_: _fit(viewer, whole=True))
     [subset] = [subset for subset in group.subsets if subset.data is data]
     viewer._solar_fit = _Refit(viewer, subset)  # the hub holds its listeners weakly
     if describe.role(data) == "raster" and data.ndim == 4:

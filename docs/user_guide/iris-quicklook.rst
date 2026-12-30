@@ -265,8 +265,9 @@ its point at that place, or at its map's center if the place is off the cube.
 
 Q, U and V are scaled by their noise level, their standard deviation at the continuum. Their maps'
 limits are ±5 times it for Q and U and ±10 times for V. Their spectra span at least as much, with
-the noise level shaded about 0. View → "Per-frame limits" gives each frame its own limits instead;
-on the second map it changes I's only.
+the noise level shaded about 0, and leave out a spike of a few samples, as at a detector's edge: the
+Home button shows it. View → "Per-frame limits" gives each frame its own limits instead; on the
+second map it changes I's only.
 
 A cube of another instrument, such as a FITS file glue's own reader opens, has a quicklook when it
 has one wavelength axis and two axes of position, besides any time and Stokes axes. Choose
