@@ -267,17 +267,18 @@ def test_refusals_and_errors_show_why(app, monkeypatch, irispy_test_files):
         tree.ui.layerTree.set_selected_layers([data])
         refused(action)
     assert opened == []  # refused before asking
-    for typed in ({"threshold": "Si IV"}, {"velocity_range": 0.1}):
+    for typed in ({"threshold": "Si IV"}, {"threshold": "-5"}, {"threshold": "0"}, {"velocity_range": 0.1}):
         answer(monkeypatch, **typed)
         tree.ui.layerTree.set_selected_layers([raster])
         action.trigger()
-    assert all(text.startswith("Could not detect UV bursts\n") for text in shown)
+    titles = ["Could not detect UV bursts"] * 4 + ["Could not apply the settings"] * 4
+    assert [text.split("\n", 1)[0] for text in shown] == titles
     assert [text.split("\n", 1)[1] for text in shown] == [
         f"No wavelength of {c_ii.label} (1332.73 to 1336.88 Å) lies within 50.0 km / s of Si IV 1402.77 Å.",
         f"{sji.label} is not a 1400 Å slit-jaw image, in which irispy finds UV bursts.",
         "plain is not an IRIS raster window or slit-jaw image.",
         f"{bursts.label} is not an IRIS slit-jaw image.",
-        "'Si IV' is not a threshold in DN / s, such as 500.",
+        *(f"'{text}' is not a threshold in DN / s, above 0, such as 500." for text in ("Si IV", "-5", "0")),
         f"No wavelength of {raster.label} (1402.50 to 1403.04 Å) lies within 0.1 km / s of Si IV 1402.77 Å.",
     ]
     # Cancel adds nothing

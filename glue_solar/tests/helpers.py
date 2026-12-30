@@ -23,6 +23,13 @@ def angles(data):
     return np.array([world[types.index(kind)] for kind in _HPC])
 
 
+def press_ok(dialog, accept=True):
+    """Press OK, or Cancel, of an analysis's ``dialog`` and return its result."""
+    box = dialog.findChild(QtWidgets.QDialogButtonBox)
+    box.button(box.Ok if accept else box.Cancel).click()
+    return dialog.result()
+
+
 def answer(monkeypatch, accept=True, **typed):
     """
     Make each dialog return as if ``typed`` were entered in its boxes of those names, a check box ticked or not, and
@@ -50,7 +57,7 @@ def answer(monkeypatch, accept=True, **typed):
         opened.append({name: shown(box) for name, box in boxes.items()})
         for name, value in typed.items():
             enter(boxes[name], value)
-        return QtWidgets.QDialog.Accepted if accept else QtWidgets.QDialog.Rejected
+        return press_ok(dialog, accept)
 
     monkeypatch.setattr(QtWidgets.QDialog, "exec", exec_)
     return opened

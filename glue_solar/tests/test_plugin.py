@@ -2564,7 +2564,8 @@ def test_profiles_give_the_doppler_velocity_from_the_rest_wavelength(
     assert state.x_axislabel == "Velocity from 2796.2 Å [km / s]"  # as the top axis was
     assert [state.x_min, state.x_max] == pytest.approx(velocities([2795, 2798], 2796.2))
     assert viewer.layers[0].state.profile[0] == pytest.approx(velocities(describe.wavelengths(mg)[0], 2796.2))
-    set_rest("")  # back to Mg II k, still in km / s
+    set_rest("")  # back to Mg II k, still in km / s and about the same wavelengths
+    assert [state.x_min, state.x_max] == pytest.approx(velocities([2795, 2798], 2796.352))
     assert state.x_display_unit == "km / s"
     assert state.x_axislabel == "Velocity from 2796.352 Å [km / s]"
     assert viewer.layers[0].state.profile[0] == pytest.approx(velocities(describe.wavelengths(mg)[0], 2796.352))

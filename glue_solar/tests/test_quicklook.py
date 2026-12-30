@@ -71,6 +71,7 @@ from glue_solar.tests.helpers import (
     mouse,
     mouse_click,
     press,
+    press_ok,
     raster_point_on_sji,
     resized,
     restore,
@@ -3703,7 +3704,7 @@ def type_in_dialog(monkeypatch, typed, tick=False, every=1):
             spin.setValue(every)
         for box in boxes:
             box.setChecked(tick)
-        return QtWidgets.QDialog.Accepted
+        return press_ok(dialog)
 
     monkeypatch.setattr(QtWidgets.QDialog, "exec", exec_)
     return opened
@@ -3924,7 +3925,7 @@ def test_a_loop_plays_only_its_frames(bare_app, qtbot, monkeypatch, irispy_test_
         menu_action(sji_viewer, "Loop…").trigger()
         assert opened == [("20 25", 1, False)]
         assert shown[-1] == (
-            f"Could not loop\n'{text}' is not two indices from 0 to 61, the first not after the last, or ±N."
+            f"Could not apply the settings\n'{text}' is not two indices from 0 to 61, the first not after the last, or ±N."
         )
     # the whole range plays as glue does
     type_in_dialog(monkeypatch, "0 61")
@@ -3962,7 +3963,7 @@ def test_a_loop_plays_every_nth_frame_round_or_back_and_forth(bare_app, qtbot, m
     opened = type_in_dialog(monkeypatch, "±-1")
     menu_action(sji_viewer, "Loop…").trigger()
     assert opened == [("0 7", 1, False)]
-    assert shown == ["Could not loop\n'±-1' is not two indices from 0 to 61, the first not after the last, or ±N."]
+    assert shown == ["Could not apply the settings\n'±-1' is not two indices from 0 to 61, the first not after the last, or ±N."]
 
 
 def test_closing_the_master_stops_its_playback(bare_app, qtbot, monkeypatch, irispy_test_files):

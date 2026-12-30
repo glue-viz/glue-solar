@@ -385,6 +385,7 @@ class VelocityTool(Tool, HubListener):
         super().__init__(viewer)
         self.shown = False
         self.axis = None
+        self._rest = None  # the rest wavelength `refresh` last took
         for prop in self.WATCHED:
             viewer.state.add_callback(prop, self.refresh)
         for prop in self.LABELED:
@@ -462,8 +463,13 @@ class VelocityTool(Tool, HubListener):
         state = self.viewer.state
         if state.x_att is None:
             return
-        unit = state.x_display_unit
-        lost = unit == DopplerConverter.VELOCITY and _doppler_rest(state.reference_data, state.x_att) is None
+        unit, rest = state.x_display_unit, _doppler_rest(state.reference_data, state.x_att)
+        velocity = unit == DopplerConverter.VELOCITY
+        if velocity and rest != self._rest and None not in (rest, self._rest, state.x_min, state.x_max):
+            # the velocities from the new one of the wavelengths shown, which stay in view
+            shown = (np.array([state.x_min, state.x_max]) * KM_S).to(u.AA, u.doppler_optical(self._rest * u.AA))
+            state.x_min, state.x_max = shown.to_value(KM_S, u.doppler_optical(rest * u.AA))
+        lost = velocity and rest is None
         if lost:  # glue cannot convert the x range from km / s now
             state._previous_x_att = None
         state._update_x_display_unit_choices()  # glue's own, which sets the data's unit
@@ -476,6 +482,7 @@ class VelocityTool(Tool, HubListener):
     def refresh(self, *_):
         state, axes = self.viewer.state, self.viewer.axes
         rest = None if state.reference_data is None else _doppler_rest(state.reference_data, state.x_att)
+        self._rest = rest
         if self.tool_id in self.viewer.toolbar.actions:  # once glue-qt has added the button
             _check(self)
             self.viewer.toolbar.actions[self.tool_id].setEnabled(rest is not None)
@@ -501,15 +508,17 @@ class VelocityTool(Tool, HubListener):
         axes.resizer.on_resize(None)  # also draws
 
 
-def _wavelength(text):
-    """``text``, typed in Angstrom, as a float, positive and finite, as Doppler velocities divide by it."""
+def _wavelength(text, data):
+    """``text``, typed in Angstrom, as a float within the wavelengths of ``data``; raises why for one that is not."""
     try:
         value = float(text)
-        if not (np.isfinite(value) and value > 0):
-            raise ValueError
-        return value
     except ValueError:
         raise ValueError(f"'{text}' is not a wavelength in Angstrom, such as 1402.77.") from None
+    wavelengths, _ = describe.wavelengths(data)
+    first, last = np.nanmin(wavelengths), np.nanmax(wavelengths)
+    if not first <= value <= last:
+        raise ValueError(f"{text} Å is outside {data.label} ({first:.2f} to {last:.2f} Å).")
+    return value
 
 
 def _check_wavelength(data):
@@ -541,7 +550,7 @@ def rest_wavelength_iris(data, data_collection):
     )
     text = text.strip()
     if ok and text:
-        data.meta["rest_wavelength"] = choices[text] if text in choices else _wavelength(text)
+        data.meta["rest_wavelength"] = choices[text] if text in choices else _wavelength(text, data)
     elif ok:
         data.meta.pop("rest_wavelength", None)
     if ok:

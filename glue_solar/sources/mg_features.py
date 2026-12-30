@@ -153,11 +153,12 @@ def mg_features(data, velocities=VELOCITIES, lines=LINES):
     return _mg_features(data, velocities, *_crop(data, velocities, lines, rest), analysis.unit(data), rest)
 
 
-def _ask(data, lines):
+def _ask(data, rest):
     """
-    The velocities typed for ``data``, from and to, in km / s, and the lines ticked, at first ``lines``; or None for
-    none ticked or Cancel.
+    The velocities typed for ``data``, from and to, in km / s, and the `_crop` of the lines ticked over them, at first
+    those covered, with ``rest``, the rest wavelength set, if any; or None for Cancel.
     """
+    lines = _crop(data, VELOCITIES, LINES, rest)[0]
     dialog, form = analysis.form(f"IRIS: Mg II features of {data.label}")
     boxes = []
     for name, value in zip(("from", "to"), VELOCITIES):
@@ -168,10 +169,15 @@ def _ask(data, lines):
     ticks = [QtWidgets.QCheckBox(f"Mg II {line}", objectName=line, checked=line in lines) for line in LINES]
     for tick in ticks:
         form.addRow(tick)
-    if not analysis.accepted(dialog, form):
-        return None
-    lines = tuple(line for line, tick in zip(LINES, ticks) if tick.isChecked())
-    return (tuple(box.value() for box in boxes), lines) if lines else None
+
+    def read():
+        lines = tuple(line for line, tick in zip(LINES, ticks) if tick.isChecked())
+        if not lines:
+            raise ValueError("Tick Mg II k, h or both.")
+        velocities = tuple(box.value() for box in boxes)
+        return velocities, *_crop(data, velocities, lines, rest)
+
+    return analysis.accepted(dialog, form, read)
 
 
 def _saturated(features):
@@ -199,12 +205,10 @@ def mg_features_iris(data, data_collection):
     """
     analysis.check(data)  # before asking
     rest = _rest(data)
-    chosen = _ask(data, _crop(data, VELOCITIES, LINES, rest)[0])
-    if chosen is None:
+    line = _ask(data, rest)
+    if line is None:
         return
-    velocities, lines = chosen
     text, title = f"Computing Mg II features of {data.label}…", "Could not compute Mg II features"
-    line = velocities, *_crop(data, velocities, lines, rest)
     analysis.start(
         data_collection, text, title, _mg_features, data, *line, analysis.unit(data), rest, said=_saturated, view=True
     )

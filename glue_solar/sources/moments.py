@@ -56,6 +56,13 @@ def _sigma(values, unit, seconds):
     return per_second(calculate_uncertainty(values * seconds, READOUT_NOISE[detector], DN_UNIT[detector]), seconds)
 
 
+def _window(data, center, velocity_range, continuum, errors):
+    """The `analysis.window` of `line_moments`; raises why for what it cannot take."""
+    if errors and "rebinned" in data.meta:  # 'IRIS: rebin…'
+        raise ValueError(f"{data.label} is rebinned: irispy would give each bin the noise of one sample.")
+    return analysis.window(data, *_ends(center, velocity_range), continuum)
+
+
 def _moments(data, center, velocity_range, continuum, crop, unit, errors=False):
     """
     `line_moments` given ``crop`` of the wavelength pixels and ``unit`` the unit of the values irispy is given; on any
@@ -64,8 +71,6 @@ def _moments(data, center, velocity_range, continuum, crop, unit, errors=False):
     from irispy.utils.moments import calculate_moments
     from irispy.utils.spectrograph import subtract_background
 
-    if errors and "rebinned" in data.meta:  # 'IRIS: rebin…'
-        raise ValueError(f"{data.label} is rebinned: irispy would give each bin the noise of one sample.")
     maps, saturated = {}, 0
     degree = 1 if len(continuum or ()) > 1 else 0  # a constant for one continuum window, a straight line for more
     # a slab takes about 100 bytes per sample, 150 with a continuum or errors: half the steps then, generously, keeps
@@ -143,7 +148,7 @@ def line_moments(data, center, velocity_range=VELOCITY_RANGE, continuum=None, er
         wavelength of the window, a continuum window with none or overlapping the velocity range, or ``errors`` of
         rebinned data, as irispy would give each bin the noise of one sample.
     """
-    window = analysis.window(data, *_ends(center, velocity_range), continuum)
+    window = _window(data, center, velocity_range, continuum, errors)
     return _moments(data, center, velocity_range, continuum, *window, errors)
 
 
@@ -177,11 +182,11 @@ def _profile_range(data, data_collection):
 
 def _ask(data, drawn=None):
     """
-    The rest wavelength typed for ``data``, at first its `rest_wavelength`, in Angstrom, the line moments' velocity
-    range about it, in km / s, continuum windows, or None for none, in Angstrom, and whether error maps are ticked, and
-    the maps ticked, of ``moments``, ``doppler`` and ``red_blue``; or None for a blank rest wavelength, no map or
-    Cancel. The velocities stop at the window's wavelengths about a center within them, at first or typed. With
-    ``drawn``, a Profile range, the velocity range reaches its ends, cut to the window, from a center within it.
+    The `_jobs` of the maps ticked for ``data``, of ``moments``, ``doppler`` and ``red_blue``, about the rest wavelength
+    typed, at first its `rest_wavelength`, in Angstrom, the line moments' in the velocity range about it, in km / s,
+    less any continuum windows, in Angstrom, and with error maps if ticked; or None for Cancel. The velocities stop at
+    the window's wavelengths about a center within them, at first or typed. With ``drawn``, a Profile range, the
+    velocity range reaches its ends, cut to the window, from a center within it.
     """
     dialog, form = analysis.form(f"IRIS: line maps of {data.label}")
     center = _rest_field(data, "rest")  # never the window's TWAVE
@@ -254,24 +259,41 @@ def _ask(data, drawn=None):
     ):
         ticks.append(QtWidgets.QCheckBox(label, objectName=name, toolTip=tooltip))
         form.addRow(ticks[-1])
-    text = center.text().strip() if analysis.accepted(dialog, form) else ""
-    ticked = [box.objectName() for box in ticks if box.isChecked()]
-    if not text or not ticked:
-        return None
-    limit(text)  # as when its editing finished
-    line = _wavelength(text), tuple(box.value() for box in boxes)
-    text = continuum.text().strip() if moments.isChecked() else ""
-    if not text:
-        return *line, None, errors.isChecked(), ticked
-    try:
-        windows = [
-            tuple(sorted((float(low), float(high)))) for low, high in (part.split("-") for part in text.split(","))
-        ]
-    except ValueError:
-        raise ValueError(
-            f"'{text}' is not a list of continuum windows in Angstrom, such as 1401.5-1402, 1404-1405."
-        ) from None
-    return *line, windows, errors.isChecked(), ticked
+
+    def read():
+        ticked = [box.objectName() for box in ticks if box.isChecked()]
+        if not ticked:
+            raise ValueError("Tick a map to add.")
+        text = center.text().strip()
+        rest = _wavelength(text, data)
+        limit(text)  # as when its editing finished
+        text, windows = continuum.text().strip() if moments.isChecked() else "", None
+        if text:
+            parts = text.replace("–", "-").replace(";", ",").split(",")
+            try:
+                windows = [tuple(sorted((float(low), float(high)))) for low, high in (part.split("-") for part in parts)]
+            except ValueError:
+                raise ValueError(
+                    f"'{text}' is not a list of continuum windows in Angstrom, such as 1401.5-1402, 1404-1405."
+                ) from None
+        return _jobs(data, rest, tuple(box.value() for box in boxes), windows, errors.isChecked(), ticked)
+
+    return analysis.accepted(dialog, form, read)
+
+
+def _jobs(data, rest, velocity_range, continuum, errors, ticked):
+    """What computes each map ``ticked`` in `_ask`, on any thread; raises why for the first that cannot be."""
+    jobs = []
+    if "moments" in ticked:
+        window = _window(data, rest, velocity_range, continuum, errors)
+        jobs.append(partial(_moments, data, rest, velocity_range, continuum, *window, errors))
+    if "doppler" in ticked:
+        wings = doppler._wings(data, rest, doppler.VELOCITIES)
+        jobs.append(partial(doppler._doppler, data, rest, doppler.VELOCITIES, False, wings, analysis.unit(data)))
+    if "red_blue" in ticked:
+        line = rest, red_blue.WAVELENGTHS, red_blue.VELOCITIES, red_blue.STEP
+        jobs.append(partial(red_blue._red_blue, data, *line, *red_blue._taken(data, rest, red_blue.WAVELENGTHS)))
+    return jobs
 
 
 def _saturated(moments):
@@ -295,23 +317,12 @@ def line_maps_iris(data, data_collection):
     """
     Add the maps of ``data`` ticked: its `line_moments` for the values typed, and its
     `~glue_solar.sources.doppler.doppler_image` and `~glue_solar.sources.red_blue.red_blue_asymmetry` at their defaults:
-    each checked before any is computed, then computed in turn in the background.
+    each checked before the dialog closes, then computed in turn in the background.
     """
     analysis.check(data)  # before asking
-    asked = _ask(data, _profile_range(data, data_collection))
-    if asked is None:
+    jobs = _ask(data, _profile_range(data, data_collection))
+    if jobs is None:
         return
-    rest, velocity_range, continuum, errors, ticked = asked
-    jobs = []
-    if "moments" in ticked:
-        window = analysis.window(data, *_ends(rest, velocity_range), continuum)
-        jobs.append(partial(_moments, data, rest, velocity_range, continuum, *window, errors))
-    if "doppler" in ticked:
-        wings = doppler._wings(data, rest, doppler.VELOCITIES)
-        jobs.append(partial(doppler._doppler, data, rest, doppler.VELOCITIES, False, wings, analysis.unit(data)))
-    if "red_blue" in ticked:
-        line = rest, red_blue.WAVELENGTHS, red_blue.VELOCITIES, red_blue.STEP
-        jobs.append(partial(red_blue._red_blue, data, *line, *red_blue._taken(data, rest, red_blue.WAVELENGTHS)))
 
     def compute():
         return [job() for job in jobs]

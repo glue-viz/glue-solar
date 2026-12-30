@@ -127,22 +127,12 @@ def test_the_action_adds_one_linked_dataset_in_a_viewer_with_the_quicklooks_poin
     assert np.isnan(maps["red - blue 10 km / s"]).sum() == 32  # where either sample interpolated is missing
 
 
-def test_other_velocities_normalized_and_a_blank_or_canceled_rest(app, qtbot, monkeypatch, scan_path):
-    """Other velocities and the normalized maps are the function's; a blank rest wavelength or Cancel adds nothing."""
+def test_other_velocities_and_normalized(scan_path):
+    """Other velocities and the normalized maps are the function's."""
     [raster] = raster_data([scan_path], ["Si IV 1403"])
-    collection = app.data_collection
-    collection.append(raster)
     maps = doppler_image(raster, 1402.77, (5, 25), normalized=True)
     assert maps.meta["doppler_velocities"] == (5, 25)
     assert_numpys(maps, raster, 1402.77, (5, 25), normalized=True)
-    tree = app._layer_widget
-    tree.ui.layerTree.set_selected_layers([raster])
-    action = tree._actions[ACTION]
-    for rest, accept in (("", True), ("1402.77", False)):
-        answer(monkeypatch, rest, accept)
-        action.trigger()
-        assert not iris._RUNNING  # and no thread started
-        assert len(collection) == 1
 
 
 def test_a_symmetric_line_gives_zero_a_redshift_a_positive_map_and_a_saturated_sample_nan(monkeypatch, scan_path):
@@ -220,12 +210,13 @@ def test_refusals_and_errors_show_why(app, qtbot, monkeypatch, scan_path, irispy
     answer(monkeypatch, "1402.77")
     action.trigger()
     qtbot.waitUntil(lambda: len(shown) == 6 and not iris._RUNNING)
-    assert all(text.startswith("Could not compute line maps\n") for text in shown)
+    maps, settings = "Could not compute line maps", "Could not apply the settings"
+    assert [text.split("\n", 1)[0] for text in shown] == [maps, maps, settings, settings, settings, maps]
     span = f"{raster.label} (1398.63 to 1405.75 Å)"
     assert [text.split("\n", 1)[1] for text in shown] == [
         f"{sji.label} is not an IRIS raster window.",
         "plain is not an IRIS raster window.",
-        f"The wings at ±10, 20, 30, 40, 50 km / s from 3000.0 Å lie outside {span}.",
+        f"3000 Å is outside {span}.",
         "'Si IV' is not a wavelength in Angstrom, such as 1402.77.",
         f"The wings at ±20, 30, 40, 50 km / s from 1398.7 Å lie outside {span}.",
         "unreadable",

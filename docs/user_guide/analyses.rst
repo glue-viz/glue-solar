@@ -12,7 +12,8 @@ that scan alone gives it. The result's ``meta`` holds the observation's ``OBSID`
 and the settings used. To save a map of one scan with its coordinates, see :ref:`Exporting derived
 data <glue_solar_users_guide_exporting_derived_data>`.
 
-Should an analysis refuse its data or settings, glue says why and adds nothing.
+Should an analysis refuse its data, glue says why and adds nothing. A setting it refuses is said over
+its dialog, which stays open with everything typed.
 
 .. _glue_solar_users_guide_iris_line_moments:
 
@@ -183,8 +184,8 @@ Rest wavelength
 
 The line maps, the Profile viewer's :ref:`Doppler velocity <glue_solar_users_guide_iris_velocity>`
 and the cursor readout's velocity take a window's rest wavelength. It is the one set with "Set rest
-wavelength…" in the window's right-click menu. The dialog lists the main lines within the window
-and takes a wavelength typed in Å; a blank one removes it. A script can set
+wavelength…" in the window's right-click menu. The dialog lists the main lines within the window and
+takes a wavelength within the window, typed in Å; a blank one removes it. A script can set
 ``meta['rest_wavelength']``, in Å, too. With none set, it is:
 
 - on IRIS data, the main IRIS line of the window's ion nearest the wavelength it is named for,

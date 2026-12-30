@@ -2208,20 +2208,22 @@ def _ask_range(viewer, title, slider, *rows):
     form.addRow(f"First and last index (0–{last}), or ±N around {current}:", line)
     for row in rows:
         form.addRow(*row)
-    if not analysis.accepted(dialog, form):
-        return None
-    text = line.text()
-    try:
-        if text.strip().startswith(("±", "+-")):
-            around = int(text.strip().removeprefix("±").removeprefix("+-"))
-            lo, hi = max(current - around, 0), min(current + around, last)
-        else:
-            lo, hi = (int(value) for value in text.replace(",", " ").split())
-    except ValueError:
-        lo = hi = -1
-    if not 0 <= lo <= hi <= last:
-        raise ValueError(f"'{text}' is not two indices from 0 to {last}, the first not after the last, or ±N.")
-    return lo, hi
+
+    def read():
+        text = line.text()
+        try:
+            if text.strip().startswith(("±", "+-")):
+                around = int(text.strip().removeprefix("±").removeprefix("+-"))
+                lo, hi = max(current - around, 0), min(current + around, last)
+            else:
+                lo, hi = (int(value) for value in text.replace(",", " ").split())
+        except ValueError:
+            lo = hi = -1
+        if not 0 <= lo <= hi <= last:
+            raise ValueError(f"'{text}' is not two indices from 0 to {last}, the first not after the last, or ±N.")
+        return lo, hi
+
+    return analysis.accepted(dialog, form, read)
 
 
 # What `SaveSequenceTool` writes, by file name suffix; MP4 only where matplotlib finds ffmpeg

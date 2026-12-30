@@ -161,10 +161,8 @@ def o_iv_density(numerator, denominator, log_densities=LOG_DENSITIES, log_temper
     return result
 
 
-def _map(numerator, denominator, name, mapped):
-    """
-    The dataset of `line_ratio`, with ``mapped(numerator values, denominator values)`` giving its ratio and ``name``.
-    """
+def _names(numerator, denominator):
+    """The names of the two components in `_map`'s ``meta``; raises why for others than of one grid and one unit."""
     top, bottom = numerator.parent, denominator.parent
     if not _same_grid(top, bottom):
         raise ValueError(f"{top.label} and {bottom.label} are not on the same grid.")
@@ -172,6 +170,14 @@ def _map(numerator, denominator, name, mapped):
     units = [cid.parent.get_component(cid).units for cid in (numerator, denominator)]
     if units[0] != units[1]:
         raise ValueError(f"{names[0]} is in '{units[0]}' but {names[1]} in '{units[1]}'.")
+    return names
+
+
+def _map(numerator, denominator, name, mapped):
+    """
+    The dataset of `line_ratio`, with ``mapped(numerator values, denominator values)`` giving its ratio and ``name``.
+    """
+    names, top, bottom = _names(numerator, denominator), numerator.parent, denominator.parent
     observed, quantity = mapped(top[numerator], bottom[denominator])
     result = Data(label=f"{top.label} / {bottom.label} {name}", coords=top.coords)
     result.meta = {key: top.meta[key] for key in ("OBSID", "STARTOBS") if key in top.meta}
@@ -192,9 +198,9 @@ def _has_fiasco():
 
 def _ask(datasets):
     """
-    The numerator and denominator picked among the components of ``datasets``, and the path of the theoretical ratio
-    table and the quantity's name, or None and the typed densities and temperature of the `O_IV` preset; or None for a
-    blank path or name, or Cancel.
+    The `line_ratio` of the numerator and denominator picked among the components of ``datasets``, on the theoretical
+    ratio table typed, or for the `O_IV` preset what `o_iv_density` takes: the two and the typed densities and
+    temperature; or None for Cancel.
     """
     dialog, form = analysis.form("Line ratio diagnostic")
     cids = [cid for data in datasets for cid in data.main_components]
@@ -242,15 +248,25 @@ def _ask(datasets):
     form.addRow("Densities to [log cm⁻³]:", densities[1])
     form.addRow("Temperature [log K]:", temperature)
     form.addRow("Quantity:", quantity)
-    if not analysis.accepted(dialog, form):
-        return None
-    picked = boxes[0].currentData(), boxes[1].currentData()
-    if preset.isChecked():
-        return *picked, None, (tuple(box.value() for box in densities), temperature.value())
-    path, name = table.text().strip(), quantity.currentText().strip()
-    if not path or not name:
-        return None
-    return *picked, path, name
+
+    def read():
+        picked = boxes[0].currentData(), boxes[1].currentData()
+        if preset.isChecked():
+            typed = tuple(box.value() for box in densities), temperature.value()
+            _names(*picked)
+            _o_iv_grid(*typed)
+            return *picked, *typed
+        path, name = table.text().strip(), quantity.currentText().strip()
+        if not path or not name:
+            raise ValueError("Pick a ratio table and name its quantity.")
+        curve = ascii.read(path)  # spaces or commas, an optional header line and # comments
+        if len(curve.colnames) < 2:
+            raise ValueError(f"{path} is not a table of two columns: the quantity and the theoretical ratio.")
+        result = line_ratio(*picked, curve.columns[0], curve.columns[1], name)
+        result.meta["ratio_table"] = path
+        return result
+
+    return analysis.accepted(dialog, form, read)
 
 
 def _maps(layers):
@@ -280,23 +296,16 @@ def line_ratio_iris(layers, data_collection):
     Add the `line_ratio`, on a table, of two components picked among the maps of ``layers``, or their `o_iv_density`,
     the latter computed in the background.
     """
-    picked = _ask(_maps(layers))
-    if picked is None:
+    asked = _ask(_maps(layers))
+    if asked is None:
         return
-    numerator, denominator, path, name = picked
-    if path is None:  # the O IV preset, with its densities and temperature in place of a name
+    if not isinstance(asked, Data):  # the O IV preset
         import fiasco
 
-        _o_iv_grid(*name)  # refused before anything starts
         first = "" if fiasco.defaults["hdf5_dbase_root"].is_file() else "; fiasco first builds CHIANTI, for minutes"
         text, title = f"Mapping the O IV density{first}…", "Could not map the line ratio"
-        analysis.start(data_collection, text, title, o_iv_density, numerator, denominator, *name, view=True)
+        analysis.start(data_collection, text, title, o_iv_density, *asked, view=True)
         return
-    table = ascii.read(path)  # spaces or commas, an optional header line and # comments
-    if len(table.colnames) < 2:
-        raise ValueError(f"{path} is not a table of two columns: the quantity and the theoretical ratio.")
-    result = line_ratio(numerator, denominator, table.columns[0], table.columns[1], name)
-    result.meta["ratio_table"] = path
-    data_collection.append(result)
+    data_collection.append(asked)
     keep_hpc_linked(data_collection)
-    analysis.view(data_collection, result)
+    analysis.view(data_collection, asked)

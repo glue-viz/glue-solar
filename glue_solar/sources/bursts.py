@@ -226,18 +226,19 @@ def sji_bursts(data, sigma_factor=SIGMA_FACTOR, min_pixels=MIN_PIXELS):
 
 
 def _ask(data, sji):
-    """irispy's parameters typed for ``data``, a slit-jaw image's if ``sji``, by name; or None for Cancel."""
+    """
+    What `sji_bursts` takes of the values typed for ``data``, if ``sji``, else `_si_iv_bursts`, its crop first; or None
+    for Cancel.
+    """
     dialog, form = analysis.form(f"IRIS: UV bursts in {data.label}")
     if sji:
-        sigma = QtWidgets.QDoubleSpinBox(objectName="sigma_factor", decimals=1, maximum=1000)
+        sigma = QtWidgets.QDoubleSpinBox(objectName="sigma_factor", decimals=1, minimum=0.1, maximum=1000)
         sigma.setValue(SIGMA_FACTOR)
         form.addRow("Threshold [standard deviations]:", sigma)
         pixels = QtWidgets.QSpinBox(objectName="min_pixels", minimum=1, maximum=10**6)
         pixels.setValue(MIN_PIXELS)
         form.addRow("Fewest pixels of a burst:", pixels)
-        return (
-            {"sigma_factor": sigma.value(), "min_pixels": pixels.value()} if analysis.accepted(dialog, form) else None
-        )
+        return (sigma.value(), pixels.value()) if analysis.accepted(dialog, form) else None
     threshold = QtWidgets.QLineEdit(objectName="threshold", placeholderText="irispy's, from the effective area")
     form.addRow("Threshold [DN / s, summed by 2]:", threshold)
     velocity = QtWidgets.QDoubleSpinBox(objectName="velocity_range", decimals=1, maximum=1000, suffix=" km / s")
@@ -247,14 +248,19 @@ def _ask(data, sji):
     median = QtWidgets.QDoubleSpinBox(objectName="median_factor", decimals=1, maximum=1000, specialValueText="off")
     median.setValue(MEDIAN_FACTOR)
     form.addRow("Particle-hit test, times the median:", median)
-    if not analysis.accepted(dialog, form):
-        return None
-    text = threshold.text().strip()
-    try:
-        value = float(text) if text else None
-    except ValueError:
-        raise ValueError(f"'{text}' is not a threshold in DN / s, such as 500.") from None
-    return {"threshold": value, "velocity_range": velocity.value(), "median_factor": median.value() or None}
+
+    def read():
+        text, value = threshold.text().strip(), None
+        if text:
+            try:
+                value = float(text)
+                if not 0 < value < np.inf:  # below 0 the faintest pixels would be bursts
+                    raise ValueError
+            except ValueError:
+                raise ValueError(f"'{text}' is not a threshold in DN / s, above 0, such as 500.") from None
+        return _crop(data, velocity.value()), value, velocity.value(), median.value() or None
+
+    return analysis.accepted(dialog, form, read)
 
 
 def _found(datasets):
@@ -280,10 +286,5 @@ def bursts_iris(data, data_collection):
     if parameters is None:
         return
     text, title = f"Detecting UV bursts in {data.label}…", "Could not detect UV bursts"
-    if sji:
-        analysis.start(data_collection, text, title, sji_bursts, data, *parameters.values(), said=_found, view=True)
-    else:
-        crop = _crop(data, parameters["velocity_range"])
-        analysis.start(
-            data_collection, text, title, _si_iv_bursts, data, crop, *parameters.values(), said=_found, view=True
-        )
+    find = sji_bursts if sji else _si_iv_bursts
+    analysis.start(data_collection, text, title, find, data, *parameters, said=_found, view=True)

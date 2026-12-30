@@ -22,7 +22,7 @@ from glue_solar.sources.line_ratio import O_IV, line_ratio, o_iv_density
 from glue_solar.sources.loaders import iris
 from glue_solar.sources.loaders.iris import keep_hpc_linked, link_hpc, raster_data
 from glue_solar.sources.moments import line_moments
-from glue_solar.tests.helpers import refused
+from glue_solar.tests.helpers import press_ok, refused
 
 ACTION = "Line ratio diagnostic…"
 # A synthetic theoretical ratio, increasing with log10 n_e in cm^-3
@@ -59,7 +59,7 @@ def answer(monkeypatch, table, picks=(), quantity=None, accept=True, browse=Fals
             box.setCurrentIndex(index)
         if quantity is not None:
             boxes[2].setEditText(quantity)
-        return QtWidgets.QDialog.Accepted if accept else QtWidgets.QDialog.Rejected
+        return press_ok(dialog, accept)
 
     monkeypatch.setattr(QtWidgets.QDialog, "exec", exec_)
     return opened
@@ -206,7 +206,7 @@ def test_refusals_and_errors_show_why(app, monkeypatch, tmp_path, irispy_test_fi
     for path in (tmp_path / "none.txt", one_column, curl):
         answer(monkeypatch, str(path))
         run(app, [maps, partner])
-    assert all(text.startswith("Could not map the line ratio\n") for text in shown)
+    assert all(text.startswith("Could not apply the settings\n") for text in shown[1:])
     with pytest.raises(FileNotFoundError) as error:  # the system's own words, with the path as Python writes it
         (tmp_path / "none.txt").read_bytes()
     assert [text.split("\n", 1)[1] for text in shown] == [
@@ -223,7 +223,7 @@ def test_refusals_and_errors_show_why(app, monkeypatch, tmp_path, irispy_test_fi
     for typed, quantity, accept in (("", None, True), (table, " ", True), (table, None, False)):
         answer(monkeypatch, typed, quantity=quantity, accept=accept)
         run(app, [maps, partner])
-    assert len(shown) == 8
+    assert shown[8:] == ["Could not apply the settings\nPick a ratio table and name its quantity."] * 2
     assert len(collection) == 7
 
 
@@ -284,7 +284,7 @@ def preset(monkeypatch, typed=()):
         assert [number.isEnabled() for number in numbers] == [box.isChecked()] * 3
         for number, value in zip(numbers, typed):
             number.setValue(value)
-        return QtWidgets.QDialog.Accepted
+        return press_ok(dialog)
 
     monkeypatch.setattr(QtWidgets.QDialog, "exec", exec_)
     return opened
@@ -357,7 +357,7 @@ def test_the_o_iv_preset_adds_irispys_density_diagnostic_of_two_moments_maps(
     both = np.isfinite(typed["log n_e"]) & np.isfinite(result["log n_e"])
     assert both.any()
     assert (typed["log n_e"][both] != result["log n_e"][both]).all()
-    # errors are shown as the table's are, densities that do not increase before anything starts
+    # errors are shown as the table's are, before anything starts
     counts = Data(label="counts", intensity=np.ones(lines[0].shape), coords=lines[0].coords)
     collection.append(counts)
     shown = []
@@ -370,11 +370,10 @@ def test_the_o_iv_preset_adds_irispys_density_diagnostic_of_two_moments_maps(
     preset(monkeypatch)
     tree.ui.layerTree.set_selected_layers([lines[0], counts])
     tree._actions[ACTION].trigger()
-    assert app.statusBar().currentMessage() == "Mapping the O IV density…"
-    qtbot.waitUntil(lambda: len(shown) == 2 and not iris._RUNNING)
+    assert not iris._RUNNING
     assert shown == [
-        "Could not map the line ratio\nThe densities, from log n_e 13 to 8, do not increase.",
-        f"Could not map the line ratio\n{names[0]} is in 'DN_IRIS_FUV / s' but counts: intensity in ''.",
+        "Could not apply the settings\nThe densities, from log n_e 13 to 8, do not increase.",
+        f"Could not apply the settings\n{names[0]} is in 'DN_IRIS_FUV / s' but counts: intensity in ''.",
     ]
     assert len(collection) == 6
     # a temperature outside fiasco's O IV temperatures, which the dialog cannot take
@@ -399,7 +398,11 @@ def test_the_o_iv_preset_needs_fiasco(app, monkeypatch):
     monkeypatch.setitem(sys.modules, "fiasco", None)  # import fiasco fails
     over, under = Data(label="over", intensity=np.ones((2, 3))), Data(label="under", intensity=np.ones((2, 3)))
     app.data_collection.extend([over, under])
+    shown = []
+    monkeypatch.setenv("GLUE_TESTING", "False")  # glue raises the error instead while testing
+    monkeypatch.setattr(QtWidgets.QMessageBox, "exec_", lambda box: shown.append(box.text()))
     opened = preset(monkeypatch)
     run(app, [over, under])
+    assert shown == ["Could not apply the settings\nPick a ratio table and name its quantity."]
     assert opened == [(False, "Needs fiasco: pip install 'glue-solar[density]'", (8, 13, 5.15))]
     assert len(app.data_collection) == 2  # unticked, with no table: nothing added

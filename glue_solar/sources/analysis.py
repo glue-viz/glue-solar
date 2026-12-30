@@ -168,14 +168,26 @@ def dataset(data, label):
     return maps
 
 
-def accepted(dialog, form):
-    """Add OK and Cancel to ``form``, run ``dialog`` and say whether OK was pressed."""
+def accepted(dialog, form, read=None):
+    """
+    Add OK and Cancel to ``form``, run ``dialog`` and say whether OK was pressed; or with ``read``, return what it gives
+    of the values typed, None for Cancel: an error it raises shows over the dialog, which stays open as it is.
+    """
+    taken = []
+
+    @messagebox_on_error("Could not apply the settings")
+    def ok():
+        taken.append(read())
+        dialog.accept()
+
     buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
-    buttons.accepted.connect(dialog.accept)
+    buttons.accepted.connect(ok if read else dialog.accept)
     buttons.rejected.connect(dialog.reject)
     form.addRow(buttons)
     accepted = dialog.exec() == QtWidgets.QDialog.Accepted
     dialog.deleteLater()  # else each run keeps a hidden dialog under the main window
+    if read:
+        return taken[0] if taken else None
     return accepted
 
 

@@ -126,7 +126,7 @@ def test_the_action_adds_one_linked_dataset_in_a_viewer(
     assert np.isnan(maps["velocity"][fill]).all()
 
 
-def test_the_typed_velocity_range_and_a_blank_or_canceled_center(app, qtbot, monkeypatch, scan_path):
+def test_the_typed_velocity_range_and_cancel(app, qtbot, monkeypatch, scan_path):
     [raster] = raster_data([scan_path], ["Si IV 1403"])
     collection = app.data_collection
     collection.append(raster)
@@ -134,22 +134,60 @@ def test_the_typed_velocity_range_and_a_blank_or_canceled_center(app, qtbot, mon
     maps = run(app, qtbot, raster)
     assert (maps.meta["moments_center"], maps.meta["moments_velocity_range"]) == (1402.77, (-40, 200))
     np.testing.assert_array_equal(np.isnan(maps["intensity"]), missing(raster, *ends(1402.77, -40, 200)))
-    # nothing more is added
     tree = app._layer_widget
     tree.ui.layerTree.set_selected_layers([raster])  # glue selects the dataset added
-    action = tree._actions[ACTION]
-    for center, accept in (("", True), ("1402.77", False)):
-        answer(monkeypatch, center, accept=accept)
-        action.trigger()
-        assert not iris._RUNNING  # and no thread started
-        assert len(collection) == 2
+    answer(monkeypatch, "1402.77", accept=False)
+    tree._actions[ACTION].trigger()
+    assert not iris._RUNNING  # no thread started
+    assert len(collection) == 2
+
+
+def test_a_wrong_value_is_said_over_the_dialog_which_stays_open_as_typed(app, monkeypatch, scan_path):
+    """
+    OK says why for a value that is wrong and leaves the dialog open with everything typed, until all are right.
+    """
+    [raster] = raster_data([scan_path], ["Si IV 1403"])
+    app.data_collection.append(raster)
+    shown = []
+    monkeypatch.setenv("GLUE_TESTING", "False")  # glue raises the error instead while testing
+    monkeypatch.setattr(QtWidgets.QMessageBox, "exec_", lambda box: shown.append(box.text().split("\n", 1)[1]))
+    ran = Mock()
+    monkeypatch.setattr(analysis, "start", ran)
+
+    def exec_(dialog):
+        dialog.show()
+        fields = {name: dialog.findChild(QtWidgets.QLineEdit, name) for name in ("rest", "continuum")}
+        fields["continuum"].setText("1400–1401; 1404.5-1405")
+        tick = dialog.findChild(QtWidgets.QCheckBox, "moments")
+        tick.setChecked(False)
+        said = (
+            "Tick a map to add.",
+            "'' is not a wavelength in Angstrom, such as 1402.77.",
+            f"1500 Å is outside {raster.label} (1398.63 to 1405.75 Å).",
+        )
+        for rest, why in zip(("1402.77", "", "1500"), said):
+            fields["rest"].setText(rest)
+            assert helpers.press_ok(dialog) == QtWidgets.QDialog.Rejected
+            assert dialog.isVisible()
+            assert shown.pop() == why
+            assert (fields["rest"].text(), fields["continuum"].text()) == (rest, "1400–1401; 1404.5-1405")
+            tick.setChecked(True)
+        ran.assert_not_called()
+        fields["rest"].setText("1402.77")
+        return helpers.press_ok(dialog)
+
+    monkeypatch.setattr(QtWidgets.QDialog, "exec", exec_)
+    app._layer_widget.ui.layerTree.set_selected_layers([raster])
+    app._layer_widget._actions[ACTION].trigger()
+    assert shown == []
+    [job] = ran.call_args.args[3]()
+    assert job.meta["moments_continuum"] == ((1400, 1401), (1404.5, 1405))
 
 
 def test_the_maps_ticked_are_their_functions_at_their_defaults(app, qtbot, monkeypatch, scan_path):
     """
     Every map ticked adds the line moments, the Doppler image and the red-blue asymmetry, in turn, each its function's
-    at its defaults; the line moments' velocity range, continuum and error maps grayed out without them, and none
-    ticked adds nothing.
+    at its defaults; the line moments' velocity range, continuum and error maps grayed out without them.
     """
     [raster] = raster_data([scan_path], ["Si IV 1403"])
     collection = app.data_collection
@@ -169,7 +207,7 @@ def test_the_maps_ticked_are_their_functions_at_their_defaults(app, qtbot, monke
         dialog.findChild(QtWidgets.QCheckBox, "moments").setChecked(False)
         boxes = ("from", "to", "continuum", "errors")
         enabled.extend(dialog.findChild(QtWidgets.QWidget, name).isEnabled() for name in boxes)
-        return QtWidgets.QDialog.Accepted
+        return QtWidgets.QDialog.Rejected
 
     monkeypatch.setattr(QtWidgets.QDialog, "exec", exec_)
     tree = app._layer_widget
@@ -344,7 +382,7 @@ def test_the_velocities_stop_at_the_windows_wavelengths_about_the_center(app, qt
         field.setText("1402.77")
         for box, velocity in zip(boxes, (-250, 1000)):
             box.setValue(velocity)
-        return QtWidgets.QDialog.Accepted
+        return helpers.press_ok(dialog)
 
     monkeypatch.setattr(QtWidgets.QDialog, "exec", exec_)
     assert_cut(run(app, qtbot, raster), raster, 1402.77, -250)  # 1000 km / s cut from 1400 Å's limits on OK
@@ -382,12 +420,13 @@ def test_refusals_and_errors_show_why(app, qtbot, monkeypatch, scan_path, irispy
         answer(monkeypatch, center, velocities, continuum)
         tree.ui.layerTree.set_selected_layers([raster])
         action.trigger()
-    assert all(text.startswith("Could not compute line maps\n") for text in shown)
+    titles = ["Could not compute line maps"] * 2 + ["Could not apply the settings"] * 7
+    assert [text.split("\n", 1)[0] for text in shown] == titles
     span = f"{raster.label} (1398.63 to 1405.75 Å)"
     assert [text.split("\n", 1)[1] for text in shown] == [
         f"{sji.label} is not an IRIS raster window.",
         "plain is not an IRIS raster window.",
-        f"No wavelength of {span} lies within the velocity range, -107 to 107 km / s from 3000.0 Å.",
+        f"3000 Å is outside {span}.",
         "'Si IV' is not a wavelength in Angstrom, such as 1402.77.",
         "The velocity range, from 50 to -50 km / s, does not increase.",
         "'1401.5' is not a list of continuum windows in Angstrom, such as 1401.5-1402, 1404-1405.",
@@ -892,16 +931,17 @@ def test_set_rest_wavelength(app, monkeypatch, irispy_test_files):
     assert pick("Mg II h 2803.53") == (2803.53, 2803.53)
     assert pick(" 2796.2 ") == (2796.2, 2796.2)
     assert pick("2800", ok=False) == (2796.2, 2796.2)  # Cancel
-    for text in ("k", "0", "nan", "-1"):  # not a wavelength, as Doppler velocities divide by it
+    for text in ("k", "0", "nan", "2810"):  # not one within the window
         assert pick(text) == (2796.2, 2796.2)
     assert pick(" ") == (2796.352, None)  # back to the main line
     assert opened == [(lines, 1), (lines, 5), *[(["2796.2", *lines], 0)] * 6]
     tree.ui.layerTree.set_selected_layers([sji])
     refused(action)
     assert shown == [
+        "Could not set the rest wavelength\n'k' is not a wavelength in Angstrom, such as 1402.77.",
         *(
-            f"Could not set the rest wavelength\n'{text}' is not a wavelength in Angstrom, such as 1402.77."
-            for text in ("k", "0", "nan", "-1")
+            f"Could not set the rest wavelength\n{text} Å is outside {mg.label} (2790.49 to 2806.27 Å)."
+            for text in ("0", "nan", "2810")
         ),
         f"Could not set the rest wavelength\n{sji.label} has no wavelength axis.",
     ]
