@@ -15,7 +15,7 @@ from astropy.io import ascii
 from glue_solar import describe
 from glue_solar.glue_patches import layer_action
 from glue_solar.sources import analysis
-from glue_solar.sources.loaders.iris import keep_hpc_linked
+from glue_solar.sources.loaders.iris import keep_hpc_linked, one_observer
 
 __all__ = ["line_ratio", "line_ratio_iris", "o_iv_density"]
 
@@ -32,15 +32,20 @@ LOG_TEMPERATURES = (4.5, 6.0)
 
 
 def _same_grid(a, b):
-    """Whether datasets ``a`` and ``b`` have the same shape and the same world coordinates at every pixel."""
+    """Whether datasets ``a`` and ``b`` have one shape, and at every pixel the same world coordinates from one observer."""
     if a.shape != b.shape:
         return False
     if a.coords is None or b.coords is None:
         return a.coords is b.coords
-    if a.coords.world_n_dim != b.coords.world_n_dim:
+    for name in ("world_axis_units", "world_axis_physical_types"):
+        if list(getattr(a.coords, name)) != list(getattr(b.coords, name)):
+            return False
+    if not one_observer(a, b):
         return False
-    pixels = np.indices(a.shape)  # in numpy order, as given to both
-    return np.allclose(a.coords.pixel_to_world_values(*pixels), b.coords.pixel_to_world_values(*pixels), equal_nan=True)
+    pixels = np.indices(a.shape)[::-1]  # in the WCS's order
+    worlds = (data.coords.pixel_to_world_values(*pixels) for data in (a, b))
+    # within 1e-6 of a degree, arcsec or second: allclose's own tolerance grows with the longitude, to 13" at 360 deg
+    return np.allclose(*worlds, rtol=0, atol=1e-6, equal_nan=True)
 
 
 def line_ratio(numerator, denominator, quantity, ratio, name=QUANTITIES[0]):

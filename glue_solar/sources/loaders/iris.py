@@ -1000,9 +1000,9 @@ def _observer(data):
     return np.zeros(3)
 
 
-def _near(data, other):
-    """Whether the observers of ``data`` and ``other`` are within `_NEAR` of each other."""
-    return np.linalg.norm(_observer(data) - _observer(other)) <= _NEAR
+def one_observer(a, b):
+    """Whether datasets ``a`` and ``b`` are seen from one place, to `_NEAR`."""
+    return np.linalg.norm(_observer(a) - _observer(b)) <= _NEAR
 
 
 def link_hpc(data_collection, others=()):
@@ -1049,7 +1049,7 @@ def link_hpc(data_collection, others=()):
                 # the first IRIS dataset, sorted first, and the first dataset asked for seen from each other place
                 firsts = anchors.setdefault(physical_type, [])
                 if asked:
-                    anchor = next((first for first in firsts if data in iris or _near(data, first.parent)), None)
+                    anchor = next((first for first in firsts if data in iris or one_observer(data, first.parent)), None)
                     if anchor is None:  # placed and locked too
                         firsts.append(cid)
                     elif frozenset((anchor, cid)) not in linked:
@@ -1140,7 +1140,7 @@ def link_hpc(data_collection, others=()):
         # a raster's step and slit pixel at IRIS data's places, which glue cannot invert from fewer world values than
         # the raster's (`_SlitAt`): a scanning raster's at the first IRIS dataset's, a sit-and-stare's at each's frames
         # too (below); and at its pixels the longitude or latitude glue gives none of its axes (`_SlitPlace`)
-        hpc = [first for kind in _HPC for first in anchors.get(kind, ()) if _near(dataset, first.parent)]
+        hpc = [first for kind in _HPC for first in anchors.get(kind, ()) if one_observer(dataset, first.parent)]
         raster = None
         if len(axes) == 1 and datasets and len(hpc) == 2 and wcs.world_n_dim > wcs.pixel_n_dim:
             raster = _slit(dataset, axes[0])
@@ -1251,7 +1251,7 @@ def _linked_to_iris(data_collection, removed=None):
         ends = {link.get_to_id(), *link.get_from_ids()}
         found = {others[cid] for cid in ends & others.keys()}
         # two datasets', not one's own coordinate link of its longitude and latitude
-        if ends & anchors or len(found) > 1 and not any(_near(a.parent, data) for a in anchors for data in found):
+        if ends & anchors or len(found) > 1 and not any(one_observer(a.parent, data) for a in anchors for data in found):
             linked |= found
     return linked
 

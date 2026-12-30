@@ -227,6 +227,38 @@ def test_refusals_and_errors_show_why(app, monkeypatch, tmp_path, irispy_test_fi
     assert len(collection) == 7
 
 
+def test_maps_a_little_apart_or_in_other_units_are_not_on_the_same_grid():
+    def map_at(start=359.9, step=0.001, unit="deg", shape=(2, 3000)):
+        wcs = WCS(naxis=2)
+        wcs.wcs.crval, wcs.wcs.crpix, wcs.wcs.cdelt, wcs.wcs.cunit = (start, 0), (1, 1), (step, 0.001), (unit, "deg")
+        return Data(label="map", intensity=np.ones(shape), coords=wcs)
+
+    def mapped(other):
+        return line_ratio(map_at().id["intensity"], other.id["intensity"], LOG_NE, CURVE)
+
+    assert mapped(map_at()).shape == (2, 3000)
+    # 1.8 arcsec apart, a step longer by 1e-8 deg, which shows along the 3000 columns alone, and another unit
+    for other in (map_at(start=359.9005), map_at(step=0.00100001), map_at(unit="s")):
+        with pytest.raises(ValueError, match="^map and map are not on the same grid.$"):
+            mapped(other)
+
+
+@pytest.mark.filterwarnings("ignore::astropy.wcs.FITSFixedWarning")  # MJD-OBS from DATE-OBS
+def test_maps_of_the_same_numbers_from_another_place_or_in_another_frame_are_not_on_the_same_grid():
+    def seen(longitude, frame="HP"):
+        header = {"CTYPE1": f"{frame}LN-TAN", "CTYPE2": f"{frame}LT-TAN", "CDELT1": 0.01, "CDELT2": 0.01}
+        place = {"DATE-OBS": "2021-09-05T00:30:00", "HGLN_OBS": longitude, "HGLT_OBS": 7.2, "DSUN_OBS": 1.5e11}
+        return Data(label="map", intensity=np.ones((2, 3)), coords=WCS({**header, **place}))
+
+    def mapped(other):
+        return line_ratio(seen(0).id["intensity"], other.id["intensity"], LOG_NE, CURVE)
+
+    assert mapped(seen(0.1)).shape == (2, 3)  # as a spacecraft about the Earth
+    for other in (seen(40), seen(0, "HG")):  # as STEREO, and heliographic
+        with pytest.raises(ValueError, match="^map and map are not on the same grid.$"):
+            mapped(other)
+
+
 def o_iv_ratio(densities, log_temperature=5.15):
     """A synthetic ratio of the preset's lines, shifted by the temperature's log T less 5.15."""
     return 0.15 + 0.3 / (1 + np.exp(4 * (11 + log_temperature - 5.15 - np.log10(densities))))
