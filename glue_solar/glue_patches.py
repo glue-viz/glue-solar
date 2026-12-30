@@ -79,6 +79,7 @@ from qtpy import QtCore, QtGui, QtWidgets
 
 import astropy.units as u
 from astropy.io import fits
+from astropy.units.quantity import conf as units_conf
 from astropy.visualization.wcsaxes import WCSAxes
 from astropy.wcs import WCS
 from astropy.wcs.utils import pixel_to_pixel
@@ -158,6 +159,36 @@ def reset_wcs(self, wcs=None, *args, **kwargs):
 
 
 WCSAxes.reset_wcs = reset_wcs
+
+
+_original_all_pix2world = WCS._all_pix2world
+
+
+def _all_pix2world(self, pixels, origin):
+    """
+    astropy's ``WCS._all_pix2world``, NaN on a lookup (-TAB) table's axes at a pixel with a NaN on any of them, as
+    astropy 8.0 gave: astropy 8.1's wcslib looks one up in the table, which crashes on x86-64 (astropy/astropy#20919).
+    SST cubes have such tables, and the maps `~glue_solar.sources.iris.export_iris_fits` writes. Always on, since a
+    crash cannot be probed.
+    """
+    lost = np.isnan(pixels)
+    if not lost.any() or not (tables := self.wcs.tab):
+        return _original_all_pix2world(self, pixels, origin)
+    off = np.zeros_like(lost)
+    for table in tables:
+        axes = list(table.map)
+        off[:, axes] = lost[:, axes].any(axis=1, keepdims=True)
+    world = _original_all_pix2world(self, np.where(off, 0, pixels), origin)
+    world[off] = np.nan
+    return world
+
+
+WCS._all_pix2world = _all_pix2world
+
+# astropy 8.1 switches this to "never" for the whole process while it reads a table. Two threads reading one at once, as
+# a worker reads irispy's lines for `main_lines`, could leave it so: `180 * u.deg` was then a whole number, which
+# `Angle.wrap_at` refuses, and saving a path failed. "always", as astropy 8.0 did, is never switched.
+units_conf.quantity_convert_int_to_float = "always"
 
 
 def _dask_probe(shape):

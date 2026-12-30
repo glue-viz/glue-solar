@@ -410,7 +410,7 @@ def int16_raster_copy(source, path, **header):
 
 def later_scan(source, path, seconds):
     """The raster file ``source`` written to ``path``, taken ``seconds`` later: irispy refuses one exposure twice."""
-    with fits.open(source) as hdulist:
+    with fits.open(source, do_not_scale_image_data=True) as hdulist:  # int16 windows stay so, and load lazily
         header, auxiliary = hdulist[0].header, hdulist[-2]
         header["DATE_OBS"] = (Time(header["DATE_OBS"]) + seconds * u.s).isot
         auxiliary.data[:, auxiliary.header["TIME"]] += seconds

@@ -468,7 +468,7 @@ def test_the_time_axis_is_named_scan_time(tmp_path):
 def test_a_nan_pixel_is_nan_on_the_axes_of_the_table_alone(tmp_path, stokes):
     """
     For each set of NaN pixel axes, as astropy 8.0.3 gave: astropy 8.1's wcslib crashes on them on x86-64
-    (astropy#20919), where alone this fails without `_TabularWCS`'s guard.
+    (astropy#20919), where alone this fails without glue_patches' `_all_pix2world`.
     """
     write_sst_cube(tmp_path / "cube.fits", (3, stokes, 5, 12, 16), drift=(5.0, -3.0))
     wcs = sst_data(tmp_path / "cube.fits").coords

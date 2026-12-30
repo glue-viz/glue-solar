@@ -363,6 +363,19 @@ def test_int16_stacks_load_lazily_scan_by_scan(monkeypatch, tmp_path, irispy_tes
             np.testing.assert_array_equal(stack[name][i], scan[name])
 
 
+def test_a_lazy_stack_of_a_negative_step_raster_has_its_scans_own_values(tmp_path, irispy_test_files):
+    """irispy flips such a raster's steps as it reads it, and glue-solar those of a stack's values, read lazily."""
+    source = find_irispy_test_file(irispy_test_files, RASTER)
+    path = int16_raster_copy(source, tmp_path / RASTER, STEPS_AV=-1.0)
+    later = later_scan(path, tmp_path / RASTER.replace("r00000", "r00001"), 86400)
+    [stack] = raster_data([path, later], ["Si IV 1403"], stack=True)
+    assert type(stack) is LazyData
+    for i, scan in enumerate(raster_data([path, later], ["Si IV 1403"])):
+        values = np.asarray(scan[scan.main_components[0]])
+        np.testing.assert_array_equal(stack[stack.main_components[0]][i], values)
+        assert not np.array_equal(values, values[::-1], equal_nan=True)
+
+
 def test_int16_slit_jaw_and_aia_cubes_load_lazily(monkeypatch, tmp_path, irispy_test_files):
     source = find_irispy_test_file(irispy_test_files, SJI)
     plain, gzipped = int16_copy(source, tmp_path / SJI, [0]), int16_copy(source, tmp_path / f"{SJI}.gz", [0])

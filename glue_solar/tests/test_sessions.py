@@ -327,6 +327,7 @@ def test_a_failed_restore_keeps_no_raster_windows(monkeypatch, tmp_path, stack_p
     shutil.copy(files[0], moved)
     first, *rest = raster_data(files, THREE, stack=True)
     session = GlueSerializer(DataCollection([first, *raster_data([moved], THREE[:1]), *rest])).dumps()
+    gc.collect()  # its dropped dataset holds the file open until then, which Windows does not delete
     moved.unlink()  # moved since: its log fails after the first read the others' windows
     read = []
 

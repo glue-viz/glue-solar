@@ -72,9 +72,11 @@ def line_ratio(numerator, denominator, quantity, ratio, name=QUANTITIES[0]):
     """
     from irispy.utils.density import density_diagnostic
 
-    ratio = np.asarray(ratio, dtype=float)
-    if (np.diff(ratio) == 0).any():  # irispy refuses a repeated ratio, as rounded tables have: part them by rounding errors
-        ratio = ratio + np.sign(ratio[-1] - ratio[0]) * np.arange(ratio.size) * np.spacing(np.nanmax(np.abs(ratio)))
+    ratio = u.Quantity(ratio, u.one, dtype=float).value
+    known = np.isfinite(ratio)  # irispy drops the rows without one
+    at = ratio[known]
+    if (np.diff(at) == 0).any():  # irispy refuses a repeated ratio, as rounded tables have: part them by rounding errors
+        ratio[known] = at + np.sign(at[-1] - at[0]) * np.arange(at.size) * np.spacing(np.abs(at).max())
 
     def mapped(over, under):
         result = density_diagnostic(over, under, quantity, ratio)

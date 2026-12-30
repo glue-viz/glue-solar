@@ -116,9 +116,9 @@ class _HeldWCS(WCS):
 
 class _LockedWCS(_HeldWCS):
     """
-    An astropy WCS whose transforms and properties hold `WCS_LOCK`, as those of `_GlueWCS` do. `_GlueWCS` makes each
-    plain WCS it wraps one, and `link_hpc` the WCS of each other dataset it links, in place: IRIS data's profile workers
-    then call wcslib on it beside the GUI thread, which crashed glue 8 times in 8 beside an SST cube.
+    An astropy WCS whose transforms and properties hold `WCS_LOCK`, as those of `_GlueWCS` do. `link_hpc` makes the WCS
+    of each other dataset it links one, in place: IRIS data's profile workers then call wcslib on it beside the GUI
+    thread, which crashed glue 8 times in 8 beside an SST cube.
     """
 
     def _held(self):
@@ -175,14 +175,6 @@ def _shown_unit(physical_type):
     return None
 
 
-def _lock_wcslib(wcs):
-    """Make each plain astropy WCS in ``wcs`` and beneath it a `_LockedWCS`, in place."""
-    if type(wcs) is WCS:
-        wcs.__class__ = _LockedWCS
-    elif hasattr(wcs, "_wcs"):  # a wrapper's
-        _lock_wcslib(wcs._wcs)
-
-
 class _GlueWCS(BaseWCSWrapper):
     """
     Present named, signed helioprojective coordinates in arcseconds and wavelengths in Angstrom to Glue,
@@ -201,9 +193,6 @@ class _GlueWCS(BaseWCSWrapper):
 
     def __init__(self, wcs):
         super().__init__(wcs)
-        # each wcslib call holds WCS_LOCK for itself, so irispy's analyses on a worker hold it for no longer than a
-        # call: around a whole slab it kept the GUI thread's calls waiting about 1.4 s each
-        _lock_wcslib(wcs)
         self._memo = OrderedDict()  # pixel_to_world_values by its exact inputs, least recently used first
         # glue converts on worker threads too. The memo has its own lock, held only to read or add an entry:
         # holding WCS_LOCK through the unit arithmetic as well lets a busy thread starve the others.

@@ -160,10 +160,17 @@ def test_a_table_may_repeat_a_ratio():
     """As one rounded to two decimals does near its low and high densities, rising or falling."""
     quantity, curve = np.arange(8.0, 14), np.array([0.17, 0.17, 0.28, 0.38, 0.42, 0.42])
     observed = np.array([0.16, 0.225, 0.28, 0.40, 0.42, 0.43])
-    for over, theoretical in ((observed, curve), (1 - observed, 1 - curve)):
+    missing = np.r_[np.nan, curve[1:]]  # a row without a ratio, as the first of the two at 0.17
+    for over, theoretical in (
+        (observed, curve),
+        (1 - observed, 1 - curve),
+        (observed, 100 * curve * u.percent),
+    ):
         maps = Data(label="maps", over=over, under=np.ones(6))
         result = line_ratio(maps.id["over"], maps.id["under"], quantity, theoretical)
         np.testing.assert_allclose(result["log n_e"], [np.nan, 9.5, 10, 11.5, 12, np.nan], atol=1e-9)
+    result = line_ratio(maps.id["over"], maps.id["under"], quantity, missing)  # still one repeated, at the end
+    np.testing.assert_allclose(result["log n_e"], [np.nan, 9.5, 10, 11.5, 12, np.nan], atol=1e-9)
 
 
 def test_refusals_and_errors_show_why(app, monkeypatch, tmp_path, irispy_test_files, table):

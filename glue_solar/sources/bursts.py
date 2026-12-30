@@ -3,8 +3,6 @@
 a 1400 Å slit-jaw image, as a map of their labels and a table of them, two new datasets.
 """
 
-import copy
-
 import numpy as np
 from glue.core.component import Component
 from glue.core.data import Data
@@ -20,7 +18,7 @@ from astropy.wcs.wcsapi.wrappers import SlicedLowLevelWCS
 from glue_solar import describe
 from glue_solar.glue_patches import layer_action
 from glue_solar.sources import analysis
-from glue_solar.sources.loaders.iris import WCS_LOCK, _add_time, _GlueWCS, _irispy_meta
+from glue_solar.sources.loaders.iris import _add_time, _GlueWCS, _irispy_meta
 
 __all__ = ["bursts_iris", "si_iv_bursts", "sji_bursts"]
 
@@ -214,9 +212,7 @@ def sji_bursts(data, sigma_factor=SIGMA_FACTOR, min_pixels=MIN_PIXELS):
     # shortcut: one irispy call on every frame, about 6 times the image's float32 at its peak (1.6 GB for the 400
     # frames of 4000255147's SJI 1400); slabs of frames, their labels offset, if larger images need less
     unit = DN_UNIT.get(data.meta["TDESC1"], u.DN)  # the passband's, as irispy reads it
-    with WCS_LOCK:  # irispy evaluates it on this thread without the lock: a copy of its own, not the GUI thread's
-        wcs = copy.deepcopy(data.coords._wcs)
-    cube = SJICube(values, wcs, unit=unit, mask=np.isnan(values), meta=data.meta)
+    cube = SJICube(values, data.coords._wcs, unit=unit, mask=np.isnan(values), meta=data.meta)
     labels, events = find_bright_image_events(cube, sigma_factor=sigma_factor, min_pixels=min_pixels)
     parameters = {"bursts_sigma_factor": sigma_factor, "bursts_min_pixels": min_pixels}
     bursts = Data(label=f"{data.label} bursts", coords=_GlueWCS(data.coords._wcs))
