@@ -403,13 +403,18 @@ def _check_quicklook(data):
 def quicklook_cube(data, data_collection):
     """
     Open the quicklook (`~glue_solar.quicklook.quicklook`) of ``data``: of an IRIS raster or slit-jaw image, its
-    observation's loaded datasets; of an SST or other spectral cube, the cube alone.
+    observation's loaded datasets, a raster window's scan or stack and window first and no others' (`describe.same_file`);
+    of an SST or other spectral cube, the cube alone.
     """
     _check_quicklook(data)
-    datasets = [data]
+    datasets, window = [data], None
     if describe.role(data) in ("raster", "sji"):
         datasets = _observations(data_collection).get(describe.observation_key(data), datasets)
-    quicklook(_application(data_collection), datasets)
+    if describe.role(data) == "raster":
+        others = [other for other in datasets if other is not data]
+        datasets = [data, *(d for d in others if describe.role(d) != "raster" or describe.same_file(data, d))]
+        window = describe.window(data)[0]
+    quicklook(_application(data_collection), datasets, window=window)
 
 
 @menubar_plugin("glue-solar user guide and issues")

@@ -1585,8 +1585,15 @@ def _sji_title(data):
     return f"{title} (deconvolved)" if " deconvolved" in data.label else title
 
 
+def _first_frame(sji, raster):
+    """The slit-jaw frame nearest the raster's first exposure: a late scan's can be hours after the first frame."""
+    start = np.sort(describe.times(raster, 0))[:1]  # a negative-step raster's times descend, and NaT sorts last
+    [frame], _ = nearest(start, describe.times(sji, None))
+    return int(frame)
+
+
 def _footprint_limits(viewer, raster):
-    """Zoom a slit-jaw viewer to the raster's field of view in its first frame, with a margin."""
+    """Zoom a slit-jaw viewer to the raster's field of view in its `_first_frame`, with a margin."""
     shape = raster.shape
     step_axis = raster.ndim - 3
     corners = []
@@ -1596,7 +1603,8 @@ def _footprint_limits(viewer, raster):
             pixel[step_axis], pixel[step_axis + 1] = step, slit
             corners.append(describe.lon_lat(raster, pixel))
     lon, lat = (np.array([corner[i] for corner in corners], dtype=float) for i in (0, 1))
-    x, y = describe.frame_pixels(viewer.state.reference_data, [0, 0, 0], lon, lat)
+    sji = viewer.state.reference_data
+    x, y = describe.frame_pixels(sji, [_first_frame(sji, raster), 0, 0], lon, lat)
     if not (np.isfinite(x).all() and np.isfinite(y).all()):
         return
     _zoom(viewer, x, y, max(10.0, 0.1 * max(np.ptp(x), np.ptp(y))))
@@ -1877,7 +1885,8 @@ def _iris_table(app, datasets, window, main):
             panels += _raster_panels(other, name, roles, other=True)[0]
             panels.append(_Panel("spectrum", other, f"{name} spectrum", window=name))
     for sji in sjis:
-        panels.append(_Panel("sji", sji, _sji_title(sji), sji.ndim - 1, sji.ndim - 2, (0,) * sji.ndim, "equal"))
+        at = (_first_frame(sji, raster) if rasters else 0, 0, 0)
+        panels.append(_Panel("sji", sji, _sji_title(sji), sji.ndim - 1, sji.ndim - 2, at, "equal"))
     labels = {}
     # the observation's AIA cutouts and SOT cubes: a panel each as a slit-jaw image's, made once ticked
     for cube in [data for data in datasets if describe.role(data) == "aia" and describe.placeable(data)]:

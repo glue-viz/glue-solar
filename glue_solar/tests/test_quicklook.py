@@ -2475,10 +2475,26 @@ def test_the_master_exposure_shows_on_a_datetime_scatter_plot(bare_app, qtbot, i
     assert group.subset_state.lo == lo
 
 
-def footprint(raster, sji):
-    """The raster's four corners in the slit-jaw image's first frame, from both datasets' own coordinates."""
+def footprint(raster, sji, frame=0):
+    """The raster's four corners in the slit-jaw image's ``frame``, from both datasets' own coordinates."""
     corners = [(step, slit) for step in (0, raster.shape[0] - 1) for slit in (0, raster.shape[1] - 1)]
-    return np.transpose([raster_point_on_sji(raster, sji, step, slit) for step, slit in corners])
+    return np.transpose([raster_point_on_sji(raster, sji, step, slit, frame) for step, slit in corners])
+
+
+def test_a_late_scan_s_slit_jaw_panel_opens_on_its_field_in_the_frame_nearest_it(bare_app, irispy_test_files):
+    # hours into an observation, the slit-jaw image has followed the Sun: zoomed to where the scan is in the first frame,
+    # its panel was 171 pixels off the slit, and with no frame in time showed the first
+    raster, sji = sit_and_stare(irispy_test_files)
+    last = sji.shape[0] - 1
+    late = sji["Time"][last, 0, 0] - raster["Time"][0, 0, 0] + np.timedelta64(300, "s")
+    raster.update_components({raster.id["Time"]: raster["Time"] + late})
+    [viewer] = quicklook(bare_app, [raster, sji])["sji"]
+    assert viewer.state.slices[0] == last
+    assert "NO MATCH" in readout(viewer)
+    x, _ = footprint(raster, sji, last)
+    first, _ = footprint(raster, sji)
+    assert abs(x.mean() - first.mean()) > 5
+    assert (viewer.state.x_min + viewer.state.x_max) / 2 == pytest.approx((x.min() + x.max()) / 2, abs=0.5)
 
 
 def test_slit_jaw_panels(bare_app, qtbot, tmp_path, monkeypatch, irispy_test_files):

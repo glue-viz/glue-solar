@@ -398,8 +398,21 @@ def test_quicklook_opens_each_kind(app, tmp_path, irispy_test_files):
     for data in [sns[0], sji, *app.data_collection[-2:]]:
         quicklook_cube(data, app.data_collection)
     assert app.tab_names[1:] == ["IRIS 3620258102", "IRIS 3620258102", "SST sst", "cube"]
-    for tab in (1, 2):  # the observation's quicklook from either, as the browser opens it
-        assert {viewer.state.reference_data.label for viewer in app.viewers[tab]} == {sns[1].label, sji.label}
+    for tab, raster in ((1, sns[0]), (2, sns[1])):  # the window chosen, or from a slit-jaw image Mg II k, as the browser
+        assert {viewer.state.reference_data.label for viewer in app.viewers[tab]} == {raster.label, sji.label}
+
+
+def test_quicklook_opens_the_scan_and_window_chosen(app, irispy_test_files):
+    # a late scan of an observation's files opened one by one: its quicklook was of the first, 2 hours earlier
+    files = [path for path in sorted(irispy_test_files) if "3860258481_raster" in path.name]
+    app.data_collection.extend(raster_data(files, ["Si IV 1403", "Mg II k 2796"]))
+    late = app.data_collection["Si IV 1403 2014-03-29 14:09 scan 2"]
+    exposures = raster_data([find_irispy_test_file(irispy_test_files, RASTER)], ["Mg II k 2796"])
+    regridded = regrid_on_time(exposures[0])  # and one regridded on time was of the original
+    app.data_collection.extend([*exposures, regridded])
+    for chosen in (late, regridded):
+        quicklook_cube(chosen, app.data_collection)
+        assert {viewer.state.reference_data for viewer in app.viewers[-1]} == {chosen}
 
 
 _QT_5_IMPORT = """

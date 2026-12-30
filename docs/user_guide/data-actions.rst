@@ -20,12 +20,8 @@ the exposure, frame or scan nearest its time within 0.75 steps, and a pixel in a
 Image viewer labels its axis with the step, such as "Time (2.89 s per pixel)".
 
 A scanning raster's steps are places on the Sun, not times: stack its scans in the observation
-browser and regrid the stack, scan by scan. "Quicklook…" shows the original; for a quicklook of the
-regridded data, in glue's terminal::
-
-    from glue_solar.quicklook import quicklook
-
-    quicklook(application, [dc["<raster label> regridded"], dc["<slit-jaw label>"]])
+browser and regrid the stack, scan by scan. "Quicklook…" on a regridded raster window opens its own
+quicklook, with the slit-jaw images as loaded.
 
 .. _glue_solar_users_guide_iris_rebinning:
 
