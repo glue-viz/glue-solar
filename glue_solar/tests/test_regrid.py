@@ -25,6 +25,7 @@ from glue_solar.conftest import (
     find_irispy_test_file,
     int16_copy,
     int16_raster_copy,
+    later_scan,
     startobs,
 )
 from glue_solar.quicklook import quicklook
@@ -180,7 +181,9 @@ def test_a_stack_regrids_its_scans(irispy_data):
 def test_a_regridded_stack_links_each_slit_jaw_frame_to_its_nearest_scan(tmp_path, irispy_test_files):
     # past a gap, a regridded stack's Scan at a pixel is its source scan, not the pixel: a frame linked by the pixel
     # landed a scan late, through the next scan's pointing
-    paths = [repointed(tmp_path / SNS.format(f"raster_t000_r0000{i}"), irispy_test_files, step=0.3) for i in range(4)]
+    paths = [
+        repointed(tmp_path / SNS.format(f"raster_t000_r0000{i}"), irispy_test_files, step=0.3, days=i) for i in range(4)
+    ]
     [stack] = raster_data(paths, ["Si IV 1403"], stack=True)
     sji = image_data(find_irispy_test_file(irispy_test_files, SNS.format("SJI_1400_t000")))
     frames, middle = sji[sji.id["Time"]][:, 0, 0], stack.shape[1] // 2
@@ -426,8 +429,10 @@ def test_rebin_takes_each_bins_mean_of_its_values_and_keeps_the_finite_mean(
         sources = sorted(path for path in irispy_test_files if "3860258481_raster_t000_r" in path.name)
         paths = [
             int16_raster_copy(sources[source], tmp_path / f"scan{scan}" / sources[source].name)
-            for scan, source in enumerate((0, 1, 2, 0))
+            for scan, source in enumerate((0, 1, 2))
         ]
+        (tmp_path / "scan3").mkdir()
+        paths.append(later_scan(paths[0], tmp_path / "scan3" / sources[0].name, 86400))
         [data] = raster_data(paths, ["Si IV 1403"], stack=True)
         bins = (2, 3, 1, 4)
     else:

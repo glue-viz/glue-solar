@@ -35,7 +35,9 @@ With "Open quicklook" ticked, each observation opens in a quicklook (see :ref:`Q
 in "Main window", Mg II k 2796 unless changed. That box shows once two or more windows are ticked.
 Unticked, the first slit-jaw image or AIA cutout opens in an Image viewer.
 
-"Stop" ends a search or a load with what has been read in full; :kbd:`Esc` drops it. If an entry
+"Stop" ends a search or a load with what has been read in full; :kbd:`Esc` drops it. The files of a
+stack are read together, the longest part of its load, which "Stop" waits for with the bar near its
+end: about 15 s for 1,200 files. If an entry
 fails to load, or an archive to unpack, a message under the progress bar names the file and the
 error, and the browser stays open.
 
@@ -54,8 +56,8 @@ To narrow the list:
 
 **Stacking scans.** Tick "Stack sequential raster scans" to load each window's scans as one cube,
 indexed by scan, raster step, slit pixel and wavelength, without resampling. The scan slider picks a
-scan, and each scan keeps its own coordinates and times. Scans that differ in shape or wavelengths
-are not stacked: the browser says so and loads nothing.
+scan, and each scan keeps its own coordinates and times. Scans that differ in shape or wavelengths,
+or that hold the same exposure, are not stacked: the browser says so and loads nothing.
 
 What a dataset holds
 --------------------
@@ -252,6 +254,10 @@ tell a saturated sample from one merely that bright, and its ``NSATPIX`` and ``T
 spectrum leaves such samples out. The IRIS fits leave a sample out where all the pixels it combines
 are saturated (for a Point, where it is), and note the wavelengths whose mean includes saturated
 pixels. UV burst detection takes saturated samples at their value.
+
+A raster file written with no data, its ``DATE_OBS`` empty, loads as a scan at its exposures' times,
+every sample missing, its exposure times 0 and its pointing NaN, as for any exposure missing on both
+detectors. A point there has no place on the slit-jaw images.
 
 To show missing or saturated samples as a subset, select the dataset itself in the data collection,
 not "Point", and in the "Data Manager" menu:

@@ -12,8 +12,8 @@ from glue_solar.sources import analysis
 
 __all__ = ["red_blue_asymmetry"]
 
-# The wavelengths 'IRIS: line maps…' takes, in Angstrom below and above the rest wavelength: irispy takes the peak of
-# all it is given, which in a Mg II k window can be Mg II h
+# The wavelengths 'IRIS: line maps…' takes, in Angstrom below and above the rest wavelength: irispy interpolates all it
+# is given, and looks for the peak no farther from the rest wavelength than the wings reach
 WAVELENGTHS = (1.0, 1.0)
 # iris_xfiles' red-blue settings, in km / s: its double Gaussian fit averages red minus blue over 5 km / s from each of 30,
 # 35, ... 50 km / s, so from 30 to 55 km / s (SolarSoft iris/idl/uio/objects/iris_moment__dgf.pro, lines 49-53, and
@@ -81,7 +81,8 @@ def red_blue_asymmetry(data, rest, wavelengths=WAVELENGTHS, velocities=VELOCITIE
     rest : float
         The rest wavelength of the line, in Angstrom.
     wavelengths : tuple of float
-        The wavelengths taken, in Angstrom below and above ``rest``; irispy takes the peak of them all.
+        The wavelengths taken, in Angstrom below and above ``rest``; irispy takes the peak of those no farther from
+        ``rest`` than ``velocities`` reach.
     velocities : tuple of float
         The wing velocities, from and to, in km / s from the peak.
     step : float

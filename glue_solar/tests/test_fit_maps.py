@@ -21,7 +21,6 @@ from qtpy import QtWidgets
 
 import astropy.modeling.fitting
 import astropy.units as u
-import astropy.wcs.wcsapi.fitswcs
 from astropy import constants
 from astropy.io import fits
 from astropy.modeling import models
@@ -423,19 +422,11 @@ def test_a_stack_s_scans_are_fitted_together_a_chunk_a_task(app, qtbot, monkeypa
     keep_hpc_linked(collection)
     tools = profile(app, stack)
     fit(qtbot, tools)
-    # each wcslib call on the scans' WCSes holds WCS_LOCK for itself, and irispy's maps_from_fit runs without it, as
-    # test_linking's analyses (#311)
-    raws = [*stack.coords._wcs._wcses, stack.coords._wcs._wcs._wcs[1]._wcs]
-    owners = {id(owner) for raw in raws for owner in (raw, raw.wcs)}  # each WCS and its wcslib struct
-    files = {astropy.wcs.wcs.__file__, astropy.wcs.wcsapi.fitswcs.__file__}
-    wcs_calls, entered, fit_maps_ = [], [], fit_maps._fit_maps
+    # irispy's maps_from_fit runs without WCS_LOCK, as test_linking's analyses (#311)
+    entered, fit_maps_ = [], fit_maps._fit_maps
 
     def trace(frame, event, arg):
-        if event == "c_call" and id(getattr(arg, "__self__", None)) in owners:
-            wcs_calls.append((arg.__name__, WCS_LOCK._is_owned()))
-        elif event == "call" and frame.f_code.co_filename in files and id(frame.f_locals.get("self")) in owners:
-            wcs_calls.append((frame.f_code.co_name, WCS_LOCK._is_owned()))
-        elif event == "call" and frame.f_code.co_name == "maps_from_fit":
+        if event == "call" and frame.f_code.co_name == "maps_from_fit":
             entered.append(WCS_LOCK._is_owned())
 
     def traced(*args):  # on glue-qt's Worker, a QThread, which threading.setprofile_all_threads does not reach
@@ -459,8 +450,6 @@ def test_a_stack_s_scans_are_fitted_together_a_chunk_a_task(app, qtbot, monkeypa
     monkeypatch.setattr(fit_maps, "_fit_maps", traced)
     monkeypatch.setattr(astropy.modeling.fitting, "parallel_fit_dask", untraced)
     maps = run(app, qtbot, tools)
-    assert wcs_calls
-    assert {name for name, locked in wcs_calls if not locked} <= {"serialized_classes"}  # astropy's False, no wcslib
     assert entered == [False]
     assert maps.shape == stack.shape[:-1]
     # the three scans in one call, which has the chunks to keep the processes busy that a small scan's has not, and

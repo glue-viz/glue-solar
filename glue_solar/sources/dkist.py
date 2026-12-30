@@ -670,24 +670,28 @@ class _SlitAt:
             self._frames = _ScanAt(steps)
             return
         # the slits' offsets across them, in order, and half a step past each end, beyond which a point is no match
-        along = self.pixels.mean(axis=0)
+        known = np.flatnonzero(np.isfinite(self.starts).all(axis=-1))  # a step with no pointing is at no place
+        if not known.size:
+            self._across, self._offsets, self._steps = np.zeros(2), np.zeros(1), np.full(1, np.nan)
+            return
+        along = self.pixels[known].mean(axis=0)
         self._across = np.array([-along[1], along[0]])
-        offsets = self.starts @ self._across
-        order = np.argsort(offsets)
+        offsets = self.starts[known] @ self._across
+        order = np.argsort(offsets, kind="stable")
         if len(order) == 1:  # one step, of a raster with repeats or measurements: half a slit pixel either side of it
             half = along @ along / 2
-            self._offsets, self._steps = np.r_[offsets[0] - half, offsets, offsets[0] + half], np.zeros(3)
+            self._offsets, self._steps = np.r_[offsets[0] - half, offsets, offsets[0] + half], np.repeat(known, 3)
             return
         self._offsets, self._steps = (
-            np.r_[1.5 * x[0] - 0.5 * x[1], x, 1.5 * x[-1] - 0.5 * x[-2]] for x in (offsets[order], order * 1.0)
+            np.r_[1.5 * x[0] - 0.5 * x[1], x, 1.5 * x[-1] - 0.5 * x[-2]] for x in (offsets[order], known[order])
         )
 
     def __call__(self, lon, lat, index=None):
         if self.repeats is not None:
             lon, lat, repeat = np.broadcast_arrays(lon, lat, self._frames(index))
             found = np.full(repeat.shape, np.nan)  # none for a frame of no time
-            for k, table in enumerate(self._tables):
-                found[repeat == k] = table(lon[repeat == k], lat[repeat == k])
+            for k in np.unique(repeat[~np.isnan(repeat)]):
+                found[repeat == k] = self._tables[int(k)](lon[repeat == k], lat[repeat == k])
             return found
         place = np.stack(np.broadcast_arrays(lon, lat), axis=-1)
         if self.steps is None:

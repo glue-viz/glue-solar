@@ -200,12 +200,6 @@ def _fit_maps(data, model, crop, unit, per_second, rest, progress):
                 scheduler=scheduler,
                 fitter_kwargs={"filter_non_finite": True, **_jacobian(model)},
             )
-            # plain dicts: astropy's FitInfoSubset raises KeyError in FitInfoArrayContainer's hasattr (report candidate)
-            infos = fitter.fit_info._fit_info_array
-            for index in np.ndindex(infos.shape):
-                if isinstance(infos[index], dict):
-                    infos[index] = dict(infos[index])
-            # each wcslib call irispy makes holds WCS_LOCK for itself (`_GlueWCS`)
             parts = maps_from_fit(fitted, cube, fitter=fitter, rest_wavelength=rest * u.AA, residual=False)
             for name, part in parts.items():
                 error = None if part.uncertainty is None else part.uncertainty.array

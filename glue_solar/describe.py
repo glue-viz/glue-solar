@@ -148,7 +148,7 @@ def sji_to_raster(sji, frame, x, y, raster):
         slit = np.dot([lon - lons[0], lat - lats[0]], along) / np.dot(along, along)
     else:
         # from each step's slit as a line, as a DKIST raster's (`_SlitAt`), NaN past half a step beyond a first or last
-        # step: WCSLIB's -TAB inverse has no pixel past their centers, which a stack's later scans drift across
+        # step, which a stack's later scans drift across
         def place(scan):
             _, starts, pixels = _slit(raster, raster.ndim - 3, {0: scan} if raster.ndim == 4 else None)
             return (_SlitAt(starts, pixels, along)(lon, lat) for along in (False, True))

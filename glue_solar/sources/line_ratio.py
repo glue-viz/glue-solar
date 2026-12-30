@@ -22,13 +22,13 @@ __all__ = ["line_ratio", "line_ratio_iris", "o_iv_density"]
 # The names the dialog offers for the quantity, the first column of the theoretical ratio table, or one typed
 QUANTITIES = ("log n_e", "log T")
 # The dialog's preset: O IV's lines at CHIANTI's wavelengths in Angstrom, as in irispy's O IV example, and their ratio
-# on electron densities in cm^-3, 0.1 dex apart, from and to those typed, at first log n_e 8 to 13, at temperatures in K
-# about O IV's, interpolated by irispy at the one typed, at first log T 5.15, O IV's formation temperature among them
+# on electron densities in cm^-3, 0.1 dex apart, from and to those typed, at first log n_e 8 to 13, at the temperature
+# typed, about O IV's, at first log T 5.15, its formation temperature
 O_IV = "O IV 1399.8/1401.2 (CHIANTI, fiasco)"
 O_IV_LINES = (1399.780, 1401.157)
 LOG_DENSITIES = (8.0, 13.0)
 LOG_TEMPERATURE = 5.15
-TEMPERATURES = np.logspace(4.5, 6, 31)
+LOG_TEMPERATURES = (4.5, 6.0)
 
 
 def _same_grid(a, b):
@@ -46,7 +46,7 @@ def _same_grid(a, b):
 def line_ratio(numerator, denominator, quantity, ratio, name=QUANTITIES[0]):
     """
     ``name`` from the ratio of ``numerator`` to ``denominator``, two components in the same unit on the same grid,
-    mapped by irispy's `~irispy.utils.density.map_ratio_to_quantity` on the theoretical ``ratio`` at each ``quantity``,
+    mapped by irispy's `~irispy.utils.density.density_diagnostic` on the theoretical ``ratio`` at each ``quantity``,
     as one dataset on that grid.
 
     Its components are ``ratio``, NaN where the denominator is 0, and ``name``, interpolated linearly in ``quantity``,
@@ -58,7 +58,8 @@ def line_ratio(numerator, denominator, quantity, ratio, name=QUANTITIES[0]):
     numerator, denominator : `~glue.core.component_id.ComponentID`
         The intensities, such as the ``intensity`` of two line moments maps.
     quantity : array-like or `~astropy.units.Quantity`
-        The quantity at which ``ratio`` is sampled, such as log10 of the electron density in cm^-3.
+        The quantity at which ``ratio`` is sampled, such as log10 of the electron density in cm^-3, strictly increasing
+        or decreasing.
     ratio : array-like
         The theoretical ratio of the numerator's line to the denominator's, monotonic in ``quantity``.
     name : str
@@ -69,11 +70,15 @@ def line_ratio(numerator, denominator, quantity, ratio, name=QUANTITIES[0]):
     ValueError
         For components on different grids or in different units, or a ``ratio`` irispy cannot map from.
     """
-    from irispy.utils.density import map_ratio_to_quantity
+    from irispy.utils.density import density_diagnostic
+
+    ratio = np.asarray(ratio, dtype=float)
+    if (np.diff(ratio) == 0).any():  # irispy refuses a repeated ratio, as rounded tables have: part them by rounding errors
+        ratio = ratio + np.sign(ratio[-1] - ratio[0]) * np.arange(ratio.size) * np.spacing(np.nanmax(np.abs(ratio)))
 
     def mapped(over, under):
-        observed = np.divide(over, under, out=np.full(over.shape, np.nan), where=under != 0)
-        return observed, map_ratio_to_quantity(observed, quantity, ratio)
+        result = density_diagnostic(over, under, quantity, ratio)
+        return result["ratio"].value, result["density"]
 
     return _map(numerator, denominator, name, mapped)
 
@@ -82,12 +87,12 @@ def _o_iv_grid(log_densities, log_temperature):
     """
     The electron densities, in cm^-3, from and to ``log_densities``, 0.1 dex apart, and the temperature, in K, of
     ``log_temperature`` that `o_iv_density` takes; raises why for densities that do not increase or a temperature
-    outside `TEMPERATURES`.
+    outside `LOG_TEMPERATURES`.
     """
     low, high = log_densities
     if not low < high:
         raise ValueError(f"The densities, from log n_e {low:g} to {high:g}, do not increase.")
-    bounds = np.log10(TEMPERATURES[[0, -1]])
+    bounds = LOG_TEMPERATURES
     if not bounds[0] <= log_temperature <= bounds[1]:
         raise ValueError(
             f"log T {log_temperature:g} is outside fiasco's O IV temperatures, {bounds[0]:g} to {bounds[1]:g}."
@@ -95,14 +100,38 @@ def _o_iv_grid(log_densities, log_temperature):
     return np.logspace(low, high, max(2, round((high - low) * 10) + 1)) * u.cm**-3, 10**log_temperature * u.K
 
 
+def _o_iv_curve(densities, temperature):
+    """
+    CHIANTI's ratio of `O_IV_LINES` at ``temperature`` by fiasco, on the longest stretch of ``densities`` where it only
+    rises or only falls, as irispy takes it, and those densities.
+    """
+    import fiasco
+
+    # ask_before: else fiasco asks on stdin; show_progress: its build's progress bar fails on a worker in a terminal
+    ion = fiasco.Ion("O IV", [temperature.to_value(u.K)] * u.K, ask_before=False, show_progress=False)
+    # CHIANTI has no two-ion data for O IV, as fiasco warns
+    contribution = ion.contribution_function(densities, use_two_ion_model=False)[0]
+    lines = ion.transitions.wavelength[ion.transitions.is_bound_bound]
+    # each line its transitions within 0.02 Å, as in irispy's O IV example: 1401.157 Å is two, a blend
+    over, under = (contribution[:, np.abs(lines - line * u.AA) <= 0.02 * u.AA].sum(axis=-1) for line in O_IV_LINES)
+    ratio = (over / under).to_value(u.one)
+    # it falls below about log n_e 7.3, rises, and falls again above 13, from 12.8 at log T 6
+    turns = np.flatnonzero(np.diff(np.sign(np.diff(ratio)))) + 1
+    ends = [0, *turns, ratio.size - 1]
+    start = int(np.argmax(np.diff(ends)))
+    rising = slice(ends[start], ends[start + 1] + 1)
+    return densities[rising], ratio[rising]
+
+
 def o_iv_density(numerator, denominator, log_densities=LOG_DENSITIES, log_temperature=LOG_TEMPERATURE):
     """
     ``log n_e`` from the ratio of ``numerator``, O IV 1399.8 Å, to ``denominator``, O IV 1401.2 Å, two components in
     the same unit on the same grid, by irispy's `~irispy.utils.density.density_diagnostic` on CHIANTI's ratio, which
     fiasco computes on electron densities from and to ``log_densities``, 10^8 to 10^13 cm^-3 unless changed, 0.1 dex
-    apart, at temperatures from log T 4.5 to 6, 0.05 apart, and irispy interpolates, linearly, at ``log_temperature``,
-    O IV's formation temperature, 5.15, unless changed, as one dataset on that grid, as `line_ratio`'s; its ``meta``
-    holds ``ratio_preset`` too, with ``ratio_log_n_e`` and ``ratio_log_t``, the densities and temperature.
+    apart, at ``log_temperature``, O IV's formation temperature, 5.15, unless changed, as one dataset on that grid, as
+    `line_ratio`'s; its ``meta`` holds ``ratio_preset`` too, with ``ratio_log_n_e`` and ``ratio_log_t``, the densities
+    and temperature. Where the ratio turns within those densities, as below 10^7.5 and above 10^12.8 cm^-3, the
+    longest stretch where it only rises or only falls is taken, and ``log n_e`` is NaN off it.
 
     fiasco (``pip install 'glue-solar[density]'``) downloads and builds the CHIANTI database on
     its first use, in ``~/.fiasco`` or where its ``~/.fiasco/fiascorc`` says.
@@ -113,24 +142,12 @@ def o_iv_density(numerator, denominator, log_densities=LOG_DENSITIES, log_temper
         For components on different grids or in different units, densities that do not increase, or a temperature
         outside log T 4.5 to 6.
     """
-    import fiasco
     from irispy.utils.density import density_diagnostic
 
-    densities, temperature = _o_iv_grid(log_densities, log_temperature)
+    grid = _o_iv_grid(log_densities, log_temperature)
 
     def mapped(over, under):
-        # ask_before: else fiasco asks on stdin; show_progress: its build's progress bar fails on a worker in a terminal
-        ion = fiasco.Ion("O IV", TEMPERATURES * u.K, ask_before=False, show_progress=False)
-        result = density_diagnostic(
-            over,
-            under,
-            densities,
-            ion=ion,
-            numerator=O_IV_LINES[0] * u.AA,
-            denominator=O_IV_LINES[1] * u.AA,
-            temperature=temperature,
-            line_ratio_kwargs={"use_two_ion_model": False},  # CHIANTI has no two-ion data for O IV, as fiasco warns
-        )
+        result = density_diagnostic(over, under, *_o_iv_curve(*grid))
         return result["ratio"].value, u.Quantity(np.log10(result["density"].to_value(u.cm**-3)))
 
     result = _map(numerator, denominator, QUANTITIES[0], mapped)
@@ -159,7 +176,7 @@ def _map(numerator, denominator, name, mapped):
 
 
 def _has_fiasco():
-    """Whether fiasco, which irispy's density_diagnostic needs, is installed."""
+    """Whether fiasco, which computes the O IV preset's ratio, is installed."""
     try:
         import fiasco  # noqa: F401
     except ImportError:

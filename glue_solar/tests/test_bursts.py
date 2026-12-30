@@ -9,8 +9,7 @@ from glue.core import Data
 from glue.core.subset import RangeSubsetState
 from glue_qt.viewers.table import TableViewer
 from glue_qt.viewers.table.data_viewer import DataTableModel
-from irispy.io.sji import read_sji_lvl2
-from irispy.io.spectrograph import read_spectrograph_lvl2
+from irispy.io import read_raster, read_sji
 from irispy.sji import SJICube
 from irispy.utils.bursts import find_bright_image_events, find_si_iv_bursts
 from qtpy import QtCore, QtWidgets
@@ -68,8 +67,8 @@ def test_a_raster_window_gives_irispys_labels_and_events_linked_and_the_labels_i
     assert opened == [{"threshold": "", "velocity_range": 50.0, "median_factor": 10.0}]
     [[viewer]] = app.viewers  # glue's Image viewer of the labels, none of the table
     assert viewer.state.layers[0].attribute is labels.main_components[0]
-    cube = read_spectrograph_lvl2(path)["Si IV 1403"][0]
-    direct, events = find_si_iv_bursts(cube, threshold=80)
+    cube = read_raster(path)["Si IV 1403"][0]
+    direct, events = find_si_iv_bursts(cube, threshold=80 * u.DN / u.s)
     assert_irispys(labels, table, direct, events)
     assert (labels.label, table.label) == (f"{raster.label} bursts", f"{raster.label} burst events")
     assert labels.meta == {
@@ -91,7 +90,10 @@ def test_a_raster_window_gives_irispys_labels_and_events_linked_and_the_labels_i
     answer(monkeypatch, threshold="80", velocity_range=30.0, median_factor=0.0)
     labels, table = run(app, qtbot, raster, 6)
     assert (labels.meta["bursts_velocity_range"], labels.meta["bursts_median_factor"]) == (30.0, None)
-    direct, events = find_si_iv_bursts(cube, threshold=80, velocity_range=30 * u.km / u.s, median_factor=None)
+    speeds = [-30, 30] * u.km / u.s
+    direct, events = find_si_iv_bursts(
+        cube, threshold=80 * u.DN / u.s, velocity_range=speeds, median_factor=None
+    )
     assert_irispys(labels, table, direct, events)
     # 'IRIS: shift pointing…' moves the table's coordinates as the map's
     raster.coords.pointing_offset = (5.0, -3.0)
@@ -210,7 +212,7 @@ def test_a_slit_jaw_image_gives_irispys_labels_and_events_on_its_coordinates(
     assert opened == [{"sigma_factor": 10.0, "min_pixels": 2}]
     [[viewer]] = app.viewers  # glue's Image viewer of the labels, none of the table
     assert viewer.state.layers[0].attribute is labels.main_components[0]
-    assert_irispys(labels, table, *find_bright_image_events(read_sji_lvl2(path)))
+    assert_irispys(labels, table, *find_bright_image_events(read_sji(path)))
     assert [cid.label for cid in table.main_components] == ["label", "frame", "npix", "threshold", "y", "x", *POSITION]
     assert table.meta == {
         "OBSID": sji.meta["OBSID"],
@@ -235,7 +237,7 @@ def test_a_slit_jaw_image_gives_irispys_labels_and_events_on_its_coordinates(
     # the typed threshold and fewest pixels
     answer(monkeypatch, sigma_factor=12.5, min_pixels=1)
     labels, table = run(app, qtbot, sji, 20)
-    cube = read_sji_lvl2(path)
+    cube = read_sji(path)
     assert_irispys(labels, table, *find_bright_image_events(cube, sigma_factor=12.5, min_pixels=1))
     # a dust-removed one, whose meta is no longer irispy's
     dust = remove_dust(sji)
@@ -310,7 +312,7 @@ def test_a_full_si_iv_window_and_slit_jaw_image_give_irispys_bursts(irispy_data)
     """4000005156's full Si IV 1403 and the first 50 full-size frames of 4000255147's SJI 1400, both lazy."""
     path = irispy_data("iris_l2_20130902_182935_4000005156_raster_t000_r00000_si_iv.fits.gz")
     [raster] = raster_data([path])
-    direct = find_si_iv_bursts(read_spectrograph_lvl2(path)["Si IV 1403"][0], threshold=80)
+    direct = find_si_iv_bursts(read_raster(path)["Si IV 1403"][0], threshold=80 * u.DN / u.s)
     assert_irispys(*si_iv_bursts(raster, threshold=80), *direct)
     path = irispy_data("iris_l2_20130902_163935_4000255147_SJI_1400_t000_f050.fits.gz")
-    assert_irispys(*sji_bursts(image_data(path)), *find_bright_image_events(read_sji_lvl2(path)))
+    assert_irispys(*sji_bursts(image_data(path)), *find_bright_image_events(read_sji(path)))

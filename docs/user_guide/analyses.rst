@@ -70,7 +70,9 @@ rest × (1 ± v / c): positive where the red wing is brighter, as for a redshift
 wavelength. It is the mean of the red wing, 30 to 55 km / s above the peak, less that of the blue
 wing as far below, over the peak. The wings and step are those of SolarSoft's iris_xfiles. It is
 positive for excess red emission. ``quality`` is 0 where it is computed and 8 where a sample is
-saturated. On Mg II and C II, the peak is the brighter of the two about the central reversal.
+saturated. The peak is the brightest sample within 55 km / s of the rest wavelength: on Mg II and
+C II, the brighter of the two about the central reversal. A cosmic ray in a wing of a faint line can
+give an asymmetry well beyond ±1.
 
 The velocities are on the uncorrected Level 2 wavelength scale. To correct them, set a rest
 wavelength measured on a line at rest (see "Rest wavelength from a measured line" under
@@ -217,7 +219,9 @@ The maps' ratio is interpolated on the table. The result,
 outside the table's.
 
 The O IV preset takes CHIANTI's ratio, which fiasco computes at the densities and the temperature
-typed: 8 to 13 log cm⁻³ and log T 5.15 unless changed. It needs fiasco, in the ``density`` extra
+typed: 8 to 13 log cm⁻³ and log T 5.15 unless changed. Where that ratio turns, as it does near 13 at
+log T 5.6 and above, the preset uses the longest range of densities over which it only rises or only
+falls. A density past the turn has the ratio of one before it, which the preset gives instead. It needs fiasco, in the ``density`` extra
 (see :ref:`Installing glue-solar <glue-solar-index>`);
 without it, it is grayed out. On its first use, fiasco downloads and builds the CHIANTI database, a
 few GB, in ``~/.fiasco``, while the status bar says so. Keep ``em`` and ``ip`` out of that folder's

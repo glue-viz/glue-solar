@@ -48,7 +48,7 @@ class _Regridded(BaseWCSWrapper):
     ``wcs``, and in between and beyond the ends linearly so.
     """
 
-    pixel_shape = pixel_bounds = None  # the wrapped WCS's are the source's
+    pixel_bounds = None  # the wrapped WCS's are the source's
 
     def __init__(self, wcs, positions):
         super().__init__(wcs)
@@ -56,6 +56,14 @@ class _Regridded(BaseWCSWrapper):
         pixels = np.arange(len(positions))
         self._to_source = make_interp_spline(pixels, positions, k=1)
         self._from_source = make_interp_spline(positions, pixels, k=1)
+
+    @property
+    def array_shape(self):
+        return (len(self._positions), *self._wcs.array_shape[1:]) if self._wcs.array_shape else None
+
+    @property
+    def pixel_shape(self):
+        return self.array_shape and self.array_shape[::-1]
 
     def pixel_to_world_values(self, *pixel_arrays):
         *pixel, position = pixel_arrays

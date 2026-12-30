@@ -22,12 +22,12 @@ from glue.core.subset import RangeSubsetState, SliceSubsetState
 from glue.core.util import facet_subsets
 from glue.viewers.image.pixel_selection_subset_state import PixelSubsetState
 from glue.viewers.image.state import AggregateSlice
-from irispy.io.sji import read_sji_lvl2
+from irispy.io import read_sji
 from matplotlib.backend_bases import KeyEvent
 
 from astropy.io import fits
 
-from glue_solar.conftest import BSCALE, BZERO, find_irispy_test_file, int16_copy, int16_raster_copy
+from glue_solar.conftest import BSCALE, BZERO, find_irispy_test_file, int16_copy, int16_raster_copy, later_scan
 from glue_solar.sources.loaders import iris, lazy
 from glue_solar.sources.loaders.iris import image_data, iris_data, raster_data
 from glue_solar.sources.loaders.lazy import LazyData, RawComponent, RawStack, allow_open_files, fill_mask
@@ -323,20 +323,21 @@ def test_int16_rasters_load_lazily_and_float32_ones_as_before(monkeypatch, tmp_p
         for i in range(1, hdulist[0].header["NWIN"] + 1):
             hdulist[i].scale("int32", bscale=BSCALE, bzero=BZERO)
         hdulist.writeto(int32)
+    assert type(raster_data([partly], ["Si IV 1403"])[0]) is LazyData  # the one read, however the others are stored
     for path in (source, partly, int32):
-        [loaded] = raster_data([path], ["Si IV 1403"])
+        loaded = raster_data([path], None if path is partly else ["Si IV 1403"])[WINDOW - 1 if path is partly else 0]
         assert type(loaded) is Data
         assert [type(loaded.get_component(cid)) for cid in loaded.main_components[:2]] == [Component, Component]
 
 
 def test_raster_files_stored_differently_load_as_before(monkeypatch, tmp_path, int16_raster, irispy_test_files):
-    # an int16 copy beside irispy's float32 file, which irispy reads first: each scan and their stack; and gzipped,
-    # the float32 file read after the int16 one, each from its copy in memory
+    # an int16 copy beside a float32 file: each scan and their stack; and gzipped, each from its copy in memory
     source = find_irispy_test_file(irispy_test_files, RASTER)
     gzipped = [int16_raster_copy(source, tmp_path / "a" / f"{RASTER}.gz"), tmp_path / "b" / f"{RASTER}.gz"]
     gzipped[1].parent.mkdir()
-    gzipped[1].write_bytes(gzip.compress(source.read_bytes()))
-    for files in ([int16_raster, source], gzipped):
+    later = later_scan(source, tmp_path / RASTER.replace("r00000", "r00001"), 86400)
+    gzipped[1].write_bytes(gzip.compress(later.read_bytes()))
+    for files in ([int16_raster, later], gzipped):
         for stack in (False, True):
             mixed = raster_data(files, ["Si IV 1403"], stack)
             monkeypatch.setattr(iris, "LAZY", False)
@@ -444,8 +445,8 @@ def test_a_gzipped_slit_jaw_file_is_decompressed_once(monkeypatch, tmp_path, iri
     plain, gzipped = int16_copy(source, tmp_path / SJI, [0]), int16_copy(source, tmp_path / f"{SJI}.gz", [0])
     reads = []
     monkeypatch.setattr(
-        "irispy.io.sji.read_sji_lvl2",
-        lambda file, **kwargs: reads.append((file, read_sji_lvl2(file, **kwargs))) or reads[-1][1],
+        "irispy.io.read_sji",
+        lambda file, **kwargs: reads.append((file, read_sji(file, **kwargs))) or reads[-1][1],
     )
     expected = image_data(plain)
     assert expected.get_component(expected.main_components[0])._source.raw is reads[0][1].data  # irispy's memmap
@@ -476,7 +477,7 @@ def test_a_gzipped_slit_jaw_file_is_decompressed_once(monkeypatch, tmp_path, iri
 
 def test_a_gzipped_raster_file_is_decompressed_once(monkeypatch, tmp_path, irispy_test_files):
     # its window headers and irispy's read from one copy in memory (irispy #275), where the header pass inflated it
-    # too; each file of a stack's just before irispy reads it, and with LAZY off irispy's read alone
+    # too; each of several files loaded scan by scan, and with LAZY off irispy's read alone (a stack's are read twice)
     source = find_irispy_test_file(irispy_test_files, RASTER)
     plain = int16_raster_copy(source, tmp_path / "plain" / RASTER)
     gzipped = int16_raster_copy(source, tmp_path / "gzipped" / f"{RASTER}.gz")

@@ -7,8 +7,7 @@ import glue.config
 import numpy as np
 import pytest
 from glue.core import Data
-from irispy.io.sji import read_sji_lvl2
-from irispy.io.spectrograph import read_spectrograph_lvl2
+from irispy.io import read_raster, read_sji
 from irispy.utils.dust import remove_dust as irispy_remove_dust
 from irispy.utils.spectrograph import radiometric_calibration as irispys_calibration
 from qtpy import QtWidgets
@@ -48,7 +47,7 @@ def assert_irispys_dust_removed(dust, path):
     ``dust`` is irispy's ``remove_dust`` of ``path`` read in memory, masked where irispy masks it: NaN, or saturated
     at its value.
     """
-    cube = read_sji_lvl2(path, memmap=False, uncertainty=False)
+    cube = read_sji(path)
     direct = irispy_remove_dust(cube)
     [cid, mask] = dust.main_components[:2]
     values, kept = dust[cid], ~direct.mask
@@ -141,7 +140,7 @@ def test_the_radiance_is_irispys_radiometric_calibration(app, request, which, wi
     assert raster.get_component(radiance).units == "erg / (Angstrom s sr cm2)"
     assert raster.get_component(factor).units == "erg / (Angstrom DN sr cm2)"
     assert not any(raster.get_component(factor).data.strides[:-1])  # one spectrum held
-    direct = irispys_calibration(read_spectrograph_lvl2(path, spectral_windows=[window], memmap=False)[window][0])
+    direct = irispys_calibration(read_raster(path, spectral_windows=[window])[window][0])
     values, kept = raster[radiance], ~direct.mask
     np.testing.assert_array_equal(np.isnan(values), direct.mask)
     np.testing.assert_allclose(values[kept], direct.data[kept], rtol=1e-6, atol=0)
@@ -189,37 +188,6 @@ def test_a_stacks_radiance_is_each_scans_own(app, stack_paths):
         # the response at the stack's first date rather than the scan's own: the effective area changes by at most
         # 0.12% in 10 hours
         np.testing.assert_allclose(stack[radiance][k], scan[alone], rtol=0 if k == 0 else 2e-3, atol=0)
-
-
-def test_a_stack_whose_scans_cdelt_differ_is_refused_naming_the_first(app, monkeypatch, stack_paths):
-    """
-    A stack of 3860258481's three scans, or that stack rebinned, with CDELT1 of scans 1 and 2 changed in memory, is
-    not offered the calibration, and glue says why, naming the first scan that differs: every scan's factor takes
-    scan 0's spectral dispersion and solid angle.
-    """
-    [stack] = raster_data(stack_paths, ["Mg II k 2796"], stack=True)
-    rebinned = rebin(stack, (1, 1, 2, 1))
-    collection = app.data_collection
-    collection.extend([stack, rebinned])
-    tree = app._layer_widget
-    tree.ui.layerTree.set_selected_layers([stack])
-    assert tree._actions[RADIANCE].isVisible()  # offered while the scans' CDELT1-3 are alike
-    for wcs in stack.coords._wcs._wcses[1:]:  # each scan's own FITS WCS (stack_wcs)
-        cdelt = wcs.wcs.cdelt.copy()
-        cdelt[0] *= 1.001
-        wcs.wcs.cdelt = cdelt
-    shown, components = [], [len(data.components) for data in (rebinned, stack)]
-    monkeypatch.setenv("GLUE_TESTING", "False")  # glue raises the error instead while testing
-    monkeypatch.setattr(QtWidgets.QMessageBox, "exec_", lambda box: shown.append(box.text()))
-    for data in (rebinned, stack):
-        tree.ui.layerTree.set_selected_layers([data])
-        refused(tree._actions[RADIANCE])
-    why = "differ from scan 0's, whose spectral dispersion and solid angle the calibration takes for every scan."
-    assert shown == [
-        f"Could not calibrate the radiance\nThe pixel sizes (CDELT1-3) of scan 1 of {data.label} {why}"
-        for data in (rebinned, stack)
-    ]
-    assert [len(data.components) for data in (rebinned, stack)] == components  # nothing added
 
 
 @pytest.mark.filterwarnings("ignore:Mean of empty slice:RuntimeWarning")  # a bin with every sample missing: NaN

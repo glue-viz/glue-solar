@@ -311,7 +311,7 @@ def scan_directory(root, recursive=True, skipped=None, stop=None, report=None, s
             band = str(header.get("TDESC1", name))
             if instrume == "SOT-SP":  # every SP map's TDESC1 is 6302A
                 band += f" {header.get('BTYPE', '')}"
-            # as irispy's read_files keys them, a repeat with its file's name
+            # as irispy's read_observation keys them, a repeat with its file's name
             obs.sot[band if band not in obs.sot else f"{band} ({Path(name).stem})"] = path
         elif _is_sst(header):
             obs.description, obs.endobs = obs.description or path.parent.name, obs.endobs or header.get("DATE-END")

@@ -16,7 +16,7 @@ import threading
 import traceback
 import warnings
 from collections import OrderedDict
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from functools import cached_property, partial, wraps
 from operator import attrgetter
 from pathlib import Path
@@ -47,8 +47,8 @@ from astropy.wcs.wcsapi.wrappers import BaseWCSWrapper, SlicedLowLevelWCS
 
 from ..maps import _Style
 from .lazy import LazyData, RawComponent, RawStack, allow_open_files, fill_mask, iris_mask
-from .scan import _gzipped, _observation, _primary_header, extract_archive, scan_directory, strip_pooch
-from .stack_spectrograms import MISSING_VALUES, _PerScanWCS, stack_times, stack_wcs
+from .scan import _observation, _primary_header, extract_archive, scan_directory, strip_pooch
+from .stack_spectrograms import MISSING_VALUES, _RasterWCS
 
 __all__ = ["LAZY", "QtIRISImporter", "image_data", "link_hpc", "raster_data"]
 
@@ -64,8 +64,7 @@ _RECENT = "iris/recent"  # JSON [[folder, start, end], ...] of the latest search
 _PLACES = "iris/places"  # JSON [[name, folder], ...] of the saved folders
 _OPTIONS = ("recursive", "stack", "quicklook")  # the browser's tick boxes, kept as left under iris/<name>
 _RECENT_SEARCHES = 10
-# One name per axis type for every IRIS dataset, so Glue lines up SJI and raster axes: FITS-based irispy
-# WCSes carry no axis names (Glue would say "World N") and gWCS ones say "Longitude" and "Latitude".
+# One name per axis type for every IRIS dataset, in place of the gWCS's "Longitude" and "Latitude".
 # Time keeps its own name, since the loader adds a "Time" component.
 _AXIS_NAMES = {
     "em.wl": "Wavelength",
@@ -86,12 +85,10 @@ def _axes_of(data, *kinds):
 
 
 # wcslib is not thread-safe (astropy/astropy#19174), and Glue computes profiles and histograms in
-# worker threads while WCSAxes draws on the GUI thread, all through the same raster WCS. Re-entrant
+# worker threads while WCSAxes draws on the GUI thread, all through one WCS, as an SST cube's or a map's. Re-entrant
 # because a _GlueWCS can wrap another; one lock for all, because derived datasets share a WCS.
 # Code that reads an astropy WCS's struct (wcs.wcs) directly must hold it too. Always on, since the race
 # cannot be probed safely; it can go once an astropy release fixes #19174 and the thread test passes without it.
-# It also guards the one celestial model a slit-jaw image's gWCS sets and then evaluates at each frame (dkist's
-# VaryingCelestialTransform). So it can go only once that model is safe across threads too, not on astropy's fix alone.
 WCS_LOCK = threading.RLock()
 
 # WCSAxes converts the same pixels about twice in each draw, and all of them again at every redraw; one
@@ -179,12 +176,11 @@ def _shown_unit(physical_type):
 
 
 def _lock_wcslib(wcs):
-    """Make each plain astropy WCS in ``wcs`` and beneath it a `_LockedWCS`, in place: a stack's scans' too."""
+    """Make each plain astropy WCS in ``wcs`` and beneath it a `_LockedWCS`, in place."""
     if type(wcs) is WCS:
         wcs.__class__ = _LockedWCS
-    inner = getattr(wcs, "_wcs", ())  # a wrapper's, a tuple in ndcube's CompoundLowLevelWCS
-    for wrapped in (*getattr(wcs, "_wcses", ()), *(inner if isinstance(inner, tuple) else (inner,))):
-        _lock_wcslib(wrapped)
+    elif hasattr(wcs, "_wcs"):  # a wrapper's
+        _lock_wcslib(wcs._wcs)
 
 
 class _GlueWCS(BaseWCSWrapper):
@@ -316,10 +312,13 @@ class _GlueWCS(BaseWCSWrapper):
             pixels = self._wcs.world_to_pixel_values(*values)
         if self._frames is None:
             return pixels
-        # At a time off a slit-jaw image's frames ARM's dkist takes frame 0, giving its x and y with a NaN frame (report
-        # candidate: dkist's `sanitize_index`): NaN each pixel inverted with a NaN frame, as on x86-64
+        # At a time off a slit-jaw image's frames irispy goes on counting frames, at the nearest one's pointing: NaN each
+        # pixel inverted with such a frame, past half a frame beyond either end, as irispy's pixel to world is
         frames, tied = self._frames
-        off = np.any([np.isnan(pixel) for pixel, frame in zip(pixels, frames) if frame], axis=0)
+        sizes = self.pixel_shape or (np.inf,) * self.pixel_n_dim
+        off = ~np.all(
+            [(pixel >= -0.5) & (pixel <= n - 0.5) for pixel, n, frame in zip(pixels, sizes, frames) if frame], axis=0
+        )
         if not off.any():
             return pixels
         return tuple(np.where(off, np.nan, pixel) if tie else pixel for pixel, tie in zip(pixels, tied))
@@ -374,12 +373,11 @@ class _GlueWCS(BaseWCSWrapper):
 
 def _lookup_table(wcs, header):
     """
-    The lookup table of ``wcs``, an irispy raster's FITS-TAB WCS of FITS ``header``, as a FITS file: astropy reads the
-    table of a WCS but cannot write it.
+    The lookup table of ``wcs``, an SST cube's FITS-TAB WCS of FITS ``header``, as a FITS file: astropy reads the table
+    of a WCS but cannot write it.
     """
-    # shortcut: irispy's layout (irispy.io.spectrograph._create_tabular_wcs): one table, an identity PC matrix, and an
-    # index vector, where an axis has one, linear from its first pixel to its last, since astropy gives a table's
-    # coordinates but not its index vectors; the session tests fail if irispy's layout changes.
+    # shortcut: one table, an identity PC matrix, and an index vector, where an axis has one, linear from its first
+    # pixel to its last, since astropy gives a table's coordinates but not its index vectors, as SST cubes have them.
     (table,) = wcs.wcs.tab
     columns = {header[f"PS{table.map[0] + 1}_1"]: table.coord}
     for m, i in enumerate(table.map):
@@ -403,7 +401,7 @@ def _wcs_state(wcs):
 
     from glue_solar.regrid import _Broadcast, _NorthUp, _Regridded  # which imports this module
 
-    if isinstance(wcs, GWCS):  # a slit-jaw image's
+    if isinstance(wcs, GWCS):
         import asdf
 
         buffer = io.BytesIO()
@@ -411,12 +409,12 @@ def _wcs_state(wcs):
         return {"type": "gwcs", "asdf": base64.b64encode(buffer.getvalue()).decode()}
     if isinstance(wcs, WCS):
         header = wcs.to_header_string(relax=WCSHDO_all | WCSHDO_P17)  # every keyword, every digit
-        table = _lookup_table(wcs, fits.Header.fromstring(header)) if wcs.wcs.tab else b""  # a raster's
+        table = _lookup_table(wcs, fits.Header.fromstring(header)) if wcs.wcs.tab else b""  # an SST cube's
         return {"type": "fits", "header": header, "shape": wcs.pixel_shape, "table": base64.b64encode(table).decode()}
     if isinstance(wcs, _GlueWCS):  # a north-up grid's
         return {"type": "_GlueWCS", **wcs.__gluestate__(None)}
-    if isinstance(wcs, _PerScanWCS):  # `stack_wcs` of its scans'
-        return {"type": "_PerScanWCS", "scans": [_wcs_state(scan) for scan in wcs._wcses]}
+    if isinstance(wcs, _RasterWCS):
+        return {"type": "_RasterWCS", "wcs": _wcs_state(wcs._wcs), "scan": wcs._scan}
     if not isinstance(wcs, (SlicedLowLevelWCS, ResampledLowLevelWCS, _Regridded, _NorthUp, _Broadcast)):
         raise GlueSerializeError(f"A session cannot save coordinates of type {type(wcs).__name__}")
     state = {"type": type(wcs).__name__, "wcs": _wcs_state(wcs._wcs)}
@@ -450,9 +448,9 @@ def _wcs_from_state(state):
         return wcs
     if kind == "_GlueWCS":
         return _GlueWCS.__setgluestate__(state, None)
-    if kind == "_PerScanWCS":
-        return stack_wcs([_wcs_from_state(scan) for scan in state["scans"]])
     wcs = _wcs_from_state(state["wcs"])
+    if kind == "_RasterWCS":
+        return _RasterWCS(wcs, state["scan"])
     if kind == "SlicedLowLevelWCS":
         return SlicedLowLevelWCS(wcs, [slice(*s) if isinstance(s, list) else s for s in state["slices"]])
     if kind == "ResampledLowLevelWCS":
@@ -465,8 +463,10 @@ def _wcs_from_state(state):
 
 
 # Per-frame SJI pointing that irispy keeps as extra coordinates; the frame time tool shows it, and irispy places the
-# dust by the slit's (`remove_dust`)
-_SJI_POINTING = ("pztx", "pzty", "xcenix", "ycenix", "slit x position", "slit y position")
+# dust by the slit's and the shift iris_prep made with its flag (`remove_dust`), which AIA and Hinode/SOT cubes lack
+_SJI_POINTING = (
+    "pztx", "pzty", "xcenix", "ycenix", "slit x position", "slit y position", "poffxsji", "poffysji", "pofffsji"
+)  # fmt: skip
 
 
 def _per_frame(values, shape):
@@ -549,19 +549,18 @@ def _dataset(wcs, meta, unit, values, label, *, name, color=None, cmap=None, mis
 
 
 def _cube_data(
-    cube, label, *, name, values=None, unit=None, color=None, cmap=None, missing=MISSING_VALUES, scaling=None
+    cube, label, *, name, wcs=None, unit=None, color=None, cmap=None, missing=MISSING_VALUES, scaling=None
 ):
     """
     Convert one irispy cube into one Glue dataset (`_dataset`), with its times and exposure times.
 
-    ``values`` and ``unit`` replace the cube's own data and unit.
+    ``wcs`` and ``unit`` replace the cube's own.
     """
-    values, unit = cube.data if values is None else values, cube.unit if unit is None else unit
     data = _dataset(
-        cube.wcs.low_level_wcs,
+        cube.wcs.low_level_wcs if wcs is None else wcs,
         cube.meta,
-        unit,
-        values,
+        cube.unit if unit is None else unit,
+        cube.data,
         label,
         name=name,
         color=color,
@@ -569,27 +568,16 @@ def _cube_data(
         missing=missing,
         scaling=scaling,
     )
-    times = _frame_times(cube)
-    if times is not None:
-        _add_time(data, times)
-    if getattr(cube, "exposure_time", None) is not None:
-        _add_exposure(data, cube.exposure_time.to_value(u.s))  # per raster step or SJI frame, in the data's order
-    if cube.extra_coords and set(_SJI_POINTING) <= set(cube.extra_coords.keys()):
-        frames = np.arange(cube.shape[0])
-        for name in _SJI_POINTING:
-            data.meta[name] = cube.extra_coords[name].wcs.pixel_to_world_values(frames)
+    _add_time(data, _times(cube))
+    _add_exposure(data, cube.exposure_time.to_value(u.s))  # per raster step or SJI frame, in the data's order
+    for name in set(_SJI_POINTING) & set(cube.extra_coords.keys() if cube.extra_coords else ()):
+        data.meta[name] = cube.extra_coords[name].wcs.pixel_to_world_values(np.arange(cube.shape[0]))
     return data
 
 
-def _frame_times(cube):
-    """UTC time of every step along the leading axis: raster exposures (extra coordinate) or SJI frames (gWCS axis)."""
-    if cube.extra_coords and "time" in cube.extra_coords.keys():
-        times = cube.axis_world_coords("time", wcs=cube.extra_coords)[0]
-    elif "time" in cube.wcs.low_level_wcs.world_axis_physical_types:
-        times = cube.axis_world_coords("time")[0]
-    else:
-        return None
-    return times.utc.to_value("datetime64")
+def _times(cube):
+    """UTC time of every exposure of irispy's ``cube``: per slit-jaw frame, raster step, or scan and step of a stack."""
+    return cube.time.utc.to_value("datetime64")
 
 
 def _observation_label(meta):
@@ -643,47 +631,66 @@ def _naming(path):
         raise
 
 
-def _window_scaling(path, opened=None):
+def _raw_windows(path, windows=None):
     """
-    The `_raw_scaling` of each spectral window of a raster file by its ``TDESC`` name, or None unless every window
-    loads lazily; from ``opened``, the file opened already, if given.
+    ``DATE_OBS`` of a raster file, and the raw data and `_raw_scaling` of its ``windows`` by ``TDESC`` name (all if
+    None): a memory map of the file, or arrays in memory of a gzipped one.
     """
-    with _naming(path), nullcontext(opened) if opened is not None else fits.open(path) as hdulist:  # headers only
-        header = hdulist[0].header
-        scaling = {header[f"TDESC{i}"]: _raw_scaling(hdulist[i].header) for i in range(1, header["NWIN"] + 1)}
-    return None if None in scaling.values() else scaling
+    with fits.open(path, memmap=True, do_not_scale_image_data=True, decompress_in_memory=True) as hdulist:
+        header, raw = hdulist[0].header, {}
+        for i in range(1, header["NWIN"] + 1):
+            if windows is None or header[f"TDESC{i}"] in windows:
+                raw[header[f"TDESC{i}"]] = hdulist[i].data, _raw_scaling(hdulist[i].header)
+        return header["DATE_OBS"], raw
 
 
-def _raster_collection_data(collection, stack=False, scaling=None):
-    """``scaling``: each window's ``(BSCALE, BZERO)`` when the collection holds the files' raw int16."""
+def _raster_style(cube, scaling):
+    """
+    The unit and colormap of ``cube``, irispy's of a raster window: glue reads raw int16, of ``scaling``, scaled to DN,
+    which irispy's unit for them does not say; sunpy's slit-jaw colormap of its detector, FUV or NUV.
+    """
     from irispy.utils.constants import DN_UNIT
 
-    datasets = []
-    for window, sequence in collection.items():
-        name, scaled = str(window), scaling and scaling[window]
-        # glue reads the raw int16 scaled to DN, which irispy's unit for them does not say
-        unit = DN_UNIT[sequence[0].meta.detector_band] if scaling else None
-        cmap = f"irissji{sequence[0].meta.detector_band}"  # sunpy's slit-jaw colormap of its detector, FUV or NUV
-        if stack and len(sequence) > 1:
-            label = _label(name, sequence[0].meta, "stack")
-            values = RawStack([scan.data for scan in sequence])  # which checks their shapes
-            if not scaling:  # in memory, as irispy's eager read holds each scan
-                values, unit = np.stack(values.scans), sequence[0].unit
-            wcs, meta = stack_wcs([scan.wcs for scan in sequence]), dict(sequence[0].meta)
-            data = _dataset(wcs, meta, unit, values, label, name=name, color="#7A617C", cmap=cmap, scaling=scaled)
-            # its meta is scan 0's, so exposure times and raster files come per scan
-            _add_exposure(data, np.stack([scan.exposure_time.to_value(u.s) for scan in sequence]))
-            data.meta["raster files"] = tuple(name for scan in sequence for name in scan.meta.get("raster files", ()))
-            _add_time(data, stack_times(sequence))
-            datasets.append(data)
-            continue
-        several = len(sequence) > 1 or int(sequence[0].meta.get("RASNRPT") or 1) > 1  # its observation's rasters
-        for i, scan in enumerate(sequence):
-            # its file's raster number, which File -> Open, loading a file alone, gives it too
-            number = re.search(r"_r(\d{5})", " ".join(scan.meta.get("raster files", ())))
-            label = _label(name, scan.meta, f"scan {int(number.group(1)) if number else i}" if several else "")
-            datasets.append(_cube_data(scan, label, name=name, unit=unit, color="#5A4FCF", cmap=cmap, scaling=scaled))
-    return datasets
+    band = cube.meta.detector_band
+    return {"unit": DN_UNIT[band] if scaling else cube.unit, "cmap": f"irissji{band}", "scaling": scaling}
+
+
+def _scan_data(window, cube, path, several, scaling):
+    """The dataset of ``cube``, irispy's of a ``window`` of the raster file ``path``, one of ``several`` or not."""
+    scan, wcs = cube[0], _RasterWCS(cube.wcs.low_level_wcs, 0)
+    # the meta has its keywords and a session cannot save it, but irispy's `fits_header` gives every HISTORY line
+    scan.meta._fits_header = scan.meta.pop("raster headers")
+    scan.meta["raster files"] = (path.name,)  # which tell the files of an observation apart
+    # its file's raster number, which File -> Open, loading a file alone, gives it too
+    number = re.search(r"_r(\d{5})", path.name)
+    several = several or int(scan.meta.get("RASNRPT") or 1) > 1  # its observation's rasters
+    label = _label(window, scan.meta, f"scan {int(number.group(1)) if number else 0}" if several else "")
+    return _cube_data(scan, label, name=window, wcs=wcs, color="#5A4FCF", **_raster_style(cube, scaling))
+
+
+def _stack_data(window, cube, raw, scaling):
+    """
+    The dataset of ``cube``, irispy's of a ``window`` of several raster files: a stack of their scans, of the pixels in
+    ``raw``, the files' `_raw_windows` by path, with a ``scaling``, as irispy's opens a file at each read of a step.
+    """
+    # irispy orders the files by time: each file's place, the files with no data, which have no DATE_OBS, in turn
+    places = {}
+    for k, header in enumerate(cube.meta["raster headers"]):
+        places.setdefault(header["DATE_OBS"], []).append(k)
+    paths = sorted(raw, key=lambda path: places[raw[path][0]].pop(0))
+    values = cube.data
+    if scaling:
+        times = cube.meta["auxiliary times"]
+        turned = times[:, 0] > times[:, -1]  # a V34 raster's scans, whose steps irispy reverses
+        values = RawStack([raw[path][1][window][0][:: -1 if back else 1] for path, back in zip(paths, turned)])
+    meta = dict(cube[0].meta)  # scan 0's, so exposure times and raster files come per scan
+    del meta["raster headers"]  # as `_scan_data`
+    meta["raster files"] = tuple(path.name for path in paths)
+    wcs, label, style = _RasterWCS(cube.wcs.low_level_wcs), _label(window, meta, "stack"), _raster_style(cube, scaling)
+    data = _dataset(wcs, meta, style.pop("unit"), values, label, name=window, color="#7A617C", **style)
+    _add_exposure(data, cube.exposure_time.to_value(u.s))
+    _add_time(data, _times(cube))
+    return data
 
 
 def _image_cube_data(cube, path, scaling=None):
@@ -761,12 +768,12 @@ def image_data(path):
     Load an SJI, AIA-cutout or Hinode/SOT file through irispy as one `~glue.core.data.Data`, int16 data lazily
     (`LAZY`; irispy decompresses a ``.fits.gz`` once into memory), which a session reads from the file again.
     """
-    from irispy.io.sji import read_sji_lvl2  # with the first file rather than at glue's launch
+    from irispy.io import read_sji  # with the first file rather than at glue's launch
 
     scaling = _raw_scaling(_primary_header(path))
     if scaling:
         allow_open_files()
-    cube = read_sji_lvl2(path, memmap=bool(scaling), uncertainty=False)
+    cube = read_sji(path, memmap=bool(scaling))
     return _logged([_image_cube_data(cube, path, scaling)], path, image_data)[0]
 
 
@@ -787,7 +794,7 @@ def raster_data(files, windows=None, stack=False):
     `~glue.core.data.Data` per scan and window, or with ``stack`` per window of two or more scans, stacked without
     resampling along a leading ``Scan`` axis, each scan at its own coordinates and times. int16 windows load lazily
     (`LAZY`), and a session reads them from their files again. Warns of rasters that take several exposures at each
-    position (``NEXP_PRP``), as world to pixel gives the first.
+    position (``NEXP_PRP``), as world to pixel gives any one of them.
     """
     datasets = [data for datasets in _raster_windows_data(files, windows, stack).values() for data in datasets]
     _warn_repeated_positions(datasets)
@@ -810,8 +817,6 @@ def raster_files_data(path, files=(), windows=None, stack=False):
             pending = _RESTORING[str(window)]
             pending[pending.index(None)] = datasets
     datasets = slots.pop(0)  # held by the restore alone from now on
-    if datasets is None:  # the file was replaced by one without this window
-        raise ValueError(f"{windows[0]} is not in {path}")
     _warn_repeated_positions(datasets)
     return datasets
 
@@ -864,55 +869,56 @@ def _from_folder(path, folder):
 def _raster_windows_data(files, windows=None, stack=False, stop=None, step=None, lazy=True):
     """
     `raster_data` by window name, from one read of each file for every window, which maps each file once; None once
-    ``stop``, a `threading.Event`, is set between files; ``step()`` is called after each file. Not ``lazy``, as with
+    ``stop``, a `threading.Event`, is set between files, or before a stack's are read together; ``step()`` is called
+    after each file. Not ``lazy``, as with
     `LAZY` off.
     """
-    # a gzipped file is opened once in memory, just before irispy reads it, for its window headers and irispy's read
-    # (irispy #275), as astropy inflates the whole stream to reach a later window's header
-    gzipped, scalings = set(), []
-    for path in files if lazy and LAZY else ():  # with LAZY off, irispy's read alone
-        with _naming(path):
-            if _gzipped(path):
-                gzipped.add(path)
-            else:
-                scalings.append(_window_scaling(path))  # headers only
-    scaling = scalings[0] if scalings and all(other == scalings[0] for other in scalings) else None
-    in_memory = partial(fits.open, decompress_in_memory=True, do_not_scale_image_data=True)  # as irispy's lazy read
-    from irispy.io import read_files, read_spectrograph_lvl2
+    from irispy.io import read_raster
 
-    scans = {}
+    lazy = lazy and LAZY
+    if lazy:
+        allow_open_files()
     # by raster number, as the browser lists them, not by a pooch cache's md5 prefixes or a session's '../'
-    files = sorted(files, key=lambda path: strip_pooch(Path(path).name))
-    for i, path in enumerate(files):
+    files = sorted(map(Path, files), key=lambda path: strip_pooch(path.name))
+    stack = stack and len(files) > 1
+    read, scaling = {}, None
+    for path in files:
         if stop is not None and stop.is_set():
             return None
-        with _naming(path), in_memory(path) if path in gzipped else nullcontext() as opened:
-            own = None if opened is None else _window_scaling(path, opened)
-            if i == 0 and not scalings:  # every file gzipped: the first file's
-                scaling = own
-            if i == 0 and scaling:
-                allow_open_files()
-            if opened is None:
-                read = read_files([path], spectral_windows=windows, memmap=bool(scaling), uncertainty=False)
-            elif scaling and own == scaling:  # opened unscaled, as irispy's memmap=True read opens a file
-                read = read_spectrograph_lvl2(opened, spectral_windows=windows, memmap=True, uncertainty=False)
-            else:  # it loads scaled: every file as with LAZY off, once this copy is closed
-                read = None
-        if read is None:
+        with _naming(path):
+            if stack:  # irispy reads a stack's files in one call below, a gWCS a window rather than a file
+                read[path] = _raw_windows(path, windows)
+                found = {window: scaled for window, (_, scaled) in read[path][1].items()}
+            else:
+                read[path] = read_raster(path, spectral_windows=windows, memmap=lazy)
+                raw = {window: cube.data.dtype.str[1:] == "i2" and cube.meta for window, cube in read[path].items()}
+                found = {window: (meta["BSCALE"], meta["BZERO"]) if meta else None for window, meta in raw.items()}
+        scaling = scaling or found
+        windows = windows or list(found)  # so that irispy names a later file without one of them
+        if lazy and (None in found.values() or found != scaling):  # it loads scaled: every file as with LAZY off
             return _raster_windows_data(files, windows, stack, stop, step, lazy=False)
-        for window, sequence in read.items():
-            for scan in sequence:
-                scan.meta["raster files"] = (Path(path).name,)  # which tell the files of an observation apart
-            scans.setdefault(window, []).extend(sequence)
         if step is not None:
             step()
+    scaling = scaling if lazy else dict.fromkeys(scaling)
+    if stack:
+        # shortcut: neither stopped nor counted by ``step``, most of a stack's load, and gzipped files are inflated again,
+        # until irispy's read_raster reports each file it reads and gives the pixels it holds
+        if stop is not None and stop.is_set():
+            return None
+        cubes = read_raster(files, spectral_windows=windows, memmap=lazy)
+        scans = {window: [_stack_data(window, cube, read, scaling[window])] for window, cube in cubes.items()}
+    else:
+        scans = {
+            window: [_scan_data(window, cubes[window], path, len(files) > 1, scaled) for path, cubes in read.items()]
+            for window, scaled in scaling.items()
+        }
     first = files[0]
-    names = [_from_folder(path, Path(first).parent) for path in files]
-    result = {}
-    for window, cubes in scans.items():  # each with its own log, which a session reads back alone
-        datasets = _raster_collection_data({window: cubes}, stack=stack, scaling=scaling)
-        result[window] = _logged(datasets, first, raster_files_data, files=names, windows=[str(window)], stack=stack)
-    return result
+    names = [_from_folder(path, first.parent) for path in files]
+    # each window with its own log, which a session reads back alone
+    return {
+        window: _logged(datasets, first, raster_files_data, files=names, windows=[window], stack=stack)
+        for window, datasets in scans.items()
+    }
 
 
 class _ScanAt:
@@ -1012,7 +1018,7 @@ def link_hpc(data_collection, others=()):
         if stack.find_component_id("Time") is None:  # a stack's maps, such as its line moments
             continue
         times = describe.times(stack, stack.shape[1] // 2)
-        # each scan pixel's Scan: its index (stack_wcs), but its source scan once regridded on time (_Regridded)
+        # each scan pixel's Scan: its index (_RasterWCS), but its source scan once regridded on time (_Regridded)
         values = stack[scan, (slice(None),) + (0,) * (stack.ndim - 1)]
         for data in datasets:
             frame = data.pixel_component_ids[0]

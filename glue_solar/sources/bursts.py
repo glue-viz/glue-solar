@@ -126,7 +126,10 @@ def _si_iv_bursts(data, crop, threshold, velocity_range, median_factor):
         )
         cube.extra_coords.add("time", 0, times, physical_types="time")
         found, events = find_si_iv_bursts(
-            cube, threshold=threshold, velocity_range=velocity_range * u.km / u.s, median_factor=median_factor
+            cube,
+            threshold=None if threshold is None else threshold * u.DN / u.s,
+            velocity_range=[-velocity_range, velocity_range] * u.km / u.s,
+            median_factor=median_factor,
         )
         # numbered on through the scans, as irispy numbers a sequence's
         count = sum(len(table) for table in tables)
