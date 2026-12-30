@@ -641,6 +641,8 @@ def test_cancel_adds_nothing(app, qtbot, monkeypatch, scan_path):
     shown = []
     monkeypatch.setenv("GLUE_TESTING", "False")  # glue raises the error instead while testing
     monkeypatch.setattr(QtWidgets.QMessageBox, "exec_", lambda box: shown.append(box.text()))
+    pressed, posttask = threading.Event(), fit_maps._Progress._posttask  # a fast computer fits all of it before Cancel
+    monkeypatch.setattr(fit_maps._Progress, "_posttask", lambda *args: pressed.wait(60) and posttask(*args))
     tools.button_fit_every.click()
     tools.button_fit_every.click()  # while it runs: one run a dataset
     [dialog] = app.findChildren(QtWidgets.QProgressDialog)
@@ -648,6 +650,7 @@ def test_cancel_adds_nothing(app, qtbot, monkeypatch, scan_path):
     qtbot.waitUntil(lambda: dialog.maximum() > 0, timeout=60000)  # the tasks counted
     [cancel] = dialog.findChildren(QtWidgets.QPushButton)
     cancel.click()
+    pressed.set()
     # after the chunk being fitted, which a slow runner takes seconds over
     qtbot.waitUntil(lambda: not iris._RUNNING and not app.findChildren(QtWidgets.QProgressDialog), timeout=60000)
     assert len(collection) == 1
