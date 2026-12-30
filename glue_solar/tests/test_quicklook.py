@@ -6557,11 +6557,14 @@ def test_a_stacks_line_maps_open_at_the_scan_shown(bare_app, scans):
     _, stack = scans
     viewers = quicklook(bare_app, [stack])
     viewers["map"].state.slices = (2, *viewers["map"].state.slices[1:])
+    menu_action(viewers["map"], "Column at the point").trigger()
     before = list(bare_app.viewers[-1])
     bare_app.data_collection.append(moments := line_moments(stack, 1334.53))
     analysis.view(bare_app.data_collection, moments)
     maps = [viewer for viewer in bare_app.viewers[-1] if viewer not in before]
     assert [viewer.state.slices for viewer in maps] == [(2, 0, 0)] * 2
+    # the column at the point, a step wide, was a band of its color over the velocities
+    assert [[layer.layer.label for layer in viewer.state.layers[1:]] for viewer in maps] == [["Point"]] * 2
 
 
 def test_other_windows_open_once_ticked_below_rows_that_keep_the_strip_in_sight(bare_app, qtbot, irispy_test_files):

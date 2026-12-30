@@ -268,11 +268,11 @@ def view(data_collection, result, tab=None):
     Open each map of ``result``, a dataset or a list, in a `QuicklookImageViewer` in ``tab``, which it was started from,
     or, closed since or not given, in the current tab, at its first component, and line moments at their velocity beside
     it, below a quicklook's panels (`add_result`): readable (`readable`), at the scan or frame the data it is made from
-    are at, with a color bar and its subsets, of the quicklooks' Points the tab's or the followed one alone, longitude
-    along x and the image filling the axes as on a quicklook's map; a table, such as the burst events, opens none. Its
-    pixels are linked to those of the dataset it is made from: through the helioprojective links alone, glue inverts the
-    WCS for the Point, 5 exposures off and 0.2 s more a step on 4000255147's sit-and-stare. Return the last viewer
-    opened, or None.
+    are at, with a color bar and its subsets, of the quicklooks' Points the tab's or the followed one alone and no row or
+    column at one, longitude along x and the image filling the axes as on a quicklook's map; a table, such as the burst
+    events, opens none. Its pixels are linked to those of the dataset it is made from: through the helioprojective links
+    alone, glue inverts the WCS for the Point, 5 exposures off and 0.2 s more a step on 4000255147's sit-and-stare.
+    Return the last viewer opened, or None.
     """
     app, viewer = _application(data_collection), None
     if app is None:  # a script's, without a window
@@ -294,8 +294,8 @@ def view(data_collection, result, tab=None):
         cids = [data.main_components[0], *(cid for cid in data.main_components[1:] if cid.label == "velocity")]
         for n, cid in enumerate(cids):
             viewer = _open(app, data, tab)
-            for group in coord._owners:  # one Point alone, as on the quicklook's panels
-                if group is not point:
+            for group in data_collection.subset_groups:  # one Point alone, as on the quicklook's panels, and no cut
+                if group is not point and (group in coord._owners or hasattr(group, "_solar_cut")):
                     _show(viewer, group, False)
             state = viewer.state
             for world in data.world_component_ids:
