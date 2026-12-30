@@ -1407,9 +1407,11 @@ def test_duplicate_real_raster_is_listed_and_loaded_once(qtbot, tmp_path, irispy
     plain, gzipped = (tmp_path / "download" / f"{source.name}{end}" for end in ("", ".gz"))
     assert dialog.observations[0].rasters == [plain]
     # a plain file cut short, as by a gunzip that was stopped, leaves its gzipped copy
-    plain.write_bytes(plain.read_bytes()[:-5000])
-    [observation] = scan_directory(tmp_path / "download")
-    assert observation.rasters == [gzipped]
+    (cut := tmp_path / "cut").mkdir()  # not the file loaded, as Windows refuses to write to one in use
+    (cut / plain.name).write_bytes(plain.read_bytes()[:-5000])
+    kept = shutil.copy2(gzipped, cut / gzipped.name)
+    [observation] = scan_directory(cut)
+    assert observation.rasters == [kept]
 
 
 def test_reader_failure_stays_in_dialog(qtbot, tmp_path):

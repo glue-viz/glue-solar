@@ -533,9 +533,11 @@ def test_a_session_whose_data_file_is_missing_names_where_it_goes_back(app, qtbo
     table.write_text("a,b\n1,2\n3,4\n")
     app.data_collection.extend([*raster_data(stack_paths, ["Si IV 1403"], stack=True), load_data(str(table))])
     (folder / "sessions").mkdir()
+    app.save_session(str(folder / "sessions" / "session.glu"), absolute_paths=False)
+    folder = shutil.copytree(folder, folder / "copy")  # as Windows refuses to move a file in use
     session = folder / "sessions" / "session.glu"
-    app.save_session(str(session), absolute_paths=False)
-    file = {"later scan": stack_paths[1], "table": table}[missing]  # glue's own reader does not say it is missing
+    # glue's own reader does not say the table is missing
+    file = folder / {"later scan": stack_paths[1], "table": table}[missing].name
     away = file.rename(folder / "away")
     shown = refusals(monkeypatch)
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args, **kwargs: (str(session), ""))

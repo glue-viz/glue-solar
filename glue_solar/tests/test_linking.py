@@ -582,8 +582,10 @@ def test_a_full_disk_iris_mosaic_opens_as_one_dataset_that_a_map_is_drawn_over(a
     for key in ("BSCALE", "BZERO"):
         del mosaic.header[key]
     fits.PrimaryHDU(raw.astype(np.float32), mosaic.header).writeto(floats)
-    for cut in (path, floats):  # in the file, and read whole
-        cut.write_bytes(cut.read_bytes()[:5000])
+    (tmp_path / "cut").mkdir()  # not the file loaded, as Windows refuses to write to one in use
+    for whole in (path, floats):  # in the file, and read whole
+        cut = tmp_path / "cut" / whole.name
+        cut.write_bytes(whole.read_bytes()[:5000])
         truncated = pytest.warns(AstropyUserWarning, match="File may have been truncated")
         with truncated, pytest.raises(EOFError, match=f"{cut.name} is cut short: download it again"):
             read_iris_mosaic(cut)

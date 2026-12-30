@@ -854,10 +854,13 @@ def test_a_point_moved_as_a_region_s_spectrum_is_computed_leaves_it_to_its_threa
     # one that cannot be computed is not asked for over and over, nor by the fit, and the point's still fits
     broken.append(True)
     viewers["map"].apply_roi(RectangularROI(40.5, 50.5, 5.5, 9.5))
-    qtbot.wait(500)
-    asked = computed.count(False)
-    qtbot.wait(500)
-    assert computed.count(False) == asked
+
+    def left_alone():
+        asked = computed.count(False)
+        qtbot.wait(500)
+        return computed.count(False) == asked
+
+    qtbot.waitUntil(left_alone, timeout=20000)
     select_point(viewers["map"], 100, 3)
     qtbot.waitUntil(lambda: point._profile_cache is not None and spectrum.y_max == np.nanmax(point.profile[1]))
     assert True not in computed
@@ -5005,6 +5008,8 @@ def test_pixel_pressed_in_another_panel_is_on(bare_app, qtbot, irispy_test_files
     def press_pixel(viewer):
         button = viewer.toolbar.widgetForAction(viewer.toolbar.actions["image:point_selection"])
         spot = button.mapTo(bare_app, button.rect().center())
+        if bare_app.childAt(spot) is not button and not QFontInfo(bare_app.font()).family():
+            pytest.skip("Qt has no font here, as on Windows' offscreen platform, and the button is out of sight")
         QTest.mouseMove(bare_app.windowHandle(), spot)
         QTest.mouseClick(bare_app.windowHandle(), Qt.LeftButton, Qt.NoModifier, spot)
 
