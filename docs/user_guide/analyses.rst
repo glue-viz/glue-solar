@@ -149,7 +149,8 @@ The report under the button gives each parameter, then each line's center and ve
 has its standard deviation, from the fit's covariance, unless a fixed or tied parameter enters it.
 The report starts with "Not converged", and why, where the fitter gave up: try another range, or
 give starts. The fit is drawn over the spectrum in a darker shade of its color, with each line on
-the background dashed; "Clear" removes them. A line without a start begins at one of the most
+the background dashed; "Clear" removes them. Once the spectrum changes, as where the point moves, the
+curves go and the report, which stays, says so. A line without a start begins at one of the most
 prominent peaks. These are emission peaks only where each such line's amplitude has a lower bound of
 0 or more, and absorption peaks only where each has an upper bound of 0 or less. Each line then
 starts at its peak among the samples nearer its center than any other line's, so give a blend's

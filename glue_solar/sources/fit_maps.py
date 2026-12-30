@@ -11,9 +11,11 @@ from functools import partial
 
 import numpy as np
 from glue.core.component import Component
+from glue.core.hub import HubListener
+from glue.core.message import ComputationEndedMessage
 from glue_qt.utils.decorators import messagebox_on_error
 from glue_qt.viewers.profile.profile_tools import ProfileTools
-from qtpy import QtCore, QtWidgets
+from qtpy import QtCore, QtGui, QtWidgets
 
 import astropy.units as u
 from astropy import constants
@@ -312,6 +314,41 @@ def _refresh(tools):
     tools.button_fit_every.setToolTip(tip)
 
 
+class _Outdated(HubListener):
+    """
+    Takes the curve of the fit on ``tools`` away once a spectrum it took (`glue_solar.fitters._fit`) changes, as where
+    the point moves, and says so over its report, which stays to be copied.
+    """
+
+    NOTE = "The spectrum has changed since this fit:"
+
+    def __init__(self, tools):
+        self.tools, hub = tools, tools.viewer.session.hub
+        hub.subscribe(self, ComputationEndedMessage, handler=self.check, filter=self._of_fit)
+        tools.viewer.window_closed.connect(lambda: hub.unsubscribe_all(self))
+
+    def _of_fit(self, message):
+        return message.sender in self.tools._fitted
+
+    def check(self, message=None):
+        fitted = self.tools._fitted
+        for layer in self.tools.viewer.layers:
+            if layer not in fitted or not layer.state.visible:
+                continue
+            now = layer.state._profile_cache
+            if now is None and message is None:  # emptied by glue as the point moved: this comes back once computed
+                layer._worker.work_queue.put(False)
+            elif now is not None and not all(map(partial(np.array_equal, equal_nan=True), fitted[layer], now)):
+                break
+        else:
+            return
+        self.tools._clear_fit()
+        self.tools.canvas.draw_idle()
+        log = self.tools.ui.text_log
+        if log.toPlainText() and not log.toPlainText().startswith(self.NOTE):
+            QtGui.QTextCursor(log.document()).insertHtml(f"<i>{self.NOTE}</i><br>")
+
+
 _original_enable = ProfileTools.enable
 
 
@@ -322,6 +359,7 @@ def _enable(self):
     button.clicked.connect(partial(_fit_every_spectrum, self))
     row = next(row for row in self.ui.findChildren(QtWidgets.QHBoxLayout) if row.indexOf(self.ui.button_fit) >= 0)
     row.insertWidget(row.indexOf(self.ui.button_fit) + 1, button)
+    self._fitted, self._outdated = {}, _Outdated(self)  # the hub holds its listeners weakly
     _refresh(self)
 
 
@@ -340,6 +378,7 @@ def _report_fit(self, report):
         self._clear_fit()
     self.ui.text_log.setLineWrapMode(QtWidgets.QTextEdit.WidgetWidth if failed else QtWidgets.QTextEdit.NoWrap)
     _original_report_fit(self, report)
+    QtCore.QTimer.singleShot(0, self._outdated.check)  # once drawn: a spectrum may have changed as it was fitted
     _refresh(self)
 
 

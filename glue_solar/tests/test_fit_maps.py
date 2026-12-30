@@ -202,6 +202,41 @@ def test_each_viewer_fits_the_window_with_its_own_fit(app, qtbot, scan_path, cal
         np.testing.assert_array_equal(call["model"].stddev_1.value, model.stddev_1.value)  # the width kept
 
 
+def test_a_fit_s_curve_goes_and_its_report_says_so_once_the_spectrum_changes(app, qtbot, scan_path):
+    [raster] = raster_data([scan_path], ["Si IV 1403"])
+    app.data_collection.append(raster)
+    tools = profile(app, raster)
+    tools.viewer.state.layers[0].visible = False
+    pixel = raster.pixel_component_ids
+    point = app.data_collection.new_subset_group("Point", pixel[0] == 2)
+    log, note = tools.ui.text_log, "The spectrum has changed since this fit:"
+
+    def click_fit():
+        tools.rng_mode.state.x_min, tools.rng_mode.state.x_max = LINE
+        tools.ui.button_fit.click()
+        tools.wait_for_fit()
+
+    click_fit()
+    qtbot.waitUntil(tools.ui.button_fit.isEnabled)
+    report = log.toPlainText()
+    assert report.startswith("Point\nConverged")
+    tools.viewer.layers[1].update()  # as glue does as a layer is added: the same spectrum computed again
+    assert (len(tools._fit_artists), log.toPlainText()) == (2, report)
+    for step in (3, 4):
+        point.subset_state = pixel[0] == step
+        assert (tools._fit_artists, log.toPlainText()) == ([], f"{note}\n{report}")  # to be read and copied
+    tools.ui.button_clear.click()
+    point.subset_state = pixel[0] == 2
+    assert log.toPlainText() == ""
+    click_fit()
+    point.subset_state = pixel[0] == 3  # before the fit's end is handled
+    qtbot.waitUntil(lambda: log.toPlainText() == f"{note}\n{report}")
+    assert tools._fit_artists == []
+    click_fit()
+    qtbot.waitUntil(tools.ui.button_fit.isEnabled)
+    assert (len(tools._fit_artists), log.toPlainText().startswith("Point\nConverged")) == (2, True)
+
+
 def test_the_viewer_keeps_the_last_fit_of_each_dataset(app, qtbot, scan_path):
     first, second = (raster_data([scan_path], ["Si IV 1403"])[0] for _ in range(2))
     app.data_collection.extend([first, second])

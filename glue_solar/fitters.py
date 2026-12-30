@@ -506,8 +506,10 @@ def _fit(self, fitter, xlim=None):
     spectrum' take: the layer's rest wavelength and attribute, the viewer's x unit and function, the range, how many
     saturated samples it left out and how many it kept that include saturated DN; the viewer keeps its last IRIS fit of
     each dataset while the dataset lives, of the layer listed last where a dataset and a subset of it are both
-    fitted.
+    fitted; and the spectra any fit takes (`glue_solar.sources.fit_maps._Outdated`).
     """
+    layers = [layer for layer in self.viewer.layers if layer.enabled and layer.visible]
+    self._fitted = weakref.WeakKeyDictionary({layer: layer.state.profile for layer in layers})
     if not isinstance(fitter, GaussianConstantFitter):
         return _profile_fit(self, fitter, xlim)
     if not hasattr(ProfileTools, "_get_fitter"):  # else glue-qt gives its own, which its Settings set
