@@ -697,8 +697,9 @@ class BandTool(Tool):
         if ok:
             self.width = int(text)
             state = self.viewer.state
-            axes = self._axes(state.slices)  # the validator makes the band about the slider's index
-            state.slices = tuple(int(getattr(s, "center", s)) if i in axes else s for i, s in enumerate(state.slices))
+            axes = self._axes(state.slices)
+            slices = tuple(int(getattr(s, "center", s)) if i in axes else s for i, s in enumerate(state.slices))
+            state.slices = self._band(slices)  # made here too, as echo compares the value given, not the validator's
 
     def close(self):
         self.viewer.state.remove_callback("slices", self._band)

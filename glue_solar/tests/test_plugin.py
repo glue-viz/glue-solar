@@ -2013,6 +2013,8 @@ def test_g_grids_a_profile_and_does_nothing_on_an_image(app, monkeypatch):
     assert [key for key in handled if key != "shift"] == []
 
 
+# glue averages the band over the NaN fill too, which numpy warns about
+@pytest.mark.filterwarnings("ignore:Mean of empty slice:RuntimeWarning")
 def test_band_shows_the_mean_about_the_wavelength_slider(app, monkeypatch):
     wcs = WCS(naxis=4)
     wcs.wcs.ctype[0] = "WAVE"
@@ -2034,8 +2036,11 @@ def test_band_shows_the_mean_about_the_wavelength_slider(app, monkeypatch):
         return state.layers[0].get_sliced_data(), np.nanmean(flux[scan, :, :, lo:hi], axis=2).T
 
     picked.append("5")
+    redrawn = []
+    state.add_global_callback(lambda **changed: redrawn.extend(changed))  # as each layer's image is drawn again
     viewer.toolbar.actions["solar:band"].trigger()
     assert viewer.toolbar.tools["solar:band"].checked
+    assert redrawn == ["slices"]  # at once, not at the next move of a slider
     np.testing.assert_allclose(*shown())
     # it follows the slider, as A and S and a drag move it, cut at the end of the axis, and stays on a scan move
     sliders = viewer.options_widget().slice_helper._sliders
