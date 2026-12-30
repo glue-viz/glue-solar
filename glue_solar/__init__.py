@@ -265,8 +265,6 @@ def _setup():
     # glue-qt 0.4.2's Profile viewer button has neither text nor tooltip
     if ProfileViewerTool.tool_tip is None:
         ProfileViewerTool.tool_tip = "Open a Profile viewer of this viewer's data along a slider's axis"
-    from glue.plugins.tools import python_export  # noqa: F401, registers glue's "save:python", as its plugin does
-
     for viewer, tool in ((ImageViewer, tools.SaveSequenceTool), (ProfileViewer, tools.SaveProfileTool)):
         if tool.tool_id not in viewer.subtools["save"]:
             # a copy, as glue makes for its own entry: the Matplotlib viewers share the list

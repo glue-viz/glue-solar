@@ -45,6 +45,7 @@ from glue.plugins.tools.path_slicer.path_sliced_data_links import (
     link_path_sliced_pair_paths,
     link_path_sliced_to_parent,
 )
+from glue.plugins.tools.python_export import PythonExportTool
 from glue.utils import as_variable_name, unbroadcast
 from glue.viewers.common.tool import CheckableTool, SimpleToolMenu, Tool
 from glue.viewers.image.composite_array import CompositeArray
@@ -55,9 +56,11 @@ from glue.viewers.image.state import AggregateSlice
 from glue.viewers.matplotlib.mpl_axes import update_appearance_from_settings
 from glue.viewers.matplotlib.toolbar_mode import PathMode, ToolbarModeBase
 from glue_qt.utils.decorators import messagebox_on_error
+from glue_qt.viewers.histogram import HistogramViewer
 from glue_qt.viewers.image import ImageViewer
+from glue_qt.viewers.profile import ProfileViewer
 from glue_qt.viewers.table import TableViewer
-from matplotlib import animation, rc_context, rcParams
+from matplotlib import animation, cm, rc_context, rcParams
 from matplotlib.axes import Axes
 from matplotlib.backend_bases import MouseButton, ResizeEvent
 from matplotlib.lines import Line2D
@@ -103,6 +106,7 @@ from glue_solar.sources import analysis
 from glue_solar.sources.dkist import DKISTData, _frame_axis, _held_axes, _slit, _SlitPlace, _time_axes
 from glue_solar.sources.iris import _write_ecsv
 from glue_solar.sources.loaders.iris import _HPC, _axes_of
+from glue_solar.sources.loaders.lazy import RawComponent
 
 _WATCHED = ("reference_data", "x_att", "y_att", "slices")
 # glue sets both axis labels whenever it resets the WCSAxes, which also drops their tick settings
@@ -2287,6 +2291,40 @@ def _place_scale_bar(viewer, line, label):
         line.set_data([x0, x1], [0.05, 0.05])
         label.set_position(((x0 + x1) / 2, 0.065))
         label.set_text(f'{length}"')
+
+
+class _ScriptTool(PythonExportTool):
+    """
+    glue's 'Save Python script to reproduce plot', out of the save menu where glue-core 1.28.0's script stops with an
+    error: at a colormap matplotlib lacks, as those of IRIS and AIA, a wavelength band (`BandTool`), an axis label of
+    two lines, the limits of a time axis, a subset's profile, as the point's spectrum, or a histogram of IRIS counts left
+    in their file.
+    """
+
+    def __init__(self, viewer):
+        super().__init__(viewer)
+        viewer.toolbar_added.connect(self._watch_menu)
+
+    def _watch_menu(self):
+        toolbar = self.viewer.toolbar
+        toolbar.widgetForAction(toolbar.actions["save"]).menu().aboutToShow.connect(self._offer)
+
+    def _offer(self):
+        viewer, state = self.viewer, self.viewer.state
+        drawn = [layer.state for layer in viewer.layers if layer.enabled and layer.visible]
+        self.enabled = not (
+            "\n" in f"{state.x_axislabel}{state.y_axislabel}"
+            or any(isinstance(at, AggregateSlice) for at in getattr(state, "slices", None) or ())
+            or any(isinstance(end, np.datetime64) for end in (state.x_min, state.y_min))
+            or any(hasattr(layer, "cmap") and not hasattr(cm, layer.cmap.name) for layer in drawn)
+            or isinstance(viewer, ProfileViewer)
+            and any(isinstance(layer.layer, Subset) for layer in drawn)
+            or isinstance(viewer, HistogramViewer)
+            and any(isinstance(layer.layer.data.get_component(state.x_att), RawComponent) for layer in drawn)
+        )
+
+
+viewer_tool.members[PythonExportTool.tool_id] = _ScriptTool  # glue refuses to register a second tool of one name
 
 
 @viewer_tool

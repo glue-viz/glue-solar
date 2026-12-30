@@ -3,6 +3,7 @@ import inspect
 import itertools
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -12,6 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import glue.utils.matplotlib
+import matplotlib
 import matplotlib.dates as mdates
 import numpy as np
 import pytest
@@ -88,7 +90,7 @@ from astropy.wcs import WCS
 from sunpy.coordinates import get_earth
 
 import glue_solar
-from glue_solar import describe, glue_patches
+from glue_solar import describe, glue_patches, tools
 from glue_solar.conftest import MD5, OBS_A, find_irispy_test_file
 from glue_solar.fitters import GaussianConstantFitter, _component, _label, _Settings
 from glue_solar.lines import rest_wavelength_iris
@@ -738,6 +740,60 @@ def test_cursor_readout_shows_position_and_value(app, irispy_test_files):
     app.data_collection.append(still)
     other = app.new_data_viewer(ImageViewer, data=still)
     assert other.toolbar.tools["solar:cursor_readout"].describe(1, 1).endswith(" | flux = 3.5")
+
+
+@pytest.mark.filterwarnings("ignore:Mean of empty slice:RuntimeWarning")
+def test_the_save_menu_offers_glue_s_python_script_only_where_it_runs(app, monkeypatch, tmp_path, scan_path):
+    monkeypatch.chdir(tmp_path)  # the script finds its data beside it
+
+    def offered(viewer):
+        menu = viewer.toolbar.widgetForAction(viewer.toolbar.actions["save"]).menu()
+        menu.aboutToShow.emit()  # as it opens
+        shown = [entry.text() for entry in menu.actions() if entry.isVisible()]
+        assert shown[0] == "Save plot to file"
+        if isinstance(viewer, ImageViewer | ProfileViewer):
+            assert shown[-1] in ("Save frames or movie…", "Save profiles as ECSV…")
+        return "Save Python script to reproduce plot" in shown
+
+    def tried(viewer):
+        """Whether the script is offered, and whether it runs: if always, glue fixed it and `tools._ScriptTool` can go."""
+        viewer.export_as_script("plot.py")
+        try:
+            runpy.run_path("plot.py")
+        except Exception:
+            return offered(viewer), False
+        return offered(viewer), True
+
+    cube = Data(label="cube", flux=np.arange(60.0).reshape(3, 4, 5))
+    times = Data(label="times", when=np.datetime64("2021-09-05", "ns") + np.arange(5) * np.timedelta64(1, "s"))
+    [raster] = raster_data([scan_path], ["Si IV 1403"])
+    app.data_collection.extend([cube, times, raster])
+
+    def check(cls, data, expected, **state):
+        viewer = app.new_data_viewer(cls, data=data)
+        for name, value in state.items():
+            setattr(viewer.state, name, value)
+        assert tried(viewer) == (expected, expected), (cls, data.label, state)
+        return viewer
+
+    for cls in (ImageViewer, ProfileViewer, ScatterViewer, HistogramViewer):
+        check(cls, cube, True)
+    check(ImageViewer, cube, False, slices=(AggregateSlice(slice(0, 3), 1, tools._band_mean), 0, 0))
+    check(ScatterViewer, times, False, x_att=times.id["when"])
+    check(ProfileViewer, raster, True)
+    check(HistogramViewer, raster, False)
+    image = check(ImageViewer, raster, False)
+    image.layers[0].state.cmap = matplotlib.colormaps["gray"]  # which matplotlib has, unlike IRIS's own
+    assert tried(image) == (True, True)
+    image.state.x_axislabel = "Exposure\n00:18:37 – 05:07:31 UTC"  # as a sit-and-stare's
+    assert tried(image) == (False, False)
+    spectrum = check(ProfileViewer, cube, True)
+    point = PixelSubsetState(cube, [slice(None), slice(1, 2), slice(2, 3)])
+    app.data_collection.new_subset_group("Point", point)
+    assert len(spectrum.layers) == 2
+    assert tried(spectrum) == (False, False)
+    spectrum.layers[-1].visible = False
+    assert tried(spectrum) == (True, True)
 
 
 def test_toolbar_menus_hold_the_mouse_modes_and_display_tools(app, qtbot, monkeypatch):
