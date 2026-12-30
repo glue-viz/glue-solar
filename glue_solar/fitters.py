@@ -489,7 +489,7 @@ class GaussianConstantFitter(AstropyFitter1D):
                 f"{self.label} needs a peak in the range for each line without a start, {len(unset)}, and finds "
                 f"{len(peaks)}: widen the range, or give lines starts or remove some in Settings"
             )
-        peaks = iter(np.sort(peaks[np.argsort(-found["prominences"], kind="stable")[: len(unset)]]) - 1)
+        peaks = iter(np.sort(x[peaks[np.argsort(-found["prominences"], kind="stable")[: len(unset)]] - 1]))
         centers = {}
         for index, leaf, settings in lines:  # a center's start, tie, to a line above, or else a peak
             setting = settings[_of_role(leaf, "center")]
@@ -497,7 +497,7 @@ class GaussianConstantFitter(AstropyFitter1D):
                 target, by = setting["tie"]
                 centers[index] = centers[target] + (by or 0)
             else:
-                centers[index] = x[next(peaks)] if setting["value"] is None else setting["value"]
+                centers[index] = next(peaks) if setting["value"] is None else setting["value"]
         starts = {}
         for index, leaf, settings in lines:
             # emission or absorption, as its amplitude's bounds set, else the stronger

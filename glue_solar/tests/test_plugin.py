@@ -3342,11 +3342,12 @@ def test_two_gaussians_on_one_line_keep_the_second_within_the_range(sign):
         assert model.bounds[f"mean_{number}"] == pytest.approx((1402.2, 1403.4), abs=1e-6)
 
 
-def test_two_gaussians_put_the_bluer_of_two_peaks_first():
+@pytest.mark.parametrize("step", [1, -1])
+def test_two_gaussians_put_the_bluer_of_two_peaks_first(step):  # and on wavelengths that descend
     x = 1402.2 + 0.025 * np.arange(49)
     blend = models.Gaussian1D(60, 1402.6, 0.09) + models.Gaussian1D(60, 1402.95, 0.06)
     for noise in np.random.default_rng(0).normal(0, 1, (5, len(x))):  # several starts reach the same fit
-        model, _ = TwoGaussiansFitter().build_and_fit(x, 100 + blend(x) + noise)
+        model, _ = TwoGaussiansFitter().build_and_fit(x[::step], (100 + blend(x) + noise)[::step])
         assert (model.mean_1.value, model.mean_2.value) == pytest.approx((1402.6, 1402.95), abs=0.01)
 
 
