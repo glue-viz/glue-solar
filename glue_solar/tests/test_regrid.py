@@ -472,7 +472,7 @@ def test_rebin_takes_each_bins_mean_of_its_values_and_keeps_the_finite_mean(
         rebinned.coords.pixel_to_world_values(*zeros, np.arange(2)),
         rebinned.coords.pixel_to_world_values(*np.zeros((len(zeros), 2)), np.arange(2)),
     )
-    # the mean time and exposure time of each bin, NaN where one is 0 s, over which its DN / s are its values
+    # the mean time and exposure time of each bin, over which its DN / s are its values, NaN with DN of a 0 s step
     lead, along = (slice(None),) * (data.ndim - 2) + (0, 0), bins[:-2]  # per exposure, frame, or scan and step
     times = data[data.id["Time"]][lead]
     start = times.flat[0]
@@ -480,12 +480,57 @@ def test_rebin_takes_each_bins_mean_of_its_values_and_keeps_the_finite_mean(
     np.testing.assert_array_equal(rebinned[rebinned.id["Time"]][lead], mean)
     seconds = data["Exposure time"][lead]
     exposure = rebinned["Exposure time"][lead]
+    np.testing.assert_allclose(exposure, binned(np.where(seconds > 0, seconds, np.nan), along)[0], rtol=1e-6)
     zero = binned(seconds == 0, along)[0] > 0
-    np.testing.assert_allclose(exposure, np.where(zero, np.nan, binned(seconds, along)[0]), rtol=1e-6)
-    assert list(np.flatnonzero(np.isnan(exposure))) == ([1] if kind == "raster" else [])
-    np.testing.assert_allclose(
-        rebinned[f"{cid.label} DN / s"], values / exposure[..., None, None], rtol=1e-6, equal_nan=True
-    )
+    assert list(np.flatnonzero(zero)) == ([1] if kind == "raster" else [])
+    rate = values / np.where(zero, np.nan, exposure)[..., None, None]
+    np.testing.assert_allclose(rebinned[f"{cid.label} DN / s"], rate, rtol=1e-6, equal_nan=True)
+
+
+@pytest.mark.parametrize("missing", [0, np.nan])
+def test_a_bin_of_several_exposure_times_and_missing_samples_keeps_its_rate(monkeypatch, scan_path, missing):
+    """
+    DN / s are the bin's DN over the exposure times of the same samples, those of the missing ones left out, also of a
+    step of 0 s, as 3860107071's first, or NaN, as in a regridded gap, for glue and the analyses, also binned again;
+    the DN stay the mean of those present.
+    """
+    monkeypatch.setattr(iris, "LAZY", False)
+    monkeypatch.setattr(analysis, "SLAB", 1)
+    [data] = raster_data([scan_path], ["Si IV 1403"])
+    cid = data.main_components[0]
+    seconds = np.resize([1.0, 4.0, 4.0, 2.0], data.shape[0])[:, None, None]
+    seconds[2] = missing
+    values = np.where(np.isfinite(data[cid]), 5 * seconds, np.nan).astype(np.float32)  # 5 DN / s all over
+    values[1, ::3], values[2], values[4, 1::3] = np.nan, np.nan, np.nan
+    data.update_components({cid: values, data.id["Exposure time"]: np.broadcast_to(seconds, data.shape).copy()})
+    rebinned = rebin(data, (2, 2, 1))
+    np.testing.assert_allclose(rebinned[cid.label], binned(values, (2, 2, 1))[0], rtol=1e-6)
+    seconds[2] = np.nan
+    np.testing.assert_allclose(rebinned["Exposure time"][:, 0, 0], binned(seconds[:, 0, 0], (2,))[0])
+    assert rebinned["Exposure time of the samples"].dtype == np.float32  # as the DN
+    twice = rebin(rebinned, (2, 1, 3))
+    for result in (rebinned, twice):
+        rate = result[f"{cid.label} DN / s"]
+        np.testing.assert_allclose(rate[np.isfinite(result[cid.label])], 5, rtol=1e-6)
+        rows = (slice(1, 2), slice(3, None))
+        given, _, _ = analysis.read(result, rows, slice(2, 9))
+        np.testing.assert_allclose(given, rate[*rows, 2:9], rtol=1e-6)
+    # without bins of several exposure times, one a step still
+    assert "Exposure time of the samples" not in [cid.label for cid in rebin(data, (1, 2, 1)).main_components]
+
+
+@pytest.mark.parametrize(("apart", "sampled"), [(0.009, True), (3e-4, False)])  # the latter 0.13 ms at 0.5 s
+def test_exposure_times_a_little_apart_are_told_from_a_fixed_ones_jitter(monkeypatch, scan_path, apart, sampled):
+    monkeypatch.setattr(iris, "LAZY", False)
+    [data] = raster_data([scan_path], ["Si IV 1403"])
+    cid = data.main_components[0]
+    seconds = np.resize([1, 1 + apart], data.shape[0])[:, None, None]
+    values = np.broadcast_to(5 * seconds, data.shape).astype(np.float32)  # 5 DN / s all over
+    values[1::2] = np.nan
+    data.update_components({cid: values, data.id["Exposure time"]: np.broadcast_to(seconds, data.shape).copy()})
+    rebinned = rebin(data, (2, 1, 1))
+    assert ("Exposure time of the samples" in [cid.label for cid in rebinned.main_components]) == sampled
+    np.testing.assert_allclose(rebinned[f"{cid.label} DN / s"], 5, rtol=1e-6 if sampled else apart)
 
 
 def test_rebin_refuses_other_data_and_bins_that_do_not_fit(scan_path):

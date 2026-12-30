@@ -25,6 +25,7 @@ from glue_solar.sources import analysis
 from glue_solar.sources.loaders.iris import (
     _SJI_POINTING,
     MISSING_VALUES,
+    SAMPLED_EXPOSURE,
     WCS_LOCK,
     _add_exposure,
     _add_time,
@@ -162,7 +163,9 @@ def regrid_on_time(data):
     _add_time(regridded, _gather(data[data.id["Time"], lead], index, np.datetime64("NaT", "ns")))
     exposure = data.find_component_id("Exposure time")
     if exposure is not None:
-        _add_exposure(regridded, _gather(data[exposure, lead], index, np.nan))
+        sampled = data.find_component_id(SAMPLED_EXPOSURE)
+        sampled = None if sampled is None else _gather(data[sampled], index, np.nan)
+        _add_exposure(regridded, _gather(data[exposure, lead], index, np.nan), sampled)
     return regridded
 
 
@@ -314,7 +317,9 @@ def rebin(data, bins):
     in float32 in memory; pixels past its last whole bin along an axis are left out.
     Its coordinates are ndcube's ``ResampledLowLevelWCS`` of those of ``data``,
     so a pixel is at its bin's center; its ``Time`` is the mean of its bin's times, and its ``Exposure time`` the mean
-    of its bin's exposure times, NaN where one is 0 s, so that ``<label> DN / s`` is its mean DN over it. The units,
+    of its bin's exposure times but for those of 0 s, as of a missing exposure. ``<label> DN / s`` is its mean DN over
+    the mean exposure time of the same samples: ``Exposure time``, or where a bin's exposure times differ,
+    `SAMPLED_EXPOSURE`, which leaves those of its missing samples out, NaN where one of 0 s has DN. The units,
     colormap, pointing offset, which it follows, and metadata are those of ``data``, without a slit-jaw image's
     per-frame pointing, ``meta['rebinned']`` adding ``bins``, and the ``meta['time_step']`` of data regridded on time
     multiplied by the bin along time.
@@ -338,10 +343,15 @@ def rebin(data, bins):
         1, analysis.SLAB // (math.prod(bins[: axis + 1]) * math.prod(p.stop for p in covered[axis + 1 :]))
     )
     groups = [(slice(scan, scan + bins[0]),) for scan in range(0, covered[0].stop, bins[0])] if axis else [()]
-    values = []
-    for group in groups:
-        views = ((*group, slice(start, min(start + rows, end)), *covered[axis + 1 :]) for start in range(0, end, rows))
-        values.append(np.concatenate([_rebinned(data, view, data[cid, view], bins) for view in views], axis=axis))
+
+    def binned(read):
+        """What ``read(view)`` gives of each slab, binned."""
+        parts = []
+        for group in groups:
+            views = [(*group, slice(k, min(k + rows, end)), *covered[axis + 1 :]) for k in range(0, end, rows)]
+            parts.append(np.concatenate([_rebinned(data, view, read(view), bins) for view in views], axis=axis))
+        return np.concatenate(parts)
+
     with WCS_LOCK:
         wcs = _Broadcast(ResampledLowLevelWCS(SlicedLowLevelWCS(data.coords._wcs, covered), bins[::-1]))
     meta = {key: value for key, value in data.meta.items() if key not in _SJI_POINTING}
@@ -352,7 +362,7 @@ def rebin(data, bins):
         wcs,
         meta,
         data.get_component(cid).units,
-        np.concatenate(values),
+        binned(lambda view: data[cid, view]),
         f"{data.label} rebinned {'x'.join(map(str, bins))}",
         name=cid.label,
         color=data.style.color,
@@ -366,8 +376,22 @@ def rebin(data, bins):
     _add_time(rebinned, times.flat[0] + offsets.astype("timedelta64[ns]"))
     exposure = data.find_component_id("Exposure time")
     if exposure is not None:
-        seconds = data[exposure, lead]
-        _add_exposure(rebinned, _rebinned(data, lead, np.where(seconds > 0, seconds, np.nan), along, np.mean))
+        seconds, sampled = data[exposure, lead], data.find_component_id(SAMPLED_EXPOSURE)
+        seconds = np.where(seconds > 0, seconds, 0)  # also a regridded gap's NaN
+        low, high = (_rebinned(data, lead, seconds, along, of) for of in (np.min, np.max))
+        if sampled or (high - low > 0.001 * high).any():  # beyond a fixed exposure time's jitter, 0.1 ms in files
+            each = sampled or exposure
+
+            def present(view):
+                """The exposure times of the samples present, infinite if not known, for their bin's not to be."""
+                known = data[each, view]
+                known = np.where(known > 0, known, np.inf).astype(np.float32)
+                known[np.isnan(data[cid, view])] = np.nan
+                return known
+
+            sampled = binned(present)
+            sampled[np.isinf(sampled)] = np.nan
+        _add_exposure(rebinned, _rebinned(data, lead, np.where(seconds > 0, seconds, np.nan), along), sampled)
     return rebinned
 
 

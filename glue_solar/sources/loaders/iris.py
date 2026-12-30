@@ -499,15 +499,22 @@ def per_second(flux, exposure):
     return flux / np.where(exposure > 0, exposure, np.nan).astype(np.float32)
 
 
-def _add_exposure(data, exposure):
+# A rebinned dataset's mean exposure time, in each pixel, of the samples present in its bin
+SAMPLED_EXPOSURE = "Exposure time of the samples"
+
+
+def _add_exposure(data, exposure, sampled=None):
     """
-    Add ``Exposure time``, ``exposure`` in seconds over the leading axes, and ``<label> DN / s``, the data over it as a
-    glue derived component, unless they are not in DN, as a Hinode/SOT magnetogram.
+    Add ``Exposure time``, ``exposure`` in seconds over the leading axes, and ``<label> DN / s``, the data over it, or
+    over ``sampled``, if given, each pixel's own, added as `SAMPLED_EXPOSURE`, as a glue derived component, unless they
+    are not in DN, as a Hinode/SOT magnetogram.
     """
     seconds = data.add_component(_BroadcastComponent(_per_frame(exposure, data.shape), units="s"), "Exposure time")
     flux = data.main_components[0]
     if not data.get_component(flux).units.startswith("DN"):
         return
+    if sampled is not None:
+        seconds = data.add_component(Component(sampled, units="s"), SAMPLED_EXPOSURE)
     rate = ComponentLink([flux, seconds], ComponentID(f"{flux.label} DN / s", parent=data), using=per_second)
     data.add_component_link(rate).units = "DN / s"
 

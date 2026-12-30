@@ -18,7 +18,7 @@ from astropy.wcs.wcsapi.wrappers import SlicedLowLevelWCS
 from glue_solar import describe
 from glue_solar.glue_patches import layer_action
 from glue_solar.sources import analysis
-from glue_solar.sources.loaders.iris import _add_time, _GlueWCS, _irispy_meta
+from glue_solar.sources.loaders.iris import SAMPLED_EXPOSURE, _add_time, _GlueWCS, _irispy_meta
 
 __all__ = ["bursts_iris", "si_iv_bursts", "sji_bursts"]
 
@@ -111,6 +111,9 @@ def _si_iv_bursts(data, crop, threshold, velocity_range, median_factor):
     for k, scan in enumerate(np.ndindex(data.shape[:-3])):  # each scan of a stack, as that scan alone gives them
         rows = (*scan, slice(None), slice(None), crop)
         values = data[data.main_components[0], rows]  # scaled float32 DN, NaN where missing
+        sampled = data.find_component_id(SAMPLED_EXPOSURE)
+        if sampled is not None:  # irispy divides by each step's exposure time
+            values = values * (data["Exposure time", rows] / data[sampled, rows]).astype(np.float32)
         times = data[data.id["Time"], (*scan, slice(None), 0, 0)]
         # a time for a regridded gap's NaT, which irispy's gwcs cannot convert; its NaN values give no burst
         times = Time(np.where(np.isnat(times), np.nanmin(data[data.id["Time"], (..., 0, 0)]), times), scale="utc")

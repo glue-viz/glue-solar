@@ -36,8 +36,11 @@ To trade resolution for signal, choose "IRIS: rebin…" on a raster window, stac
 AIA cutout and type the pixels in a bin along each axis, 2 by 2 in space at first. It adds
 ``<label> rebinned <bins>``, such as ``… rebinned 2x2x1``. Each pixel is the mean of its bin, missing
 samples left out, and pixels past the last whole bin are dropped.
-``Time`` and ``Exposure time`` are the bin's means. A rebinned window's line moments are those of
-each bin's mean, without error maps.
+``Time`` and ``Exposure time`` are the bin's means, exposure times of 0 s left out. Where a bin's
+exposure times differ, its DN / s are over those of the samples present, their mean in ``Exposure time
+of the samples``. A rebinned window's line moments are those of each bin's mean, without error maps. A
+bin with only some samples saturated is not marked saturated, and its mean is too low: check the
+original there.
 
 .. _glue_solar_users_guide_iris_pointing:
 

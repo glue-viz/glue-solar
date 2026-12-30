@@ -28,6 +28,7 @@ from glue_solar.sources.loaders.iris import (
     _AXIS_NAMES,
     _HPC,
     _RUNNING,
+    SAMPLED_EXPOSURE,
     WCS_LOCK,
     _GlueWCS,
     keep_hpc_linked,
@@ -104,8 +105,11 @@ def read(data, rows, wavelengths, rate=None):
         rate = data.find_component_id(f"{cid.label} DN / s") is not None
     if not rate:
         return values, None, at_ceiling(values)
-    # glue's derived component reads them again
-    seconds = data["Exposure time", (*rows[:-1], slice(0, 1), slice(0, 1))].astype(np.float32)
+    exposure, view = data.find_component_id(SAMPLED_EXPOSURE), (*rows, wavelengths)
+    if exposure is None:  # one a step
+        exposure, view = data.id["Exposure time"], (*rows[:-1], slice(0, 1), slice(0, 1))
+    # glue's derived component reads the values again
+    seconds = data[exposure, view].astype(np.float32)
     return per_second(values.astype(float), seconds), seconds, at_ceiling(values)
 
 
