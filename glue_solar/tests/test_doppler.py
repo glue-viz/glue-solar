@@ -21,7 +21,7 @@ from glue_solar.sources.doppler import doppler_image
 from glue_solar.sources.loaders import iris
 from glue_solar.sources.loaders.iris import image_data, keep_hpc_linked, link_hpc, raster_data
 from glue_solar.tests import test_moments
-from glue_solar.tests.helpers import mouse_click, refused, run_action
+from glue_solar.tests.helpers import mouse, mouse_click, refused, run_action
 from glue_solar.tests.test_lazy import SJI
 from glue_solar.tests.test_moments import ACTION
 from glue_solar.tests.test_quicklook import crosshair
@@ -97,9 +97,18 @@ def test_the_action_adds_one_linked_dataset_in_a_viewer_with_the_quicklooks_poin
     [viewer] = [viewer for viewer in app.viewers[-1] if viewer.state.reference_data is maps]
     assert viewer.state.layers[0].attribute is maps.main_components[0]
     assert crosshair(viewer) == (raster.shape[0] // 2, raster.shape[1] // 2)
-    # a plain click on it leaves the point the edit subset, so a click on the map moves it (#244)
+    # Follow/lock and a Pixel click on it move the point, though the raster is selected, and a plain click leaves the
+    # point the edit subset, so a click on the map moves it (#244)
     app.show()
     qtbot.waitUntil(app.isActiveWindow)
+    viewer.toolbar.active_tool = "solar:follow_lock"
+    mouse(viewer, "motion_notify_event", 3, 40, button=None)
+    qtbot.waitUntil(lambda: [index.start for index in point.subset_state.slices[:2]] == [3, 40])
+    app._layer_widget.ui.layerTree.set_selected_layers([raster])
+    viewer.toolbar.active_tool = "image:point_selection"
+    mouse_click(viewer, 2, 30)
+    assert [index.start for index in point.subset_state.slices[:2]] == [2, 30]
+    viewer.toolbar.active_tool = None
     mouse_click(viewer, 4, 50)
     assert app.session.edit_subset_mode.edit_subset == [point]
     mouse_click(viewers["map"], 2, 3)

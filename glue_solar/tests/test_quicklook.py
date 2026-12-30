@@ -1015,6 +1015,59 @@ def test_a_pixel_click_moves_the_point_with_a_dataset_selected(bare_app, qtbot, 
     assert bare_app._layer_widget.selected_layers() == [point]
 
 
+def test_an_added_dataset_leaves_none_create_new_as_the_active_subset(bare_app, scans):
+    scan, _ = scans
+    quicklook(bare_app, [scan])
+    collection, mode = bare_app.data_collection, bare_app.session.edit_subset_mode
+    [point], added = collection.subset_groups, Data(label="added", x=[1, 2])
+    moved = point.subset_state
+    viewer = bare_app.new_data_viewer(ImageViewer, data=scan)  # glue's own
+    mode.edit_subset = []  # glue's "None/Create New"
+    with collection.hub.delay_callbacks():
+        collection.append(added)
+    assert mode.edit_subset == []
+    viewer.apply_roi(RectangularROI(0.5, 2.5, 10.5, 20.5))
+    [_, region] = collection.subset_groups
+    assert (point.subset_state, mode.edit_subset) == (moved, [region])
+    tree = bare_app._layer_widget
+    tree.ui.layerTree.set_selected_layers([added])
+    collection.append(added)  # there already
+    assert tree.selected_layers() == [added]
+    scan.new_subset(label="another plugin's own")  # of no group, so not in the data list
+    assert (tree.selected_layers(), mode.edit_subset) == ([added], [])
+
+
+def test_an_added_dataset_or_a_deleted_region_leaves_the_point_to_the_next_click(bare_app, scans):
+    scan, _ = scans
+    viewers = quicklook(bare_app, [scan])
+    collection, mode = bare_app.data_collection, bare_app.session.edit_subset_mode
+    [point] = mode.edit_subset
+    viewers["map"].apply_roi(RectangularROI(0.5, 2.5, 10.5, 20.5))
+    [_, region] = collection.subset_groups
+    drawn = region.subset_state
+    collection.append(Data(label="result", x=[1, 2]))  # an analysis's or a file's: glue-qt picks the last group then
+    assert mode.edit_subset == [point]
+    select_point(viewers["map"], 1, 30)
+    assert region.subset_state is drawn
+    assert [s.start for s in point.subset_state.slices[:2]] == [1, 30]
+    bare_app._layer_widget.ui.layerTree.set_selected_layers([scan])  # as for an analysis, which empties it
+    collection.append(Data(label="another", x=[1, 2]))
+    assert (mode.edit_subset, bare_app._layer_widget.selected_layers()) == ([], [scan])
+    viewers["map"].toolbar.active_tool = "select:rectangle"
+    for name, x, y in (("button_press", 0.5, 30.5), ("motion_notify", 1.5, 35), ("button_release", 2.5, 40.5)):
+        mouse(viewers["map"], f"{name}_event", x, y)
+    [*_, second] = collection.subset_groups
+    drawn = second.subset_state
+    select_point(viewers["map"], 1, 32)
+    assert (second.subset_state is drawn, len(collection.subset_groups)) == (True, 3)
+    assert [s.start for s in point.subset_state.slices[:2]] == [1, 32]
+    collection.remove_subset_group(second)
+    collection.remove_subset_group(region)  # which leaves glue-qt no edit subset, and nothing selected
+    select_point(viewers["map"], 0, 31)
+    assert [s.start for s in point.subset_state.slices[:2]] == [0, 31]
+    assert (mode.edit_subset, collection.subset_groups) == ([point], (point,))
+
+
 def test_no_turn_of_the_event_loop_as_a_quicklook_opens_takes_clicks_or_keys(bare_app, monkeypatch, scans):
     # they wait until it is open, so that closing a panel or a tab meanwhile cannot break it; glue still draws
     turns, turn = [], QtWidgets.QApplication.processEvents
@@ -4552,11 +4605,17 @@ def test_the_first_click_on_any_panel_moves_the_point(bare_app, qtbot, irispy_te
     assert viewers["spectrogram"].toolbar.active_tool.tool_id == "mpl:zoom"
     mouse_click(viewers["map"], 50, 20)
     assert moved(viewers["spectrogram"], 10, 7) == (label, (50, 7, None))
-    # a new subset made with Pixel takes the coordination from the point until "Point" is edited again, as picked in
-    # glue's Active Subset, and stays as it was
-    mode.edit_subset = []  # glue's "None/Create New"
+    # with glue's "None/Create New" too, where a click made a new subset that no panel followed
+    mode.edit_subset = []
     mouse_click(viewers["wavelength"], 12, 60)
-    [new] = mode.edit_subset
+    assert (mode.edit_subset, collection.subset_groups) == ([point], (point,))
+    assert [s.start for s in point.subset_state.slices[:2]] == [60, 7]
+    assert moved(viewers["map"], 50, 7) == (label, (50, 7, None))
+    # another subset, picked in glue's Active Subset, takes the coordination from the point until "Point" is edited
+    # again, and stays as it was
+    new = collection.new_subset_group(label="other")
+    assert mode.edit_subset == [new]
+    mouse_click(viewers["wavelength"], 12, 60)
     assert collection.subset_groups == (point, new)
     press(viewers["map"], Qt.Key_F)
     assert point.subset_state.slices[0].start == 50

@@ -104,6 +104,17 @@ def _pixel_tool_on(viewer):
     return isinstance(viewer.toolbar.active_tool, PixelSelectionTool)  # Pixel, or glue-solar's Follow/lock
 
 
+def edit_point(viewer, event):
+    """
+    Make the followed point the edit subset as a Pixel click on ``viewer``, of an analysis's map, starts, or the mouse
+    moves over it in Follow/lock, while there is none, as glue-qt empties it when the dataset is selected for the
+    analysis: the click made a new subset.
+    """
+    mode, coord = viewer.session.edit_subset_mode, coordinator(viewer.session.data_collection)
+    if _pixel_tool_on(viewer) and not mode.edit_subset and coord.group in coord.data_collection.subset_groups:
+        mode.edit_subset = [coord.group]
+
+
 def _shown(state):
     """The array axes an Image viewer state displays."""
     return {att.axis for att in (state.x_att, state.y_att) if att is not None}
@@ -1401,13 +1412,14 @@ class QuicklookImageViewer(ImageViewer):
 
     def _edit_point(self, event):
         """
-        Make the panel's point the edit subset as a Pixel click starts, or the mouse moves in Follow/lock, while a
-        dataset is selected in the data collection: glue-qt empties the edit subset then, and the click made a new
-        subset. After glue's "None/Create New", which leaves nothing selected there, the click still makes one.
+        Make the panel's point the edit subset as a Pixel click starts, or the mouse moves in Follow/lock, while there
+        is no edit subset: glue-qt empties it as a dataset is selected or a region deleted, and the click made a new
+        subset that no panel follows. With a dataset selected, any press does: a region drawn then became the edit
+        subset, which the next click replaced.
         """
         session = self.session
         mode, groups = session.edit_subset_mode, session.data_collection.subset_groups
-        if mode.edit_subset or not _pixel_tool_on(self) or not session.application._layer_widget.selected_layers():
+        if mode.edit_subset or not (_pixel_tool_on(self) or session.application._layer_widget.selected_layers()):
             return
         owners = coordinator(session.data_collection)._owners
         point = next((group for group, viewers in owners.items() if self in viewers and group in groups), None)
@@ -2707,8 +2719,6 @@ def _point_curves(viewer):
         follower.curves.append((curve, source, band))
     follower.pixel = pixel
     curves = [curve for curve, *_ in follower.curves]
-    mode = app.session.edit_subset_mode
-    edit = mode.edit_subset
     collection.extend(curves)
     links = [LinkSame(curves[0].id[name], curve.id[name]) for curve in curves[1:] for name in ("Time", "Value")]
     if links:
@@ -2717,7 +2727,6 @@ def _point_curves(viewer):
     plot.state.x_att, plot.state.y_att = curves[0].id["Time"], curves[0].id["Value"]  # before the others join
     for curve in curves[1:]:
         plot.add_data(curve)
-    mode.edit_subset = edit  # glue-qt makes the last subset group the edit subset as data are added
     plot.state.title = "Light curves at the point"
     units = ", ".join(unit for unit in dict.fromkeys(curve.get_component("Value").units for curve in curves) if unit)
 

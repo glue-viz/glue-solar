@@ -23,7 +23,7 @@ from astropy.wcs.wcsapi.wrappers import SlicedLowLevelWCS
 
 from glue_solar import describe
 from glue_solar.glue_patches import _application, refresh_layer_actions
-from glue_solar.quicklook import _show, coordinator
+from glue_solar.quicklook import _show, coordinator, edit_point
 from glue_solar.sources.loaders.iris import (
     _AXIS_NAMES,
     _HPC,
@@ -210,6 +210,8 @@ def view(data_collection, result):
         # glue-qt's default mouse mode empties the edit subset, the Point, at a click with no tool on (#244)
         viewer.toolbar._default_mouse_mode.deactivate()
         viewer.toolbar._default_mouse_mode = None
+        viewer._edit_point = partial(edit_point, viewer)  # as a quicklook's panel's, which Follow/lock calls
+        viewer.figure.canvas.mpl_connect("button_press_event", viewer._edit_point)
         for group in coord._owners:  # the followed Point alone, as on the quicklook's panels
             if group is not coord.group:
                 _show(viewer, group, False)

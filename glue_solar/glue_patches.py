@@ -60,6 +60,7 @@ from glue_qt.app.application import GlueLogger
 from glue_qt.app.layer_tree_widget import LayerAction, UserAction
 from glue_qt.config import LayerActionRegistry
 from glue_qt.config import layer_action as glue_layer_action
+from glue_qt.core.data_collection_model import DataCollectionModel
 from glue_qt.core.fitters import FitSettingsWidget
 from glue_qt.utils import colors
 from glue_qt.viewers.common.data_slice_widget import SliceWidget
@@ -1540,3 +1541,33 @@ def layer_action(label, check, **kwargs):
         return glue_layer_action(label, applies=applies, **kwargs)(run)
 
     return adder
+
+
+_original_on_add_data = DataCollectionModel._on_add_data
+_original_on_add_subset = DataCollectionModel._on_add_subset
+
+
+def on_add_data(self, message):
+    """
+    glue-qt's ``DataCollectionModel._on_add_data``, leaving the data list's selection, and so the edit subset, as it is
+    where there are subset groups: glue-qt empties both as it makes the list anew, then selects the last group, so the
+    click or region after a dataset was added, an analysis's result too, replaced that group's.
+    """
+    if self.data_collection.subset_groups:
+        self.layoutChanged.emit()  # the rows there stay where they are
+    else:
+        _original_on_add_data(self, message)
+
+
+def on_add_subset(self, message):
+    """
+    glue-qt's ``DataCollectionModel._on_add_subset`` for a new group, not for one that takes in a new dataset, nor for a
+    subset without a group, which the data list does not show: glue-qt selected the last group for it.
+    """
+    group = getattr(message.subset, "group", None)
+    if group is not None and message.subset in group.subsets:  # which glue-core fills before it tells of a new group
+        _original_on_add_subset(self, message)
+
+
+DataCollectionModel._on_add_data = on_add_data
+DataCollectionModel._on_add_subset = on_add_subset
