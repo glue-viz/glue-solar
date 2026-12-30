@@ -133,6 +133,19 @@ def _leaves(model):
     return [model[index] for index in range(model.n_submodels)] if model.n_submodels > 1 else [model]
 
 
+def kinds(model):
+    """The kind of each component of ``model`` in words, as a session or a file can keep them (`of_kinds`)."""
+    return [_label(leaf) for leaf in _leaves(model)]
+
+
+def of_kinds(kinds):
+    """The model whose components are of ``kinds`` (`kinds`), its parameters named as there, their values astropy's."""
+    parts = [kind.partition(", degree ") for kind in kinds]
+    return functools.reduce(
+        operator.add, [_KINDS[kind](int(degree)) if degree else _KINDS[kind]() for kind, _, degree in parts]
+    )
+
+
 def _tie(other, factor, offset):
     """
     astropy's tie of a parameter to ``other``, times ``factor`` plus ``offset``: a closure, which dask pickles to its
@@ -681,7 +694,7 @@ def _fit(self, fitter, xlim=None):
     spectrum' take: the layer's rest wavelength and attribute, the viewer's x unit and function, the range, how many
     saturated samples it left out and how many it kept that include saturated DN; the viewer keeps its last IRIS fit of
     each dataset while the dataset lives, of the layer listed last where a dataset and a subset of it are both
-    fitted; and the spectra any fit takes (`glue_solar.sources.fit_maps._Outdated`).
+    fitted; and the spectra any fit takes (`glue_solar.sources.fit_maps._PointFit`).
     """
     layers = [layer for layer in self.viewer.layers if layer.enabled and layer.visible]
     self._fitted = weakref.WeakKeyDictionary({layer: layer.state.profile for layer in layers})

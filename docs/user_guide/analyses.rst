@@ -137,7 +137,7 @@ out, and saturated ones, which are only a lower bound. A spectrum left with fewe
 model has free parameters is not fitted, as with "Fit". A large window takes minutes and several GB
 of memory.
 
-The result, ``<label> fit <rest>``, holds for each line ``i`` its ``velocity_i`` and
+The result, such as ``<label> Moffat fit <rest>``, holds for each line ``i`` its ``velocity_i`` and
 ``fwhm_velocity_i`` in km / s, from the rest wavelength, its ``fwhm_i`` in Angstrom and its
 ``integrated_intensity_i``. Then comes ``quality``: 0 for a good fit, 1 for none (too few samples),
 2 where the fitter did not converge, 3 where a parameter stopped at a bound and 4 where the spectrum
@@ -149,6 +149,15 @@ Three of its maps open side by side, those of the model's first line: ``integrat
 "attribute". Their limits are at 95 %, but a velocity's at 99 %, as some fits of noise are far wider
 and brighter than any line. On a stack, each map keeps to its own scan slider, not to the raster's or
 another map's.
+
+To judge the fits, click any pixel of a panel or a map: a spectrum panel of the window then draws the
+fit of that pixel over its spectrum, each line dashed, as "Fit" does, and its report area lists the
+maps' values there. Both come from the maps, so nothing is fitted again, and follow the point and its
+scan, in DN or DN / s and in any x unit. A pixel with no fit, ``quality`` 1, has no curve, nor has
+the mean spectrum of a region. Of several fits of a window, the last added counts. To compare, press
+"Fit": your new fit shows until the point moves. "Clear" hides the maps' curves in that viewer until
+the next "Fit every spectrum", and removing the dataset takes its curves away. They come back with a
+saved session.
 
 A script of your own that starts glue needs Python's ``if __name__ == "__main__":`` guard, as the
 fits run in processes that import it.
@@ -210,12 +219,12 @@ has its standard deviation, from the fit's covariance, unless a fixed or tied pa
 The report starts with "Not converged", and why, where the fitter gave up: try another range, or
 give starts. The fit is drawn over the spectrum in a darker shade of its color, with each line on
 the background dashed; "Clear" removes them. Once the spectrum changes, as where the point moves, the
-curves go and the report, which stays, says so. A line without a start begins at one of the most
-prominent peaks. These are emission peaks only where each such line's amplitude has a lower bound of
-0 or more, and absorption peaks only where each has an upper bound of 0 or less. Each line then
-starts at its peak among the samples nearer its center than any other line's, so give a blend's
-lines starts or ties. The fit can be made with the x unit in Å or ``km / s``, the starts, bounds and
-separations then in it.
+curves go and the report, which stays, says so, or the fit of "Fit every spectrum" there takes their
+place. A line without a start begins at one of the most prominent peaks. These are emission peaks only
+where each such line's amplitude has a lower bound of 0 or more, and absorption peaks only where each
+has an upper bound of 0 or less. Each line then starts at its peak among the samples nearer its
+center than any other line's, so give a blend's lines starts or ties. The fit can be made with the x
+unit in Å or ``km / s``, the starts, bounds and separations then in it.
 
 **Saving a model.** "Save…" in Settings writes the components and every start, "Fixed", bound and
 tie to a file, and "Open…" reads one back. Its values are in the x unit it was made in.
