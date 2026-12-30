@@ -224,9 +224,10 @@ adds a top axis in km / s while the x unit is a length. Both follow "Set rest wa
 window without one, such as ``2832``, has neither.
 
 **Mean spectrum.** "IRIS: subtract mean spectrum", in a raster window's right-click menu, adds
-``<window> mean spectrum`` and ``<window> minus mean spectrum``. Set the "attribute" of "Point" in the
-spectrum panel to the difference to see the point's spectrum less the mean. As a map's attribute, it
-shows where each wavelength is brighter or fainter than the mean.
+``<window> mean spectrum`` and ``<window> minus mean spectrum``, both in DN / s, so that a longer
+exposure does not look brighter. Set the "attribute" of "Point" in the spectrum panel to the
+difference to see the point's spectrum less the mean. As a map's attribute, it shows where each
+wavelength is brighter or fainter than the mean.
 
 "Save profiles as ECSV…" in the panel's save menu writes the profiles shown to a table (see
 :ref:`Saving the profiles <glue_solar_users_guide_iris_save_profiles>`).

@@ -21,7 +21,6 @@ from glue_solar.glue_patches import _application, layer_action
 from glue_solar.lines import _wavelength, main_lines, rest_wavelength
 from glue_solar.sources import analysis, doppler, red_blue
 from glue_solar.sources.loaders.iris import _RUNNING, _BroadcastComponent, per_second
-from glue_solar.sources.loaders.lazy import at_ceiling
 
 __all__ = ["line_maps_iris", "line_moments", "mean_spectrum_iris", "subtract_mean_spectrum"]
 
@@ -322,22 +321,18 @@ def line_maps_iris(data, data_collection):
     analysis.start(data_collection, text, title, compute, said=lambda maps: _saturated(maps[0]), view=True)
 
 
-def _mean_spectrum(data, cid):
+def _mean_spectrum(data):
     """
-    The mean of the values of ``cid`` over every axis of ``data`` but wavelength, its last, missing and saturated ones
-    (`at_ceiling`) left out, NaN where every one is, summed in float64 a slab of `analysis.SLAB` samples at a time, and
-    how many saturated samples it left out; on any thread.
+    The mean of the values of ``data`` (`analysis.read`) over every axis but wavelength, its last, missing and saturated
+    ones left out, NaN where every one is, summed in float64 a slab at a time, and how many saturated samples it left
+    out; on any thread.
     """
     total, count, saturated = np.zeros(data.shape[-1]), np.zeros(data.shape[-1]), 0
-    steps = max(1, analysis.SLAB // (data.shape[-2] * data.shape[-1]))
-    for scan in np.ndindex(data.shape[:-3]):  # each scan of a stack
-        for start in range(0, data.shape[-3], steps):
-            values = data[cid, (*scan, slice(start, start + steps))]
-            clipped = at_ceiling(values)
-            valid = ~np.isnan(values) & ~clipped
-            total += values.sum((0, 1), dtype=float, where=valid)
-            count += valid.sum((0, 1))
-            saturated += int(clipped.sum())
+    for _, values, _, clipped in analysis.slabs(data, slice(0, data.shape[-1])):
+        valid = ~np.isnan(values) & ~clipped
+        total += values.sum((0, 1), dtype=float, where=valid)
+        count += valid.sum((0, 1))
+        saturated += int(clipped.sum())
     with np.errstate(invalid="ignore"):  # 0 / 0
         return total / count, saturated
 
@@ -352,20 +347,23 @@ def _check_mean(data):
         raise ValueError(f"The mean spectrum of {data.label} is being computed.")
 
 
-def _subtract(data, cid, mean):
-    """Add the components of `subtract_mean_spectrum` to ``data``, given ``mean``, the mean spectrum of ``cid``."""
-    units = data.get_component(cid).units
+def _subtract(data, mean):
+    """Add the components of `subtract_mean_spectrum` to ``data``, given ``mean``, its `_mean_spectrum`."""
+    cid = data.main_components[0]
+    values = data.find_component_id(f"{cid.label} DN / s") or cid  # as `analysis.read`
+    units = data.get_component(values).units
     mean = np.broadcast_to(mean, data.shape)  # a view: one spectrum held
-    difference = cid - data.add_component(_BroadcastComponent(mean, units=units), f"{cid.label} mean spectrum")
+    difference = values - data.add_component(_BroadcastComponent(mean, units=units), f"{cid.label} mean spectrum")
     data.add_component_link(difference, f"{cid.label} minus mean spectrum").units = units
     return difference.get_to_id()
 
 
 def subtract_mean_spectrum(data):
     """
-    Add ``<label> mean spectrum`` to ``data``, an IRIS raster window or a stack of its scans: the mean of its values at
-    each wavelength over every raster step or exposure, slit pixel and scan, missing and saturated samples left out,
-    NaN where every sample is; and ``<label> minus mean spectrum``, the values less it, a glue derived component.
+    Add ``<label> mean spectrum`` to ``data``, an IRIS raster window or a stack of its scans: the mean of its
+    ``<label> DN / s``, where it has one, else of its values, at each wavelength over every raster step or exposure,
+    slit pixel and scan, missing and saturated samples left out, NaN where every sample is; and
+    ``<label> minus mean spectrum``, the same values less it, a glue derived component.
 
     Returns
     -------
@@ -379,8 +377,7 @@ def subtract_mean_spectrum(data):
         being computed.
     """
     _check_mean(data)
-    cid = data.main_components[0]
-    return _subtract(data, cid, _mean_spectrum(data, cid)[0])
+    return _subtract(data, _mean_spectrum(data)[0])
 
 
 def _left_out(data, mean):
@@ -397,7 +394,7 @@ def _left_out(data, mean):
     single=True,
     data=True,
     check=_check_mean,
-    tooltip="Add this raster window's values less its mean spectrum over every pixel and scan",
+    tooltip="Add this raster window's DN / s less its mean spectrum over every pixel and scan",
 )
 @messagebox_on_error("Could not subtract the mean spectrum")
 def mean_spectrum_iris(data, data_collection):
@@ -405,7 +402,6 @@ def mean_spectrum_iris(data, data_collection):
     Add the `subtract_mean_spectrum` components to ``data``, the mean computed in the background.
     """
     _check_mean(data)
-    cid = data.main_components[0]
     text, title = f"Computing the mean spectrum of {data.label}…", "Could not subtract the mean spectrum"
-    said, add = partial(_left_out, data), lambda mean: _subtract(data, cid, mean[0])  # on the main thread
-    analysis.start(data_collection, text, title, _mean_spectrum, data, cid, said=said, add=add)
+    said, add = partial(_left_out, data), lambda mean: _subtract(data, mean[0])  # on the main thread
+    analysis.start(data_collection, text, title, _mean_spectrum, data, said=said, add=add)

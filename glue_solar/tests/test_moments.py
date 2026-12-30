@@ -649,14 +649,17 @@ def test_a_pixel_profile_less_the_mean_spectrum_is_its_spectrum_less_numpys_nanm
 ):
     """
     On a raster window or a stack of 3860258481's three scans, both lazy, or 4000005156's full Si IV 1403, three steps
-    a slab: a Pixel subset's Profile of ``<label> minus mean spectrum`` is the pixel's spectrum less numpy's nanmean
-    over every step, slit pixel and scan, within 1e-6, saturated samples, 16182 DN, left out as missing ones, and
-    counted in the status bar; the mean is computed on glue-qt's worker, as in glue's terminal.
+    a slab: a Pixel subset's Profile of ``<label> minus mean spectrum`` is the pixel's spectrum in DN / s less numpy's
+    nanmean over every step, slit pixel and scan, within 1e-6, saturated samples, 16182 DN, left out as missing ones,
+    and counted in the status bar, so that a longer exposure is not brighter; the mean is computed on glue-qt's worker,
+    as in glue's terminal.
     """
     if which == "window":
         path = request.getfixturevalue("scan_path")
         with fits.open(path, mode="update", do_not_scale_image_data=True) as hdulist:
             hdulist[5].data[0, :2, 4] = 32760  # Si IV 1403's raw int16 at the Level 2 ceiling, 16182 DN
+            exposure = hdulist[-2].header["EXPTIMEF"]
+            hdulist[-2].data[0, exposure] *= 4
         [data] = raster_data([path], ["Si IV 1403"])
     elif which == "stack":
         [data] = raster_data(request.getfixturevalue("stack_paths"), ["Si IV 1403"], stack=True)
@@ -665,9 +668,10 @@ def test_a_pixel_profile_less_the_mean_spectrum_is_its_spectrum_less_numpys_nanm
         [data] = raster_data([request.getfixturevalue("irispy_data")(name)])
     monkeypatch.setattr(analysis, "SLAB", 3 * data.shape[-2] * data.shape[-1])
     cid = data.main_components[0]
-    values = np.asarray(data[cid], dtype=float)
-    assert (values >= 16182).any() == (which == "window")
-    nanmean = np.nanmean(np.where(values >= 16182, np.nan, values), axis=tuple(range(data.ndim - 1)))
+    saturated, seconds = data[cid] >= 16182, np.asarray(data["Exposure time"], dtype=np.float32)
+    assert saturated.any() == (which == "window")
+    rates = np.asarray(data[cid], dtype=float) / np.where(seconds > 0, seconds, np.nan)
+    nanmean = np.nanmean(np.where(saturated, np.nan, rates), axis=tuple(range(data.ndim - 1)))
     collection, tree = app.data_collection, app._layer_widget
     collection.append(data)
     tree.ui.layerTree.set_selected_layers([data])
@@ -678,7 +682,7 @@ def test_a_pixel_profile_less_the_mean_spectrum_is_its_spectrum_less_numpys_nanm
     said = f"{data.label}: 2 saturated samples are left out of the mean spectrum" if which == "window" else ""
     assert app.statusBar().currentMessage() == said
     mean, difference = data.id[f"{cid.label} mean spectrum"], data.id[f"{cid.label} minus mean spectrum"]
-    assert [data.get_component(c).units for c in (cid, mean, difference)] == [data.get_component(cid).units] * 3
+    assert [data.get_component(c).units for c in (mean, difference)] == ["DN / s"] * 2
     assert not any(data.get_component(mean).data.strides[:-1])  # one spectrum held
     # a Pixel click on the map of the scan shown, and the Profile of its subset
     image = app.new_data_viewer(ImageViewer, data=data)
@@ -693,9 +697,9 @@ def test_a_pixel_profile_less_the_mean_spectrum_is_its_spectrum_less_numpys_nanm
     [layer] = [layer for layer in profile.state.layers if layer.layer is point.subsets[0]]
     layer.attribute = difference
     _, values = layer.profile
-    spectrum = np.asarray(data[cid][index], dtype=float)
+    spectrum = rates[index]
     assert np.isnan(spectrum).any()  # missing samples stay missing
-    np.testing.assert_allclose(values, spectrum - nanmean, rtol=0, atol=1e-6)
+    np.testing.assert_allclose(values, spectrum - nanmean, rtol=1e-6, atol=1e-6)  # DN / s are float32
 
 
 def test_subtracting_the_mean_spectrum_refuses_other_data_and_a_second_run(
