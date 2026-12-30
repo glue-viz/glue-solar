@@ -1086,19 +1086,19 @@ class Coordinator(HubListener):
             offset = times[int(getattr(state.slices[axis], "center", state.slices[axis]))] - when
         if abs(offset) <= margin:
             return ("match", offset)
+        inside = self._outside[0] is None  # the click, for which the slit was somewhere
         # the slit is there at the point's time, not at that of another image that leads
         raster = describe.same_file(master, getattr(self.point, "reference_data", None))
-        inside = not self.outside_raster(viewer)
         clicked = raster and inside and self.on_frame_clicked(viewer) and not np.isnat(offset)
         return ("clicked" if clicked else "no match", offset)
 
     def on_frame_clicked(self, viewer):
         """Whether ``viewer`` shows the slit-jaw frame whose click set the point, which stays whatever its time."""
-        sji, clicked, on, frame = self._kept
-        if on is not viewer or getattr(self.group, "subset_state", None) is not clicked:
+        sji, clicked, _, frame = self._kept
+        if viewer.state.reference_data is not sji or getattr(self.group, "subset_state", None) is not clicked:
             return False
         axis = describe.time_axis(sji) or 0
-        return viewer.state.reference_data is sji and [*viewer.state.slices][axis : axis + 1] == [frame]
+        return [*viewer.state.slices][axis : axis + 1] == [frame]
 
     def _dkist_raster(self, imager):
         """The DKIST raster of ``imager``'s pair shown: the point's, else the time master, else the first."""

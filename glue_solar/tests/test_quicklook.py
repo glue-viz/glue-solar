@@ -5132,6 +5132,7 @@ def test_a_click_on_a_slit_jaw_image_does_not_gray_it(bare_app, qtbot, tmp_path,
     _, sji = sit_and_stare(irispy_test_files)
     viewers = quicklook(bare_app, [raster, sji])
     [sji_viewer] = viewers["sji"]
+    second = bare_app.new_data_viewer(ImageViewer, data=sji)  # another of the image, whose frame follows the first's
     gray, times = sji_viewer.toolbar.tools["solar:frame_time"]._gray, raster[raster.id["Time"]][:, 0, 0]
     step = next(step for step, when in enumerate(times) if step > 10 and nearest_frame(sji, when) is None)
     select_point(viewers["map"], step, 25)  # no frame near its time: grayed
@@ -5142,8 +5143,16 @@ def test_a_click_on_a_slit_jaw_image_does_not_gray_it(bare_app, qtbot, tmp_path,
     qtbot.waitUntil(lambda: viewers["spectrogram"].state.slices[0] == step)
     frame = sji_viewer.state.slices[0]
     offset = (sji[sji.id["Time"]][frame, 0, 0] - times[step]) / np.timedelta64(1, "s")
-    assert f"slit here {abs(offset):.1f} s {'later' if offset < 0 else 'earlier'}" in readout(sji_viewer)
+    slit_here = f"slit here {abs(offset):.1f} s {'later' if offset < 0 else 'earlier'}"
+    assert slit_here in readout(sji_viewer)
     assert not gray.get_visible()
+    assert second.state.slices[0] == frame
+    assert slit_here in readout(second)
+    assert not second.toolbar.tools["solar:frame_time"]._gray.get_visible()
+    # a click outside the raster leaves the point, where the slit was not as it was clicked
+    select_point(sji_viewer, *np.round(past(raster, sji, (0, slit), (20, slit), frame)))
+    qtbot.waitUntil(lambda: "outside raster FOV" in readout(sji_viewer))
+    assert all("slit here" not in readout(viewer) for viewer in (sji_viewer, second))
     slide(sji_viewer, 0, sji.shape[0] - 1)  # another frame, not clicked
     qtbot.waitUntil(gray.get_visible)
 
