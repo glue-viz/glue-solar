@@ -2631,17 +2631,23 @@ def _cut_profile(app, label, cut, x_att, title):
     return profile
 
 
+def _rate(source):
+    """The component of ``source`` a light curve reads: its DN / s, as the exposure time can change, else its values."""
+    cid = source.main_components[0]
+    return source.find_component_id(f"{cid.label} DN / s") or cid
+
+
 def _curve(source, raster, pixel, band):
     """
-    The times and values of ``source`` at ``pixel`` of ``raster`` (wavelength aside): a raster window's along its
-    first axis, the mean, NaN left out, over the wavelength pixels ``band``, as a cut's Profile (#183); a slit-jaw
+    The times and values (`_rate`) of ``source`` at ``pixel`` of ``raster`` (wavelength aside): a raster window's along
+    its first axis, the mean, NaN left out, over the wavelength pixels ``band``, as a cut's Profile (#183); a slit-jaw
     image's at the raster pixel's place in each frame at the nearest exposure or scan, NaN past half a cadence or
     off the frame.
     """
-    main = source.main_components[0]
+    cid = _rate(source)
     if describe.role(source) == "raster":
         view = (slice(None), *pixel[1:])
-        values = compute_statistic("mean", source[main, (*view, band)], axis=-1)
+        values = compute_statistic("mean", source[cid, (*view, band)], axis=-1)
         return source[source.id["Time"], (*view, band.start)], values
     frames = np.arange(source.shape[0])
     times, lead, match = describe.times(source, None), list(pixel), True
@@ -2653,7 +2659,7 @@ def _curve(source, raster, pixel, band):
     x, y = (np.round(xy) for xy in describe.frame_pixels(source, [frames, 0, 0], lon, lat))
     inside = match & (0 <= y) & (y < source.shape[1]) & (0 <= x) & (x < source.shape[2])  # NaN never is
     values = np.full(frames.shape, np.nan)
-    values[inside] = source[main, (frames[inside], y[inside].astype(int), x[inside].astype(int))]
+    values[inside] = source[cid, (frames[inside], y[inside].astype(int), x[inside].astype(int))]
     return times, values
 
 
@@ -2668,6 +2674,7 @@ class _PointCurves(QObject):
     def __init__(self, coordinator, group, raster):
         super().__init__()
         self.coordinator, self.group, self.raster = coordinator, group, raster
+        self.plot = self.fitted = None  # their Scatter viewer while open, and the y range `fit` gave it
         self.curves, self.shown = [], None  # (curve, its dataset, its wavelength pixels), and the `point` they show
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
@@ -2695,6 +2702,26 @@ class _PointCurves(QObject):
         for curve, source, band in self.curves:
             times, values = _curve(source, self.raster, pixel, band)
             curve.update_components({curve.id["Time"]: times, curve.id["Value"]: values})
+        if self.plot is not None and (self.plot.state.y_min, self.plot.state.y_max) == self.fitted:  # not zoomed since
+            self.fit()
+
+    def fit(self):
+        """Fit the plot's y range to every curve shown, with glue's margin; glue's own fits the first alone."""
+        state = self.plot.state
+        curves = [layer.layer for layer in self.plot.layers if layer.enabled and layer.visible]
+        ends = [
+            curve.compute_statistic(end, state.y_att, positive=state.y_log)
+            for curve in curves
+            if isinstance(curve, Data)
+            for end in ("minimum", "maximum")
+        ]
+        ends = [end for end in ends if np.isfinite(end)]  # a curve can be NaN alone
+        if ends:
+            low, high = min(ends), max(ends)
+            margin = 0 if state.y_log else 0.04 * (high - low) or 1
+            with delay_callback(state, "y_min", "y_max"):
+                state.y_min, state.y_max = low - margin, high + margin
+        self.fitted = state.y_min, state.y_max
 
 
 def _curve_pixel(group, raster):
@@ -2760,9 +2787,14 @@ def _point_curves(viewer):
             label = f"{source.label} light curve {at}"
         else:
             band, label = None, f"{source.label} light curve"
+            if describe.is_sit_and_stare(raster):
+                label += " under the slit"  # whose shadow covers the point in every frame
         times, values = _curve(source, raster, pixel, band)
         curve = Data(label=label, Time=times, Value=values)
-        curve.get_component("Value").units = source.get_component(source.main_components[0]).units
+        rate = _rate(source)  # by its name, as a session opened again has lost its unit
+        curve.get_component("Value").units = (
+            "DN / s" if rate.label.endswith(" DN / s") else source.get_component(rate).units
+        )
         curve.meta = {name: source.meta[name] for name in ("OBSID", "STARTOBS")}
         curve.style.color = to_hex(f"C{i % 10}")  # glue gives every dataset the same gray
         follower.curves.append((curve, source, band))
@@ -2790,9 +2822,24 @@ def _point_curves(viewer):
             layer.markers_visible, layer.line_visible = False, True
     for group in coord._owners:
         _show(plot, group, False)  # the quicklooks' points, which move at every click (`_show_point`)
+    follower.plot = plot
+    plot.window_closed.connect(partial(setattr, follower, "plot", None))
+    follower.fit()
+    plot.toolbar.actions["mpl:home"].triggered.connect(lambda *_: follower.fit())
+    plot.state.add_callback("y_log", lambda *_: follower.fit())  # after glue's own, to the first curve
+    plot.get_handles_legend = partial(_named_once, plot)
+    plot.state.legend.fontsize = 7
+    plot.state.legend.visible = True
     coord.add_listener(follower._synced)  # which keeps it
     coord._timer.start()  # the time master's exposure, at once
     return plot
+
+
+def _named_once(plot):
+    """glue's legend entries of ``plot``, each name once: it lists a subset, such as the exposure's, once a dataset."""
+    handles, labels, handlers = type(plot).get_handles_legend(plot)
+    named = dict(zip(labels, handles))
+    return list(named.values()), list(named), handlers
 
 
 # the raster panels' lines, the last on top: the point's thin, in the color of glue's crosshair, the others as a

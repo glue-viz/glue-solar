@@ -645,8 +645,7 @@ def test_the_quicklook_axes_give_their_units(bare_app, qtbot, irispy_test_files)
     menu_action(viewers["map"], POINT_CURVES).trigger()
     plot = bare_app.viewers[-1][-1]
     qtbot.waitUntil(lambda: bool(markers(bare_app)))  # glue labels the plot again as the exposure's subset joins
-    units = ", ".join(data.get_component(data.main_components[0]).units for data in (raster, sji))
-    assert (plot.state.x_axislabel, plot.state.y_axislabel) == ("Time", units)
+    assert (plot.state.x_axislabel, plot.state.y_axislabel) == ("Time", "DN / s")
 
 
 def test_the_quicklook_panels_status_lines_are_short(bare_app, irispy_test_files):
@@ -1240,16 +1239,21 @@ def test_a_row_and_a_column_follow_the_point_and_the_band(bare_app, qtbot, monke
 POINT_CURVES = "Light curves at the point"
 
 
+def rate(data):
+    """The component of ``data`` in DN / s."""
+    return data.id[f"{data.main_components[0].label} DN / s"]
+
+
 def expected_sji_curve(raster, sji, slit, step=None):
     """
-    The slit-jaw image's light curve at slit pixel ``slit`` of a sit-and-stare raster, or also at step ``step`` of a
-    stack or a scanning raster, frame by frame from both datasets' own coordinates: at the exposure, or the stack's
-    scan at that step, nearest each frame's time, NaN past half the raster's cadence, or at a scanning raster's one
-    place in every frame; NaN off the frame.
+    The slit-jaw image's light curve, in DN / s, at slit pixel ``slit`` of a sit-and-stare raster, or also at step
+    ``step`` of a stack or a scanning raster, frame by frame from both datasets' own coordinates: at the exposure, or
+    the stack's scan at that step, nearest each frame's time, NaN past half the raster's cadence, or at a scanning
+    raster's one place in every frame; NaN off the frame.
     """
     times, frames = raster[raster.id["Time"]], sji[sji.id["Time"]][:, 0, 0]
     times = times[:, step, 0, 0] if raster.ndim == 4 else times[:, 0, 0]
-    values = sji[sji.main_components[0]]
+    values = sji[rate(sji)]
     expected = np.full(len(frames), np.nan)
     for frame, when in enumerate(frames):
         exposure = 0
@@ -1292,7 +1296,7 @@ def test_light_curves_at_the_point(bare_app, qtbot, tmp_path, irispy_test_files)
     wavelength = mg_ii[mg_ii.world_component_ids[-1], (0, 0, k)] * u.Unit(mg_ii.coords.world_axis_units[0])
     assert [curve.label for curve in curves][1:] == [
         f"{mg_ii.label} light curve {wavelength.to_value(u.AA):.2f}",
-        f"{sji.label} light curve",
+        f"{sji.label} light curve under the slit",  # a sit-and-stare's, whose slit's shadow covers the point
     ]
     assert curves[0].label.startswith(f"{c_ii.label} light curve ")  # nearest its TWAVE
     assert all(layer.line_visible and not layer.markers_visible for layer in layers)
@@ -1306,7 +1310,7 @@ def test_light_curves_at_the_point(bare_app, qtbot, tmp_path, irispy_test_files)
         for i, data, index in ((0, c_ii, c_ii_core), (1, mg_ii, k)):
             view = (slice(None), slit, index)
             if i in which:
-                np.testing.assert_array_equal(curves[i][curves[i].id["Value"]], data[data.main_components[0], view])
+                np.testing.assert_array_equal(curves[i][curves[i].id["Value"]], data[rate(data), view])
                 np.testing.assert_array_equal(curves[i][curves[i].id["Time"]], data[data.id["Time"], view])
         if 2 in which:
             np.testing.assert_array_equal(curves[2][curves[2].id["Value"]], expected_sji_curve(mg_ii, sji, slit))
@@ -1315,11 +1319,24 @@ def test_light_curves_at_the_point(bare_app, qtbot, tmp_path, irispy_test_files)
     _, slit, _ = expected_start(mg_ii)
     check(slit)
     assert np.isfinite(curves[2][curves[2].id["Value"]]).any()
+    assert plot.state.y_axislabel == "DN / s"
+
+    def fitted():
+        """Whether the plot's y range is that of the three curves, with glue's margin."""
+        values = np.concatenate([curve[curve.id["Value"]] for curve in curves])
+        low, high = np.nanmin(values), np.nanmax(values)
+        margin = 0.04 * (high - low)
+        return (plot.state.y_min, plot.state.y_max) == pytest.approx((low - margin, high + margin))
+
+    assert fitted()
     # the time master's exposure marks every curve
     spectrogram.state.slices = (7, *spectrogram.state.slices[1:])
     qtbot.waitUntil(lambda: marks(bare_app, mg_ii, 7))
     [marker] = markers(bare_app)
     assert marker.subset_state.att is curves[0].id["Time"]
+    # each curve named once in a legend, and the exposure, which glue lists for each curve
+    names = [text.get_text() for text in plot.axes.get_legend().get_texts()]
+    assert names == [*(curve.label for curve in curves), MARK]
     for curve in curves[:2]:
         np.testing.assert_array_equal(np.flatnonzero(next(s for s in marker.subsets if s.data is curve).to_mask()), [7])
     # another exposure leaves them, another slit position moves them, a moment later
@@ -1331,6 +1348,21 @@ def test_light_curves_at_the_point(bare_app, qtbot, tmp_path, irispy_test_files)
     select_point(raster_map, 5, 10)
     qtbot.waitUntil(lambda: check(10))
     assert Counter(map(id, changes.changed)) == Counter(map(id, curves))  # once each
+    assert fitted()  # again
+    plot.state.y_max = 5  # a zoom stays as the point moves, until Home
+    select_point(raster_map, 5, 12)
+    qtbot.waitUntil(lambda: check(12))
+    assert plot.state.y_max == 5
+    plot.toolbar.actions["mpl:home"].trigger()
+    assert fitted()
+    plot.state.y_log = True  # glue fits the first curve's range alone
+    values = np.concatenate([curve[curve.id["Value"]] for curve in curves])
+    assert (plot.state.y_min, plot.state.y_max) == (np.nanmin(values[values > 0]), np.nanmax(values))
+    plot.state.y_log = False
+    assert fitted()
+    select_point(raster_map, 5, 10)
+    qtbot.waitUntil(lambda: check(10))
+    assert fitted()
     # ECSV keeps their times and values
     assert export_ecsv in [
         exporter.function for exporter in data_exporter.members if exporter.label == "ECSV (with Time)"
@@ -1358,7 +1390,7 @@ def test_light_curves_at_the_point(bare_app, qtbot, tmp_path, irispy_test_files)
     menu_action(raster_map, POINT_CURVES).trigger()
     [_, band, _] = [layer.layer for layer in bare_app.viewers[-1][-1].state.layers if isinstance(layer.layer, Data)]
     view = (slice(None), 11, slice(k - 2, k + 3))
-    expected = np.nanmean(mg_ii[mg_ii.main_components[0], view], axis=-1)
+    expected = np.nanmean(mg_ii[rate(mg_ii), view], axis=-1)
     np.testing.assert_allclose(band[band.id["Value"]], expected, rtol=1e-6)  # glue's mean in float64
     wavelengths = mg_ii[mg_ii.world_component_ids[-1], (0, 0, view[-1])] * u.Unit(mg_ii.coords.world_axis_units[0])
     low, high = wavelengths[[0, -1]].to_value(u.AA)
@@ -1380,7 +1412,7 @@ def test_light_curves_at_a_stack_point(bare_app, qtbot, monkeypatch, scans):
 
     def check(step, slit):
         view = (slice(None), step, slit, expected_start(stack)[-1])
-        np.testing.assert_array_equal(curve[curve.id["Value"]], stack[stack.main_components[0], view])
+        np.testing.assert_array_equal(curve[curve.id["Value"]], stack[rate(stack), view])
         np.testing.assert_array_equal(curve[curve.id["Time"]], stack[stack.id["Time"], view])
 
     _, step, slit, _ = expected_start(stack)
@@ -1391,6 +1423,30 @@ def test_light_curves_at_a_stack_point(bare_app, qtbot, monkeypatch, scans):
     menu_action(raster_map, "Clear point").trigger()
     menu_action(raster_map, POINT_CURVES).trigger()
     assert shown == ["Could not add the light curves\nSelect a point on a raster first."]
+
+
+def test_a_light_curve_of_nan_alone_leaves_the_others_their_range(bare_app, irispy_test_files):
+    raster, sji = sit_and_stare(irispy_test_files)
+    quicklook(bare_app, [raster, sji])
+    sji.coords.pointing_offset = (0, 1000)  # the point off every frame
+    menu_action(bare_app.viewers[-1][0], POINT_CURVES).trigger()
+    plot = bare_app.viewers[-1][-1]
+    window, off = [layer.layer for layer in plot.state.layers if isinstance(layer.layer, Data)]
+    assert np.isnan(off[off.id["Value"]]).all()
+    values = window[window.id["Value"]]
+    assert plot.state.y_min < np.nanmin(values) < np.nanmax(values) < plot.state.y_max
+    bare_app.data_collection.remove(window)  # and alone
+    plot.toolbar.actions["mpl:home"].trigger()
+
+
+def test_light_curves_in_a_session_opened_again_are_in_dn_per_second(
+    bare_app, qtbot, monkeypatch, tmp_path, irispy_test_files
+):
+    quicklook(bare_app, sit_and_stare(irispy_test_files))
+    bare_app.save_session(str(tmp_path / "session.glu"))
+    restored = restore(qtbot, monkeypatch, tmp_path / "session.glu")
+    menu_action(restored.viewers[-1][0], POINT_CURVES).trigger()
+    assert restored.viewers[-1][-1].state.y_axislabel == "DN / s"
 
 
 @pytest.mark.remote_data
