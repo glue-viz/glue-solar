@@ -90,6 +90,24 @@ class _TabularWCS(_HeldWCS):
         """
         return self._lock
 
+    def all_pix2world(self, *args, **kwargs):
+        """
+        astropy's, NaN on the table's axes at a pixel with a NaN on any of them, as astropy 8.0 gave: astropy 8.1's
+        wcslib looks one up in the table, which crashes on x86-64 (astropy#20919).
+        """
+        *pixels, origin = args
+        if len(pixels) == 1:  # one array of every axis, as nothing here calls it
+            return super().all_pix2world(*args, **kwargs)
+        with self._held():
+            (table,) = self.wcs.tab
+            off = np.any(np.broadcast_arrays(*(np.isnan(pixels[axis]) for axis in table.map)), axis=0)
+            if not off.any():
+                return super().all_pix2world(*args, **kwargs)
+            for axis in table.map:
+                pixels[axis] = np.where(off, 0, pixels[axis])
+            world = super().all_pix2world(*pixels, origin, **kwargs)
+        return [np.where(off, np.nan, values) if axis in table.map else values for axis, values in enumerate(world)]
+
     @cached_property
     def axis_correlation_matrix(self):
         with self._held():

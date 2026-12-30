@@ -170,8 +170,6 @@ def _fit_maps(data, model, crop, unit, per_second, rest, progress):
 
     from astropy.modeling.fitting import TRFLSQFitter, parallel_fit_dask
 
-    from glue_solar.fitters import _jacobian
-
     wavelengths = describe.wavelengths(data)[0][crop]
     # processes, as the fits on threads hold the GIL, slower than on one; one pool a run, as one takes 1.4 s to start;
     # a chunk a task, as dask's default of six a task leaves all but a sixth of a call's chunks' processes idle
@@ -198,7 +196,7 @@ def _fit_maps(data, model, crop, unit, per_second, rest, progress):
                 # irispy's errors and quality, its bounds active included; all of it, a C II window took 6.5 GB
                 fit_info=("param_cov", "success", "active_mask"),
                 scheduler=scheduler,
-                fitter_kwargs={"filter_non_finite": True, **_jacobian(model)},
+                fitter_kwargs={"filter_non_finite": True},
             )
             parts = maps_from_fit(fitted, cube, fitter=fitter, rest_wavelength=rest * u.AA, residual=False)
             for name, part in parts.items():

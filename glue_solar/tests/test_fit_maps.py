@@ -407,8 +407,6 @@ def test_c_ii_built_in_settings_fits_one_spectrum_then_the_window(app, qtbot, mo
     maps = run(app, qtbot, tools)
     [call] = calls
     assert {name for name, tie in call["model"].tied.items() if tie} == {"mean_1", "mean_2"}
-    tied = {"filter_non_finite": True, "estimate_jacobian": True, "epsilon": 1e-12, "maxiter": 1}  # #291's Jacobian
-    assert call["fitter_kwargs"] == tied
     assert {f"velocity_{line}" for line in (0, 1, 2)} <= {cid.label for cid in maps.main_components}
     fits = np.isfinite(maps["mean_0"])
     assert fits.any()

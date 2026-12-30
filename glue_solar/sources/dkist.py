@@ -955,7 +955,7 @@ def _mosaic_image(tiles, at):
     fitted = []
     for image, tile_wcs in zip(images, sliced):
         y, x = (grid.ravel() for grid in np.mgrid[0 : image.shape[0] - 1 : 3j, 0 : image.shape[1] - 1 : 3j])
-        fitted.append(fit_wcs_from_points((x, y), tile_wcs.pixel_to_world(x, y), projection=wcs))
+        fitted.append(fit_wcs_from_points((x, y), tile_wcs.pixel_to_world(x, y), origin=0, projection=wcs))
     values = np.zeros(shape, np.float32)
     reproject_and_coadd(
         list(zip(images, fitted)),

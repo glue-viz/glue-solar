@@ -63,7 +63,6 @@ ALLOWED = {
     "glue_solar.sources.dkist_actions:glue_solar.sources.dkist:_time_axes",
     "glue_solar.sources.dkist_actions:glue_solar.sources.dkist:_transfer",
     "glue_solar.sources.fit_maps:glue_solar.fitters:_LINES",
-    "glue_solar.sources.fit_maps:glue_solar.fitters:_jacobian",
     "glue_solar.sources.fit_maps:glue_solar.fitters:_leaves",
     "glue_solar.sources.fit_maps:glue_solar.fitters:_tie",
     "glue_solar.sources.fit_maps:glue_solar.glue_patches:_application",
