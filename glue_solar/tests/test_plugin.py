@@ -712,7 +712,7 @@ def test_readout_gives_every_wavelength_in_angstrom_and_the_time_once(app, tmp_p
         assert [part for part in parts if "km / s" not in part] == texts
 
 
-def test_cursor_readout_shows_position_and_value(app, irispy_test_files):
+def test_cursor_readout_shows_position_and_value(app, qtbot, irispy_test_files):
     if hasattr(ImageViewer, "cursor_status"):
         pytest.skip("this glue-qt shows the position under the mouse itself")
     sji = find_irispy_test_file(irispy_test_files, "iris_l2_20210905_001833_3620258102_SJI_1400_t000.fits")
@@ -739,6 +739,12 @@ def test_cursor_readout_shows_position_and_value(app, irispy_test_files):
     viewer.state.slices = (5, 0, 0)
     assert tool.describe(10, 20).endswith(f"| {name} = {float(sji[viewer.layers[0].state.attribute, (5, 20, 10)]):.6g}")
     assert tool.describe(-3, 20) == viewer.axes.format_coord(-3, 20)  # outside the image: position only
+    status = viewer.statusBar().currentMessage
+    qtbot.waitUntil(lambda: status() == tool.describe(event.xdata, event.ydata) != message)  # under the still mouse
+    viewer.set_status("another tool's")
+    viewer.state.slices = (6, 0, 0)
+    qtbot.wait(150)
+    assert viewer.statusBar().currentMessage() == "another tool's"
 
     viewer.toolbar.active_tool = "image:point_selection"
     pixel, button = viewer.toolbar.active_tool, viewer.toolbar.actions["solar:cursor_readout"]
@@ -970,12 +976,12 @@ def test_hide_axes(app, qtbot, monkeypatch, irispy_test_files):
             assert (placed[viewer.axes] > 0) == viewer.state.show_axes  # no tick placement in a draw without axes
         assert len(margins(shown)) > 1  # ticks and labels
         assert len(margins(hidden)) == 1  # the background only
-        # the mouse-over readout stays in world coordinates, placing the ticks once after the step to format them
+        # the mouse-over readout stays in world coordinates, placing no ticks, which froze a DKIST map at every step
         placed.clear()
         assert hidden.axes.format_coord(10, 20) == shown.axes.format_coord(10, 20)
         assert hidden.axes.format_coord(11, 21) == shown.axes.format_coord(11, 21)
         assert '" (world) · ' in shown.axes.format_coord(10, 20)  # arcsec, then the frame's time
-        assert placed[hidden.axes] == 3  # longitude, latitude and the hidden time
+        assert not placed
 
     # the button repaints the viewer and leaves its mouse mode on, which glue-qt ends for a plain button
     hidden.toolbar.active_tool = "image:point_selection"
@@ -1001,6 +1007,29 @@ def test_hide_axes(app, qtbot, monkeypatch, irispy_test_files):
         viewer.state.x_min, viewer.state.x_max, viewer.state.y_min, viewer.state.y_max = 10, 11, 20, 21
         viewer.figure.canvas.draw()
     assert hidden.axes.format_coord(10.3, 20.7) == shown.axes.format_coord(10.3, 20.7) == full  # whatever the zoom
+
+
+def test_the_readout_places_hidden_ticks_once_for_what_wcsaxes_formats(app, monkeypatch, sns):
+    wcs = WCS(naxis=3)
+    wcs.wcs.ctype = "RA---TAN", "DEC--TAN", "STOKES"
+    wcs.wcs.cdelt = 0.01, 0.01, 1
+    _, raster = sns
+    data = [Data(label="stars", flux=np.zeros((3, 40, 50)), coords=wcs), raster]
+    app.data_collection.extend(data)
+    stars, exposures = viewers = [app.new_data_viewer(ImageViewer, data=each) for each in data]
+    exposures.state.x_att = raster.pixel_component_ids[0]
+    for viewer in viewers:
+        viewer.state.show_axes = False
+        viewer.figure.canvas.draw()
+    exposures.axes._set_cursor_prefs(SimpleNamespace(key="w"))  # to the overlay of the exposures' numbers
+    placed, place = [], WCSAxes._update_tick_and_label_positions
+    monkeypatch.setattr(WCSAxes, "_update_tick_and_label_positions", lambda axes: placed.append(axes) or place(axes))
+    stars.state.slices = (1, 0, 0)
+    exposures.state.slices = (0, 0, 5)
+    for viewer, text in ((stars, r"0h00m\d\ds 0°\d\d' \(world\)"), (exposures, r"5 20 \(world, overlay 1\) · .*")):
+        for _ in range(2):
+            assert re.fullmatch(text, viewer.axes.format_coord(5, 20))
+    assert placed == [viewer.axes for viewer in viewers]
 
 
 def test_sessions_keep_each_viewers_axes(app, qtbot, monkeypatch, tmp_path):

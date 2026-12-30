@@ -186,12 +186,13 @@ def _hovered(state, x, y):
     )
 
 
-def _world_position(axes, x, y, keep, data):
+def _world_position(axes, x, y, keep, data, place_ticks):
     """
     WCSAxes' world readout at ``x, y`` of ``data``, longitude then latitude first on every viewer, where it takes the
     dataset's order, those in arcsec by name and to 0.01", and a wavelength to 0.001 Å, where it gives its ticks' unit
     and precision; without the time that `FrameTimeTool` gives in UTC, and with the Doppler velocity from the rest
-    wavelength (#264). ``keep``, a coordinate of ``axes``, leaves the other angles out.
+    wavelength (#264). ``keep``, a coordinate of ``axes``, leaves the other angles out. ``place_ticks`` is called only
+    for a coordinate that WCSAxes formats, as on a DKIST map with its axes hidden they take half a second a step.
     """
     world = axes.coords[0].transform.transform(np.array([[x, y]]))[0]
     wavelength, time = (axes.coords[kind] if kind in axes.coords else None for kind in ("em.wl", "time"))
@@ -213,6 +214,7 @@ def _world_position(axes, x, y, keep, data):
         elif coord is wavelength or coord.get_format_unit() == u.AA:
             texts.append(_world_text(value))
         else:
+            place_ticks()
             texts.append(coord.format_coord(world[coord.coord_index], format="ascii"))
     return " ".join(texts) + " (world)" + velocity
 
@@ -408,12 +410,7 @@ class FrameTimeTool(Tool, HubListener):
 
     def _readout(self, x, y):
         """The mouse-over readout at ``x, y`` of the displayed axes (see the class)."""
-        axes = self.viewer.axes
-        placed = (axes.coords, axes.viewLim.bounds, axes.bbox.bounds)
-        if placed != self._placed:  # WCSAxes formats as its last ticks, unplaced on hidden axes or after a reset (#90)
-            axes._update_tick_and_label_positions()
-            self._placed = placed
-        text, state = self._format_coord(x, y), self.viewer.state
+        axes, state, text = self.viewer.axes, self.viewer.state, self._format_coord(x, y)
         data = state.reference_data
         if data is None or state.x_att is None or state.y_att is None:
             return text
@@ -422,9 +419,12 @@ class FrameTimeTool(Tool, HubListener):
             keep = None
             if 0 in shown and _sit_and_stare_raster(data):  # the coordinate beside the exposures, as for the ticks
                 keep = axes.coords[_beside_exposures(data, max(shown))]
-            text = _world_position(axes, x, y, keep, data)
+            text = _world_position(axes, x, y, keep, data, self._place_ticks)
         elif text.endswith(" (pixel)"):  # which WCSAxes gives to 13 decimals
             text = f"{x:.1f} {y:.1f} (pixel)"
+        elif text:  # an overlay's
+            self._place_ticks()
+            text = self._format_coord(x, y)
         pixel = _hovered(state, x, y)
         if pixel is None:
             return text
@@ -434,6 +434,14 @@ class FrameTimeTool(Tool, HubListener):
         if exposure is not None:
             text += f" · exp {_seconds_text(data[exposure, pixel])}"
         return text
+
+    def _place_ticks(self):
+        """Place the ticks, by which WCSAxes formats, unless done: hidden axes and those glue reset have none (#90)."""
+        axes = self.viewer.axes
+        placed = (axes.coords, axes.viewLim.bounds, axes.bbox.bounds)
+        if placed != self._placed:
+            axes._update_tick_and_label_positions()
+            self._placed = placed
 
     def _label_exposures(self, *_):
         """
@@ -561,7 +569,13 @@ class CursorReadoutTool(Tool):
     def __init__(self, viewer):
         super().__init__(viewer)
         self.shown = True
+        self._last = None  # the last readout: its place in the window and its text
         self._motion = viewer.axes.figure.canvas.mpl_connect("motion_notify_event", self._on_move)
+        self._timer = QtCore.QTimer(viewer)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(100)  # once the steps pause, not at each while playing
+        self._timer.timeout.connect(self._read_again)
+        viewer.state.add_callback("slices", self._on_step)
 
     @property
     def checked(self):
@@ -574,12 +588,27 @@ class CursorReadoutTool(Tool):
             self.viewer.set_status("")
 
     def close(self):
+        self._timer.stop()
+        self.viewer.state.remove_callback("slices", self._on_step)
         self.viewer.axes.figure.canvas.mpl_disconnect(self._motion)
         super().close()
 
     def _on_move(self, event):
         if self.shown and event.inaxes is self.viewer.axes:
-            self.viewer.set_status(self.describe(event.xdata, event.ydata))
+            self._show(event.xdata, event.ydata)
+
+    def _on_step(self, *_):
+        self._timer.start()
+
+    def _read_again(self):
+        """Read the frame that a key or a slider shows under the still mouse, unless another message took the line."""
+        if self._last is not None and self.viewer.statusBar().currentMessage() == self._last[1]:
+            self._show(*self.viewer.axes.transData.inverted().transform(self._last[0]))
+
+    def _show(self, x, y):
+        text = self.describe(x, y)
+        self._last = self.viewer.axes.transData.transform((x, y)), text
+        self.viewer.set_status(text)
 
     def describe(self, x, y):
         """The status text for pixel position ``x, y`` of the displayed axes."""
