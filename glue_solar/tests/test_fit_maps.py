@@ -227,14 +227,16 @@ def test_the_profile_fit_of_a_window_maps_every_spectrum_into_one_linked_dataset
     # the Profile fit's model, a start per spectrum seeded from it, on dask's processes
     [call] = calls
     start = call["model"]
-    assert (start.param_names, start.bounds) == (fitted.param_names, fitted.bounds)
+    assert start.param_names == fitted.param_names
+    [wavelengths] = call["world"]
+    # the center within the samples fitted, as noise was fitted by lines far outside them, flagged as good fits
+    assert start.bounds == {**fitted.bounds, "mean_1": (wavelengths[0].value, wavelengths[-1].value)}
     assert start.mean_1.value.shape == raster.shape[:2]
     np.testing.assert_array_equal(start.stddev_1.value, fitted.stddev_1.value)  # the width kept
     assert (call["fitting_axes"], call["fitter_kwargs"]["filter_non_finite"]) == (2, True)
     assert call["fit_info"] == ("param_cov", "success", "active_mask")  # what irispy reads, not every fit's Jacobian
     assert call["scheduler"].func is dask.local.get_sync  # dask.multiprocessing.get, patched
     assert str(call["data_unit"]) == "DN_IRIS_FUV"
-    [wavelengths] = call["world"]
     assert wavelengths.unit == u.AA
     assert LINE[0] <= wavelengths[0].value < wavelengths[-1].value <= LINE[1]
     assert call["data"].shape == (*raster.shape[:2], len(wavelengths))
@@ -263,6 +265,7 @@ def test_the_profile_fit_of_a_window_maps_every_spectrum_into_one_linked_dataset
     }
     assert np.isnan(maps["velocity_1"][missing]).all()
     assert (maps["quality"][missing] == 1).all()  # irispy's no fit
+    assert LINE[0] <= np.nanmin(maps["mean_1"]) < np.nanmax(maps["mean_1"]) <= LINE[1]
     [*_, viewer] = app.viewers[0]  # glue's Image viewer of its first map
     assert viewer.state.layers[0].attribute is maps.main_components[0]
     assert link_hpc(collection) == []
@@ -539,7 +542,9 @@ def test_refusals_show_why(app, qtbot, monkeypatch, scan_path):
     fit(qtbot, tools)
     tools.button_fit_every.click()
     tools.viewer.state.layers[0].attribute = raster.main_components[0]
-    fit(qtbot, tools)
+    fitted = fit(qtbot, tools)
+    fitted.mean_1 = 1404.2  # by its wing, which irispy refuses once the run began
+    tools.button_fit_every.click()
     monkeypatch.setattr(fit_maps, "rest_wavelength", lambda data: None)
     tools.button_fit_every.click()
     title = "Could not fit the line maps\n"
@@ -549,6 +554,8 @@ def test_refusals_show_why(app, qtbot, monkeypatch, scan_path):
         f"{last} is of the sum of its spectra, which scales its amplitudes: fit their Mean or Median.",
         f"{last} is against pixels: fit against its wavelength, in a length such as Angstrom or in km / s.",
         f"{last} is of {mask.label}: fit its values, in DN or DN / s.",
+        f"{last} has a line at 1404.200 Å, outside the wavelengths fitted, 1401.938 to 1403.465 Å: fit again over a "
+        "range with the line inside it.",
         f"{raster.label} has no rest wavelength: set one with 'Set rest wavelength…'.",
     ]
     assert len(collection) == 1

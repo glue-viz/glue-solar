@@ -128,6 +128,8 @@ def _last_fit(data, model):
     its range, the unit of the values it fits, whether they are DN / s, and the rest wavelength of ``data``; raises why
     for one the window cannot take.
     """
+    from glue_solar.fitters import _LINES, _leaves
+
     meta, last = model.meta, f"The last IRIS fit of {data.label}"
     if meta["function"] == "sum":
         raise ValueError(f"{last} is of the sum of its spectra, which scales its amplitudes: fit their Mean or Median.")
@@ -153,6 +155,17 @@ def _last_fit(data, model):
         raise ValueError(f"{data.label} has no rest wavelength: set one with 'Set rest wavelength…'.")
     low, high = np.multiply(meta["x_range"], scale) + shift
     crop, _ = analysis.window(data, (low, high), f"the range of the last IRIS fit, {low:.3f} to {high:.3f} Å")
+    low, high = describe.wavelengths(data)[0][crop][[0, -1]]
+    for index, leaf in enumerate(_leaves(model)):
+        if isinstance(leaf, _LINES):
+            center = getattr(model, leaf.param_names[1] + (f"_{index}" if model.n_submodels > 1 else ""))
+            if not low <= center.value <= high:  # irispy's ``starts_from_model`` takes none, once the run began
+                raise ValueError(
+                    f"{last} has a line at {center.value:.3f} Å, outside the wavelengths fitted, {low:.3f} to "
+                    f"{high:.3f} Å: fit again over a range with the line inside it."
+                )
+            if center.bounds == (None, None) and not (center.fixed or center.tied):
+                center.bounds = low, high  # else noise is fitted by a line far outside, flagged as good
     per_second = meta["attribute"] == rate
     # shortcut: the y unit is the attribute's own, glue's only choice for IRIS data; convert as x where it has others
     return model, crop, analysis.unit(data, per_second), per_second, rest

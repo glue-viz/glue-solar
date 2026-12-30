@@ -109,7 +109,8 @@ cores. A fit made in ``km / s`` is converted to Angstrom exactly. A progress dia
 "Cancel" stops it and adds nothing. Where the window and a subset of it are both shown at the fit,
 the fit of the layer listed last, usually the subset, is the one taken. A linear or polynomial
 background with a bound or a fixed term needs a fit against a length. Each spectrum starts at its
-own background and line peaks; the widths, fixed values, bounds and ties are as fitted. Missing
+own background and line peaks; the widths, fixed values, bounds and ties are as fitted. A line's
+center stays within the fitted range, unless you gave it a bound or a tie. Missing
 samples are left out, and saturated ones, which are only a lower bound. A large window takes minutes
 and several GB of memory.
 
