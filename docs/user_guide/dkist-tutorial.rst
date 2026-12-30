@@ -61,7 +61,7 @@ Point window gives the point in the raster and in the tile under it.
          point's crosshair
 
 9. Choose "File → Export Session". The session refers to the ASDF and FITS files, but holds the
-   mosaic's values, which make it large. Remove the mosaic first for a session under 1 MB, which
+   mosaic's values, which make it large. Remove the mosaic first for a small session, which
    glue-solar also keeps as the last session as glue quits. "File → Open Session" opens the
    quicklook again with its point and VBI panel, after some seconds.
 

@@ -29,6 +29,7 @@ from glue_qt.app.application import GlueApplication
 from glue_qt.viewers.image import ImageViewer
 from glue_qt.viewers.profile import ProfileViewer
 from matplotlib import colormaps
+from qtpy import compat
 from qtpy.QtCore import Qt
 from qtpy.QtGui import QFontInfo
 from qtpy.QtWidgets import QDialog, QFileDialog, QInputDialog, QMessageBox
@@ -1136,6 +1137,7 @@ def test_the_last_session_with_a_path_diagram_restores_twice_alike(qtbot, monkey
     app.data_collection.append(cube)
     x, y = cube.pixel_component_ids[2], cube.pixel_component_ids[1]
     app.data_collection.append(PathData(cube, x, np.array([0.0, 3.0]), y, np.array([0.0, 2.0]), label="path"))
+    cube.meta["note"] = "x" * 5_000_000  # as much as the links of a repeated raster of 1230 scans
     app.show()
     app.close()  # as File → Quit does
     assert (tmp_path / "glue-solar-last-session.glu").exists()
@@ -1150,7 +1152,7 @@ def test_the_last_session_with_a_path_diagram_restores_twice_alike(qtbot, monkey
 
 
 @pytest.mark.parametrize(
-    "kind", ["empty", "values over 1 MB", "over 1 MB", "unserializable", "unwritable", "per-frame limits"]
+    "kind", ["empty", "values over 1 MB", "over 10 MB", "unserializable", "unwritable", "per-frame limits"]
 )
 def test_a_session_glue_cannot_keep_leaves_the_last_one_and_shows_why(qtbot, monkeypatch, tmp_path, kind):
     monkeypatch.setattr(glue.config, "CFG_DIR", str(tmp_path))
@@ -1160,13 +1162,15 @@ def test_a_session_glue_cannot_keep_leaves_the_last_one_and_shows_why(qtbot, mon
     app = GlueApplication()  # not given to qtbot, which cannot close it once glue-qt has deleted it as it closed
     values = {
         "values over 1 MB": np.random.default_rng(0).random(150_000),  # 1.2 MB of values, not encoded
-        "over 1 MB": np.random.default_rng(0).random(100_000),  # 0.8 MB of values, 1.07 MB encoded
+        "over 10 MB": np.ones(3),
         "unserializable": da.ones(3),  # as data regridded on time from data read as they are viewed
         "unwritable": np.ones(3),
         "per-frame limits": np.ones((3, 4, 5)),
     }
     if kind in values:
         app.data_collection.append(Data(x=values[kind], label="x"))
+    if kind == "over 10 MB":  # as links that hold a number for each of many scans
+        app.data_collection[0].meta["note"] = "x" * 10_000_000
     if kind == "per-frame limits":
         viewer = app.new_data_viewer(ImageViewer, data=app.data_collection[0])
         viewer.toolbar.actions["solar:per_frame_limits"].trigger()
@@ -1176,20 +1180,54 @@ def test_a_session_glue_cannot_keep_leaves_the_last_one_and_shows_why(qtbot, mon
             raise PermissionError("read-only")
 
         monkeypatch.setattr(os, "replace", replace)
+    export = "To keep such work, press Cancel and choose File → Export Session."
+    reasons = {
+        "values over 1 MB": f"its datasets hold 1.2 MB of values not in files, over 1 MB. {export}",
+        "over 10 MB": f"it takes 10.0 MB, over 10 MB. {export}",
+        "per-frame limits": "'Per-frame limits' is on in an Image viewer outside a quicklook, and glue cannot open "
+        "such a session. To keep it, press Cancel and turn that off.",
+    }
     shown, told = [], []
     monkeypatch.setenv("GLUE_TESTING", "False")  # glue raises the error instead while testing
     monkeypatch.setattr(QMessageBox, "exec_", lambda box: shown.append(box.text()))
-    monkeypatch.setattr(QMessageBox, "information", lambda parent, title, text: told.append(text))
+    answers = [QMessageBox.Cancel, QMessageBox.Ok]
+
+    def answer(parent, title, text, buttons, default):
+        told.append(text)
+        assert (buttons, default) == (QMessageBox.Ok | QMessageBox.Cancel, QMessageBox.Cancel)
+        return answers.pop(0)
+
+    monkeypatch.setattr(QMessageBox, "information", answer)
     app.show()
-    app.close()
+    assert app.close() is (kind not in reasons)
+    if kind in reasons:  # canceled: glue stays, whole
+        assert app.isVisible()
+        assert [[type(viewer) for viewer in tab] for tab in app.viewers] == [[ImageViewer] * (kind[0] == "p")]
+        assert app.close()
     assert [path.name for path in tmp_path.glob("*.glu")] == [last.name]  # nor a temporary file
     assert last.read_text() == "the session before"
-    assert (len(shown), len(told)) == {"empty": (0, 0), "per-frame limits": (0, 1)}.get(kind, (1, 0))
-    reasons = {
-        "values over 1 MB": "MB of values, over 1 MB",
-        "over 1 MB": "MB, over 1 MB",
-        "unserializable": "serialize dask.array",
-        "unwritable": "read-only",
-    }
-    assert all(text.startswith("Could not keep this session") and reasons[kind] in text for text in shown)
-    assert all(text.startswith("This session was not kept: 'Per-frame limits' is on") for text in told)
+    assert told == ([f"This session was not kept: {reasons[kind]} OK quits without it."] * 2 if kind in reasons else [])
+    failed = {"unserializable": "serialize dask.array", "unwritable": "read-only"}
+    assert len(shown) == (kind in failed)
+    assert all(text.startswith("Could not keep this session") and failed[kind] in text for text in shown)
+
+
+def test_a_session_exported_or_opened_since_its_last_change_quits_without_a_question(qtbot, monkeypatch, tmp_path):
+    monkeypatch.setattr(glue.config, "CFG_DIR", str(tmp_path / ".glue"))
+    asked = []
+    monkeypatch.setattr(QMessageBox, "information", lambda *args: asked.append(args) or QMessageBox.Cancel)
+    path = str(tmp_path / "session.glu")
+    monkeypatch.setattr(compat, "getsavefilename", lambda **kwargs: (path, "Glue Session with absolute paths"))
+    glue_solar.setup()
+    app = GlueApplication()  # not given to qtbot, as above
+    app.data_collection.append(Data(x=np.random.default_rng(0).random(150_000), label="x"))  # 1.2 MB of values
+    app.show()
+    assert not app.close()
+    app._choose_save_session()  # File → Export Session
+    app.data_collection.new_subset_group("work", app.data_collection[0].id["x"] > 0.5)
+    assert not app.close()
+    app._choose_save_session()
+    assert app.close()
+    app = GlueApplication.restore_session(path)
+    assert app.close()
+    assert len(asked) == 2
