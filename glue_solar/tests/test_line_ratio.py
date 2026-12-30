@@ -1,6 +1,6 @@
 """
 'Line ratio diagnostic…', on line moments of irispy's test raster and on synthetic maps: what glue gets of
-irispy's map_ratio_to_quantity, and of its density_diagnostic on a stand-in for fiasco, which CI does not install.
+irispy's density_diagnostic, on a table and on a stand-in for fiasco, which CI does not install.
 """
 
 import sys
@@ -10,14 +10,15 @@ import numpy as np
 import pytest
 from glue.core import Data
 from glue.core.component import Component
-from irispy.utils.density import density_diagnostic, map_ratio_to_quantity
+from irispy.utils.density import density_diagnostic
 from qtpy import QtWidgets
 
 import astropy.units as u
+from astropy.table import MaskedColumn
 from astropy.wcs import WCS
 
 from glue_solar.conftest import SCAN, find_irispy_test_file
-from glue_solar.sources.line_ratio import O_IV, TEMPERATURES, o_iv_density
+from glue_solar.sources.line_ratio import O_IV, line_ratio, o_iv_density
 from glue_solar.sources.loaders import iris
 from glue_solar.sources.loaders.iris import keep_hpc_linked, link_hpc, raster_data
 from glue_solar.sources.moments import line_moments
@@ -74,8 +75,8 @@ def run(app, layers):
 
 def direct(numerator, denominator, quantity=LOG_NE, curve=CURVE):
     """irispy's own map from the ratio of the arrays ``numerator`` to ``denominator``, NaN where it is 0."""
-    ratio = np.divide(numerator, denominator, out=np.full(numerator.shape, np.nan), where=denominator != 0)
-    return ratio, map_ratio_to_quantity(ratio, quantity, curve).value
+    found = density_diagnostic(numerator, denominator, quantity, curve)
+    return found["ratio"].value, found["density"].value
 
 
 def test_the_action_adds_irispys_map_of_two_moments_maps_as_one_linked_dataset_in_a_viewer(
@@ -156,6 +157,28 @@ def test_a_synthetic_ratio_gives_irispys_quantity(app, monkeypatch, tmp_path):
     assert np.isnan(log_t[1]).all()
 
 
+def test_a_table_may_repeat_a_ratio():
+    """As one rounded to two decimals does near its low and high densities, rising or falling."""
+    quantity, curve = np.arange(8.0, 14), np.array([0.17, 0.17, 0.28, 0.38, 0.42, 0.42])
+    observed = np.array([0.16, 0.225, 0.28, 0.40, 0.42, 0.43])
+    missing = np.r_[np.nan, curve[1:]]  # a row without a ratio, as the first of the two at 0.17
+    blank = MaskedColumn([0, *curve[1:]], mask=[True, *[False] * 5])  # and as astropy reads a blank cell
+    for over, theoretical in (
+        (observed, curve),
+        (1 - observed, 1 - curve),
+        (observed, 100 * curve * u.percent),
+    ):
+        maps = Data(label="maps", over=over, under=np.ones(6))
+        result = line_ratio(maps.id["over"], maps.id["under"], quantity, theoretical)
+        np.testing.assert_allclose(result["log n_e"], [np.nan, 9.5, 10, 11.5, 12, np.nan], atol=1e-9)
+    for theoretical in (missing, blank):  # still one repeated, at the end
+        result = line_ratio(maps.id["over"], maps.id["under"], quantity, theoretical)
+        np.testing.assert_allclose(result["log n_e"], [np.nan, 9.5, 10, 11.5, 12, np.nan], atol=1e-9)
+    # a row without a quantity, whose ratio is on the curve's other side
+    result = line_ratio(maps.id["over"], maps.id["under"], np.r_[quantity, np.nan], np.r_[curve, 0.1])
+    np.testing.assert_allclose(result["log n_e"], [np.nan, 9.5, 10, 11.5, 12, np.nan], atol=1e-9)
+
+
 def test_refusals_and_errors_show_why(app, monkeypatch, tmp_path, irispy_test_files, table):
     [raster] = raster_data([find_irispy_test_file(irispy_test_files, SCAN)], ["Si IV 1403"])
     maps = line_moments(raster, 1399.77)
@@ -194,8 +217,7 @@ def test_refusals_and_errors_show_why(app, monkeypatch, tmp_path, irispy_test_fi
         f"{maps.label}: intensity is in 'DN_IRIS_FUV / s' but counts: intensity in ''.",
         str(error.value),
         f"{one_column} is not a table of two columns: the quantity and the theoretical ratio.",
-        "theoretical_ratio must be monotonic to map ratios back to a quantity. Restrict the grid to a monotonic "
-        "interval first.",
+        "theoretical_ratio must increase or decrease strictly over the selected interval.",
     ]
     # a blank table or quantity, or Cancel, adds nothing
     for typed, quantity, accept in (("", None, True), (table, " ", True), (table, None, False)):
@@ -205,31 +227,35 @@ def test_refusals_and_errors_show_why(app, monkeypatch, tmp_path, irispy_test_fi
     assert len(collection) == 7
 
 
+def o_iv_ratio(densities, log_temperature=5.15):
+    """A synthetic ratio of the preset's lines, shifted by the temperature's log T less 5.15."""
+    return 0.15 + 0.3 / (1 + np.exp(4 * (11 + log_temperature - 5.15 - np.log10(densities))))
+
+
 @pytest.fixture
 def fiasco(monkeypatch, tmp_path):
     """
-    A stand-in for fiasco whose O IV has the two lines of the preset as transitions, their contributions in the ratio
-    of a synthetic curve at each temperature and density, shifted by the temperature's log T less 5.15, the formation
-    temperature of its O IV, as fiasco's is among `TEMPERATURES`, and no CHIANTI database built; ``calls`` holds what
-    its ``Ion`` and each ion's ``contribution_function`` were given, the ion first.
+    A stand-in for fiasco whose O IV has the two lines of the preset as transitions, the second a blend of two as
+    CHIANTI's, and one of neither, their contributions in the ``ratio``, `o_iv_ratio`, and no CHIANTI database built;
+    ``calls`` holds what its ``Ion`` and each ion's ``contribution_function`` were given.
     """
     calls = []
 
     def ion(*args, **kwargs):
         calls.append(("Ion", args, kwargs))
-        made = SimpleNamespace(temperature=args[1], formation_temperature=args[1][13])
-        made.transitions = SimpleNamespace(wavelength=[1399.780, 1401.157] * u.AA, is_bound_bound=np.ones(2, bool))
+        wavelengths = [1399.776, 1401.149, 1401.163, 1401.35] * u.AA
 
         def contribution_function(density, **options):
-            calls.append(("contribution_function", (made, density), options))
-            shift = np.log10(made.temperature.to_value(u.K))[:, np.newaxis] - 5.15
-            ratio = 0.15 + 0.3 / (1 + np.exp(4 * (11 + shift - np.log10(density.to_value(u.cm**-3)))))
-            return np.stack([ratio, np.ones_like(ratio)], axis=-1) * u.erg * u.cm**3 / u.s
+            calls.append(("contribution_function", density, options))
+            [log_temperature] = np.log10(args[1].to_value(u.K))
+            ratio = fake.ratio(density.to_value(u.cm**-3), log_temperature)
+            half = np.full(ratio.shape, 0.5)
+            return np.stack([ratio, half, half, 9 * half], axis=-1)[np.newaxis] * u.erg * u.cm**3 / u.s
 
-        made.contribution_function = contribution_function
-        return made
+        transitions = SimpleNamespace(wavelength=wavelengths, is_bound_bound=np.ones(4, bool))
+        return SimpleNamespace(transitions=transitions, contribution_function=contribution_function)
 
-    fake = SimpleNamespace(Ion=ion, defaults={"hdf5_dbase_root": tmp_path / "none.h5"}, calls=calls)
+    fake = SimpleNamespace(Ion=ion, defaults={"hdf5_dbase_root": tmp_path / "none.h5"}, calls=calls, ratio=o_iv_ratio)
     monkeypatch.setitem(sys.modules, "fiasco", fake)
     return fake
 
@@ -303,24 +329,16 @@ def test_the_o_iv_preset_adds_irispys_density_diagnostic_of_two_moments_maps(
     assert link_hpc(collection) == []
     # fiasco's O IV, never asking on stdin, and its ratio of irispy's O IV lines on the densities, as before they were
     # typed, at its formation temperature
-    [(_, ion_args, ion_kwargs), (_, ratio_args, ratio_kwargs)] = fiasco.calls
+    [(_, ion_args, ion_kwargs), (_, densities, ratio_kwargs)] = fiasco.calls
     assert ion_args[0] == "O IV"
-    np.testing.assert_array_equal(ion_args[1], TEMPERATURES * u.K)
+    np.testing.assert_allclose(ion_args[1].to_value(u.K), [10**5.15], rtol=1e-12)
     assert ion_kwargs == {"ask_before": False, "show_progress": False}
-    np.testing.assert_array_equal(ratio_args[1], DENSITIES * u.cm**-3)
+    np.testing.assert_array_equal(densities, DENSITIES * u.cm**-3)
     assert ratio_kwargs == {"use_two_ion_model": False}
     over, under = (maps["intensity"] for maps in lines)
-    direct = density_diagnostic(
-        over,
-        under,
-        DENSITIES * u.cm**-3,
-        ion=ratio_args[0],
-        numerator=1399.780 * u.AA,
-        denominator=1401.157 * u.AA,
-        line_ratio_kwargs={"use_two_ion_model": False},
-    )
+    direct = density_diagnostic(over, under, DENSITIES * u.cm**-3, o_iv_ratio(DENSITIES))
     np.testing.assert_array_equal(result["ratio"], direct["ratio"].value)
-    np.testing.assert_array_equal(result["log n_e"], np.log10(direct["density"].to_value(u.cm**-3)))
+    np.testing.assert_allclose(result["log n_e"], np.log10(direct["density"].to_value(u.cm**-3)), rtol=1e-9)
     assert np.isfinite(result["log n_e"]).any()
     # typed densities and temperature; once built, the status bar says no more
     fiasco.defaults["hdf5_dbase_root"].touch()
@@ -332,19 +350,10 @@ def test_the_o_iv_preset_adds_irispys_density_diagnostic_of_two_moments_maps(
     qtbot.waitUntil(lambda: len(collection) == 5 and not iris._RUNNING)
     typed = collection[-1]
     assert typed.meta == {**result.meta, "ratio_log_n_e": (9, 12), "ratio_log_t": 5.4}
-    [_, (_, ratio_args, _)] = fiasco.calls
-    np.testing.assert_array_equal(ratio_args[1], np.logspace(9, 12, 31) * u.cm**-3)
-    direct = density_diagnostic(
-        over,
-        under,
-        ratio_args[1],
-        ion=ratio_args[0],
-        numerator=1399.780 * u.AA,
-        denominator=1401.157 * u.AA,
-        temperature=10**5.4 * u.K,
-        line_ratio_kwargs={"use_two_ion_model": False},
-    )
-    np.testing.assert_array_equal(typed["log n_e"], np.log10(direct["density"].to_value(u.cm**-3)))
+    [_, (_, densities, _)] = fiasco.calls
+    np.testing.assert_array_equal(densities, np.logspace(9, 12, 31) * u.cm**-3)
+    direct = density_diagnostic(over, under, densities, o_iv_ratio(densities.value, 5.4))
+    np.testing.assert_allclose(typed["log n_e"], np.log10(direct["density"].to_value(u.cm**-3)), rtol=1e-9)
     both = np.isfinite(typed["log n_e"]) & np.isfinite(result["log n_e"])
     assert both.any()
     assert (typed["log n_e"][both] != result["log n_e"][both]).all()
@@ -371,6 +380,19 @@ def test_the_o_iv_preset_adds_irispys_density_diagnostic_of_two_moments_maps(
     # a temperature outside fiasco's O IV temperatures, which the dialog cannot take
     with pytest.raises(ValueError, match=r"^log T 6.5 is outside fiasco's O IV temperatures, 4.5 to 6\.$"):
         o_iv_density(*(maps.id["intensity"] for maps in lines), log_temperature=6.5)
+
+
+def test_the_o_iv_preset_takes_the_longest_stretch_where_the_ratio_only_rises_or_only_falls(fiasco):
+    """
+    CHIANTI's ratio falls to log n_e 7.3, rises to about 13 and falls again, and irispy takes no curve that turns: from
+    log n_e 6 to 16 the rise is taken, a ratio on it gives its own density and one below it none.
+    """
+    fiasco.ratio = lambda densities, _: 0.3 + 0.1 * np.sin((np.log10(densities) - 10) * np.pi / 6)  # rises 7 to 13
+    rising = np.array([7.5, 10.0, 12.5])
+    under = Data(label="under", intensity=np.ones((1, 4)))
+    over = Data(label="over", intensity=np.append(fiasco.ratio(10**rising, None), 0.1)[np.newaxis])
+    log_ne = o_iv_density(over.id["intensity"], under.id["intensity"], (6, 16))["log n_e"]
+    np.testing.assert_allclose(log_ne, [[*rising, np.nan]], rtol=0, atol=1e-6)
 
 
 def test_the_o_iv_preset_needs_fiasco(app, monkeypatch):

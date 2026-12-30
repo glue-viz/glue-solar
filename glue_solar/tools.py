@@ -36,7 +36,7 @@ from glue.plugins.tools.path_slicer.matplotlib_mode import (
     BasePathSlicerCrosshairMode,
     BasePathSlicerMode,
 )
-from glue.plugins.tools.path_slicer.path_sliced_data import PathSlicedCoordinates, PathSlicedData, sample_points
+from glue.plugins.tools.path_slicer.path_sliced_data import PathSlicedData, sample_points
 from glue.plugins.tools.path_slicer.path_sliced_data_links import (
     PathRelativeLink,
     link_path_sliced_pair_paths,
@@ -99,8 +99,7 @@ from glue_solar.quicklook import (
 from glue_solar.sources import analysis
 from glue_solar.sources.dkist import DKISTData, _frame_axis, _held_axes, _slit, _SlitPlace, _time_axes
 from glue_solar.sources.iris import _write_ecsv
-from glue_solar.sources.loaders.iris import _HPC, _axes_of, _GlueWCS
-from glue_solar.sources.loaders.stack_spectrograms import _PerScanWCS
+from glue_solar.sources.loaders.iris import _HPC, _axes_of
 
 _WATCHED = ("reference_data", "x_att", "y_att", "slices")
 # glue sets both axis labels whenever it resets the WCSAxes, which also drops their tick settings
@@ -260,12 +259,14 @@ def _hide_flat_angles(axes, shape):
         for coord in angles:
             coord.set_ticklabel_position("")
         return
-    x, y = (np.linspace(0, n - 1, 64) for n in shape)  # -TAB rasters have no coordinates past the outer centers
+    x, y = (np.linspace(0, n - 1, 64) for n in shape)
     pixel = np.concatenate([
         np.column_stack([x, np.zeros(64)]), np.column_stack([x, np.full(64, shape[1] - 1)]),
         np.column_stack([np.zeros(64), y]), np.column_stack([np.full(64, shape[0] - 1), y]),
     ])
     world = angles[0].transform.transform(pixel)
+    if np.isnan(world[:, [coord.coord_index for coord in angles]]).all():  # a scan with no data
+        return
     for coord in angles:  # a FITS WCS gives longitudes from 0° to 360°, so one across 0° would span the circle
         if coord.coord_type == "longitude":  # measured from its least value, which a sample off the sky (NaN) keeps
             full_circle = (360 * u.deg).to_value(coord.coord_unit)
@@ -754,8 +755,8 @@ def _sky_coords(viewer):
 def _arcsec_ratio(viewer):
     """
     The angle a pixel spans along the viewer's y axis over the angle it spans along x, on average across the image
-    through the view center, or None off the sky (`_sky_coords`). Averaged between the outer pixel centers, since -TAB
-    rasters have no coordinates past them and their steps differ by up to 15 % from one to the next.
+    through the view center, or None off the sky (`_sky_coords`). Averaged between the outer pixel centers, since a
+    raster's steps differ by up to 15 % from one to the next and it has no coordinates past its outer pixels.
     """
     state, angles = viewer.state, _sky_coords(viewer)
     if angles is None or None in (state.x_min, state.y_min):
@@ -1330,9 +1331,6 @@ class PathData(PathSlicedData):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        stack = getattr(self.original_data.coords, "_wcs", None)
-        if isinstance(stack, _PerScanWCS):  # scan 0's WCS with its Scan axis, which leaves no angles here
-            self._coords = PathSlicedCoordinates(_GlueWCS(stack._wcs), self.sliced_dims)
         if self._coords is not None and self._coords.world_n_dim != self._coords.pixel_n_dim:
             coords = _DiagramCoordinates(self._coords)
             self._coords = coords if coords.world_n_dim == coords.pixel_n_dim else None

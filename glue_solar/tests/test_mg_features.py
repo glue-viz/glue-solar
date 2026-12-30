@@ -180,7 +180,7 @@ def test_a_rest_wavelength_set_shifts_the_wavelengths_irispy_is_given(app, qtbot
     wavelengths, _ = describe.wavelengths(raster)
     shift = -(raster.meta["rest_wavelength"] - rest["k"]) * (wavelengths.size - 1) / (wavelengths[-1] - wavelengths[0])
     cube = dn_per_second_cube(raster, DN_UNIT["NUV"])
-    cube = SpectrogramCube(cube.data, ResampledLowLevelWCS(cube.wcs, 1, (shift, 0, 0)), unit=cube.unit, mask=cube.mask)
+    cube = SpectrogramCube(cube.data, ResampledLowLevelWCS(cube.wcs.low_level_wcs, 1, (shift, 0, 0)), unit=cube.unit, mask=cube.mask)
     assert_irispys(mg_features.mg_features(raster), raster, cube=cube)
     del raster.meta["rest_wavelength"]
     again = run(app, qtbot, raster)

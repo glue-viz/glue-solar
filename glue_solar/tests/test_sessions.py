@@ -136,7 +136,7 @@ def assert_same_coordinates(coords, data, stride=1):
 def test_the_coordinates_of_each_kind_of_dataset_round_trip_twice(irispy_test_files):
     scans = sorted(path for path in irispy_test_files if "3860258481_raster" in path.name)
     sji = image_data(find_irispy_test_file(irispy_test_files, SJI))  # a gWCS
-    raster = raster_data(scans[:1], ["C II 1336"])[0]  # a FITS-TAB WCS
+    raster = raster_data(scans[:1], ["C II 1336"])[0]
     raster.coords.pointing_offset = (1.5, -2.25)
     stack = raster_data(scans, ["C II 1336"], stack=True)[0]
     datasets = [
@@ -261,8 +261,8 @@ def test_a_session_restores_the_metadata_of_a_raster_and_a_slit_jaw_image(irispy
         assert _pointing(restored[1].meta, 5) == _pointing(sji.meta, 5)  # the Frame time tooltip
 
 
-def test_a_session_reads_each_raster_file_once_for_all_its_windows(monkeypatch, irispy_test_files):
-    files = sorted(path for path in irispy_test_files if "3860258481_raster" in path.name)
+def test_a_session_reads_each_raster_file_once_for_all_its_windows(monkeypatch, stack_paths):
+    files = stack_paths
     stack, copy = (raster_data(files, THREE, stack=True) for _ in range(2))  # one observation opened twice
     datasets = stack[:1] + raster_data(files, THREE[:2]) + copy + stack[1:] + raster_data(files[:1], THREE[2:])
     reads = counted_reads(monkeypatch)
@@ -270,11 +270,15 @@ def test_a_session_reads_each_raster_file_once_for_all_its_windows(monkeypatch, 
         # each file once for each copy of the stack's three windows, one's logs between the other's, and once for the
         # scans' two, and the first once for its lone scan's third, rather than once a window: the same files stacked
         # or not, and a subset of them, are read apart
-        assert sorted((os.path.basename(*paths), sorted(windows)) for paths, windows in reads) == sorted(
+        together = [(paths, windows) for paths, windows in reads if isinstance(paths, list)]  # irispy's of a stack
+        assert sorted((path.name, sorted(windows)) for path, windows in reads if not isinstance(path, list)) == sorted(
             2 * [(path.name, sorted(THREE)) for path in files]
             + [(path.name, sorted(THREE[:2])) for path in files]
             + [(files[0].name, THREE[2:])]
         )
+        assert [([path.name for path in paths], sorted(windows)) for paths, windows in together] == 2 * [
+            ([path.name for path in files], sorted(THREE))
+        ]
         reads.clear()
         assert not _RESTORING  # nor held once restored
         components = [data.get_component(cid) for data in restored for cid in data.main_components]
@@ -316,12 +320,15 @@ def test_rasters_on_two_drives_stack_and_restore_by_the_whole_path_of_the_second
         np.testing.assert_array_equal(data[data.main_components[0]], stack[stack.main_components[0]])
 
 
-def test_a_failed_restore_keeps_no_raster_windows(monkeypatch, tmp_path, irispy_test_files):
-    files = sorted(path for path in irispy_test_files if "3860258481_raster" in path.name)
-    moved = tmp_path / files[0].name
+def test_a_failed_restore_keeps_no_raster_windows(monkeypatch, tmp_path, stack_paths):
+    files = stack_paths
+    (tmp_path / "moved").mkdir()
+    moved = tmp_path / "moved" / files[0].name
     shutil.copy(files[0], moved)
     first, *rest = raster_data(files, THREE, stack=True)
     session = GlueSerializer(DataCollection([first, *raster_data([moved], THREE[:1]), *rest])).dumps()
+    del first, rest  # their hub holds the moved file's dataset, and Windows deletes no file mapped into memory
+    gc.collect()
     moved.unlink()  # moved since: its log fails after the first read the others' windows
     read = []
 
@@ -339,17 +346,19 @@ def test_a_failed_restore_keeps_no_raster_windows(monkeypatch, tmp_path, irispy_
     assert not any(ref() for ref in read)  # held by the restore alone
 
 
-def test_a_restore_whose_raster_file_lost_a_window_names_it(monkeypatch, irispy_test_files):
-    files = sorted(path for path in irispy_test_files if "3860258481_raster" in path.name)
-    session = GlueSerializer(DataCollection(raster_data(files[:1], THREE))).dumps()
-
-    def windows_data(*args):  # the file replaced since by one without Si IV 1403
-        return {window: datasets for window, datasets in _raster_windows_data(*args).items() if window != THREE[1]}
-
-    monkeypatch.setattr("glue_solar.sources.loaders.iris._raster_windows_data", windows_data)
-    with pytest.raises(ValueError, match=f"{THREE[1]} is not in .*{files[0].name}"):
-        GlueUnSerializer.loads(session).object("__main__")
-    assert not _RESTORING
+def test_a_restore_whose_raster_file_lost_a_window_names_it(stack_paths):
+    files = stack_paths
+    for stack in (False, True):
+        session = GlueSerializer(DataCollection(raster_data(files, THREE, stack))).dumps()
+        with fits.open(files[0], mode="update") as hdulist:  # the file replaced since by one without Si IV 1403
+            header = hdulist[0].header
+            [key] = [key for key in header["TDESC*"] if header[key] == THREE[1]]
+            header[key] = "Other"
+        with pytest.raises(ValueError, match=f"{THREE[1]}.* not in .*{files[0].name}"):
+            GlueUnSerializer.loads(session).object("__main__")
+        assert not _RESTORING
+        with fits.open(files[0], mode="update") as hdulist:
+            hdulist[0].header[key] = THREE[1]
 
 
 def test_a_raster_held_in_memory_gives_its_bursts_and_radiance_once_restored(monkeypatch, irispy_test_files):

@@ -28,7 +28,7 @@ from qtpy import QtWidgets
 from qtpy.QtCore import Qt
 
 import astropy.units as u
-import astropy.wcs.wcsapi.fitswcs
+import astropy.wcs
 from astropy.coordinates import SkyCoord
 from astropy.io import fits
 from astropy.wcs import WCS
@@ -717,15 +717,10 @@ def test_profile_workers_reach_a_linked_map_s_wcs_holding_the_lock(app, qtbot, m
     assert all(locked for *_, locked in calls)
 
 
-def test_the_analyses_hold_the_wcs_lock_in_each_wcslib_call_not_across_irispy(stack_paths):
+def test_the_analyses_do_not_hold_the_wcs_lock_across_irispy(stack_paths):
     # review F3: the analyses run on a worker beside the GUI thread's WCS calls, which waited about 1.4 s each as they
-    # held WCS_LOCK through irispy's whole slab; each wcslib call on a stack's scans' WCSes now holds it for itself
+    # held WCS_LOCK through irispy's whole slab; a raster's coordinates, irispy's gWCS, call no wcslib
     si, mg = raster_data(stack_paths, ["Si IV 1403", "Mg II k 2796"], stack=True)
-    raws = [*si.coords._wcs._wcses, *mg.coords._wcs._wcses]
-    raws += [w.coords._wcs._wcs._wcs[1]._wcs for w in (si, mg)]  # the scan axis's, which irispy copies and reads too
-    assert {type(raw) for raw in raws} == {_LockedWCS}  # as `_GlueWCS` makes them
-    owners = {id(owner) for raw in raws for owner in (raw, raw.wcs)}  # each WCS and its wcslib struct
-    files = {astropy.wcs.wcs.__file__, astropy.wcs.wcsapi.fitswcs.__file__}
     irispy = {
         "calculate_red_blue_asymmetry",
         "subtract_background",
@@ -733,32 +728,25 @@ def test_the_analyses_hold_the_wcs_lock_in_each_wcslib_call_not_across_irispy(st
         "calculate_mg_features",
         "calculate_dn_to_radiance_factor",
     }
-    calls, entered, reads = [], [], []  # (the function, holding the lock); irispy's struct reads, holding it
+    wcslib, entered = [], []  # its transforms; (the function, holding the lock)
 
     def profile(frame, event, arg):
-        if event == "c_call" and id(getattr(arg, "__self__", None)) in owners:
-            calls.append((arg.__name__, WCS_LOCK._is_owned()))
-        elif event == "call" and frame.f_code.co_filename in files and id(frame.f_locals.get("self")) in owners:
-            calls.append((frame.f_code.co_name, WCS_LOCK._is_owned()))
+        if event == "c_call" and isinstance(getattr(arg, "__self__", None), astropy.wcs.Wcsprm):
+            wcslib.append(arg.__name__)
         elif event == "call" and frame.f_code.co_name in irispy:
             entered.append((frame.f_code.co_name, WCS_LOCK._is_owned()))
-        elif event == "call" and frame.f_code.co_name in ("spectral_dispersion", "solid_angle"):
-            reads.append(WCS_LOCK._is_owned())
 
     threading.setprofile_all_threads(profile)
     try:
         red_blue_asymmetry(si, 1402.77)
         line_moments(si, 1402.77, continuum=[(1400.0, 1400.5)])
         mg_features(mg)
-        radiometric_calibration(si)  # which holds it to read the struct, irispy's spectral dispersion and solid angle
+        radiometric_calibration(si)
     finally:
         threading.setprofile_all_threads(None)
-    assert {"_all_pix2world", "pixel_to_world_values", "__deepcopy__"} <= {name for name, _ in calls}
-    assert {name for name, locked in calls if not locked} <= {"serialized_classes"}  # astropy's False, no wcslib
+    assert not wcslib
     assert {name for name, _ in entered} == irispy
     assert not any(locked for _, locked in entered)
-    assert reads
-    assert all(reads)  # wcs.wcs.ctype, cdelt and cunit, which `_LockedWCS` cannot guard
 
 
 def _inside(sji, frame, raster, roi):
@@ -1029,26 +1017,18 @@ def test_a_mouse_press_or_move_with_pixel_on_in_an_empty_image_viewer_is_quiet(a
     mouse(viewer, "motion_notify_event", 0.5, 0.5)  # glue calls the tool on every move, pressed or not
 
 
-@pytest.mark.parametrize("cast", [np.iinfo(np.int64).min, 0])  # x86-64's, ARM's
-def test_a_slit_jaw_pixel_at_a_time_off_its_frames_is_nan(sns, monkeypatch, cast):
-    # irispy's slit-jaw gWCS gives a time off its frames a NaN frame index, which dkist casts to an int: on x86-64 the
-    # least int64, off its table, which dkist leaves NaN, on ARM 0, frame 0's pointing. Such a world position, as
-    # another dataset's point gives, is off the image: NaN, as the forward transform says, not frame 0's x and y
-    from dkist.wcs.models import BaseVaryingCelestialTransform
-
-    def as_on_cpu(ind):
-        ind = np.asarray(getattr(ind, "value", ind), float)
-        return np.where(np.isnan(ind), cast, np.round(np.nan_to_num(ind))).astype(int)
-
-    monkeypatch.setattr(BaseVaryingCelestialTransform, "sanitize_index", staticmethod(as_on_cpu))
+def test_a_slit_jaw_pixel_at_a_time_off_its_frames_is_nan(sns):
+    # at a time off its frames irispy's slit-jaw gWCS goes on counting frames, at the first or last one's pointing. Such
+    # a world position, as another dataset's point gives, is off the image: NaN, as the forward transform says
     sji, _ = sns
     last = sji.shape[0] - 1
-    lon, lat, time = sji.coords.pixel_to_world_values(5, 6, last)
-    after = time + 0.6 * (time - sji.coords.pixel_to_world_values(5, 6, last - 1)[2])  # past the last frame, by its index
-    pixels = sji.coords.world_to_pixel_values(np.array([lon, lon]), np.array([lat, lat]), np.array([time, after]))
-    np.testing.assert_allclose([pixel[0] for pixel in pixels], [5, 6, last], atol=1e-6)
-    assert np.isnan([pixel[1] for pixel in pixels]).all()
-    assert np.isnan(sji.coords.world_to_pixel_values(lon, lat, after)).all()
+    for edge, inner in ((0, 1), (last, last - 1)):
+        lon, lat, time = sji.coords.pixel_to_world_values(5, 6, edge)
+        off = time + 0.6 * (time - sji.coords.pixel_to_world_values(5, 6, inner)[2])  # by its index
+        pixels = sji.coords.world_to_pixel_values(np.array([lon, lon]), np.array([lat, lat]), np.array([time, off]))
+        np.testing.assert_allclose([pixel[0] for pixel in pixels], [5, 6, edge], atol=1e-6)
+        assert np.isnan([pixel[1] for pixel in pixels]).all()
+        assert np.isnan(sji.coords.world_to_pixel_values(lon, lat, off)).all()
 
 
 def test_pixel_point_workaround_installs_only_where_glue_needs_it(sns, tmp_path, irispy_test_files):

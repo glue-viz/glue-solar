@@ -4,16 +4,20 @@ made to test with.
 """
 
 import os
+import re
 import sys
 import tarfile
 import traceback
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 from qtpy.QtCore import QSettings
 
+import astropy.units as u
 from astropy.io import fits
+from astropy.time import Time
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -154,11 +158,11 @@ def _aux_hdu(names, values):
     return fits.ImageHDU(data, header=fits.Header({name: i for i, name in enumerate(names)}))
 
 
-def _source_filename_hdu(start, column):
+def _source_filename_hdu(start, column, first=0):
     # Level 1 source filenames encode the exposure midpoints, e.g.
     # iris20210905_00183775_nuv.fits
     stamp = start[:10].replace("-", "")
-    names = [f"iris{stamp}_{hour:02d}000000_{column[:3].lower()}.fits" for hour in range(N_EXPOSURES)]
+    names = [f"iris{stamp}_{first + n:02d}000000_{column[:3].lower()}.fits" for n in range(N_EXPOSURES)]
     return fits.BinTableHDU.from_columns([fits.Column(name=column, format="66A", array=names)])
 
 
@@ -208,20 +212,22 @@ def _window_hdu(start, twave, xcen, ycen):
     return fits.ImageHDU(np.zeros((N_EXPOSURES, 4, 5), dtype=np.int16), header=header)
 
 
-def _write_raster(path, obsid, start):
+def _write_raster(path, obsid, start, scan=0):
+    first = N_EXPOSURES * scan  # an exposure an hour, the scans one after another
     primary = fits.PrimaryHDU(header=_header(
         "SPEC", obsid, start,
         NWIN=2,
         TDESC1="C II 1336", TDET1="FUV1", TWAVE1=1335.7,
         TDESC2="Mg II k 2796", TDET2="NUV", TWAVE2=2796.4,
     ))
+    primary.header["DATE_OBS"] = (Time(start) + first * u.hour).isot
     xcen, ycen = primary.header["XCEN"], primary.header["YCEN"]
     windows = [_window_hdu(start, primary.header[f"TWAVE{i}"], xcen, ycen) for i in (1, 2)]
     aux = _aux_hdu(
         ("TIME", "PZTX", "PZTY", "EXPTIMEF", "EXPTIMEN", "OBS_VRIX",
          "OPHASEIX", "XCENIX", "YCENIX", "PC2_2IX", "PC3_2IX"),
         {
-            "TIME": np.arange(N_EXPOSURES) * 3600.0,
+            "TIME": (first + np.arange(N_EXPOSURES)) * 3600.0,
             "EXPTIMEF": 2.0,
             "EXPTIMEN": 2.0,
             "XCENIX": xcen,
@@ -229,7 +235,7 @@ def _write_raster(path, obsid, start):
             "PC2_2IX": 1.0,
         },
     )
-    source = _source_filename_hdu(start, "NUVfilename")
+    source = _source_filename_hdu(start, "NUVfilename", first)
     fits.HDUList([primary, *windows, aux, source]).writeto(path)
 
 
@@ -244,7 +250,7 @@ def iris_tree(tmp_path_factory):
     raster_dir = root / f"{MD5}{stem}_raster"
     raster_dir.mkdir()
     for r in range(2):
-        _write_raster(raster_dir / f"{stem}_raster_t000_r0000{r}.fits", o, startobs(d, t))
+        _write_raster(raster_dir / f"{stem}_raster_t000_r0000{r}.fits", o, startobs(d, t), r)
     sdo_dir = root / f"{MD5}{stem}_SDO"
     sdo_dir.mkdir()
     aia = _header("AIA_3", f"{d}_{t}_{o}", startobs(d, t), TDESC1="171_THIN", TWAVE1=171.0, OBS_DESC="")
@@ -363,8 +369,10 @@ def irispy_test_files():
     """Real files shipped with irispy, from its test data folder."""
     from irispy.data.test import ROOTDIR
 
-    # its get_test_data_filenames helper is going away
+    # its get_test_data_filenames helper is going away; data_gap holds later scans, some with no exposure, of the same
+    # observations as other files
     files = [path for path in ROOTDIR.rglob("*") if path.is_file() and path.suffix not in (".py", ".pyc")]
+    files = [path for path in files if path.parent.name != "data_gap"]
     assert files
     return files
 
@@ -398,6 +406,23 @@ def int16_raster_copy(source, path, **header):
         windows = range(1, hdulist[0].header["NWIN"] + 1)
     path.parent.mkdir(exist_ok=True)
     return int16_copy(source, path, windows, **header)
+
+
+def later_scan(source, path, seconds):
+    """The raster file ``source`` written to ``path``, taken ``seconds`` later: irispy refuses one exposure twice."""
+    with fits.open(source, do_not_scale_image_data=True) as hdulist:  # int16 windows stay so, and load lazily
+        header, auxiliary = hdulist[0].header, hdulist[-2]
+        header["DATE_OBS"] = (Time(header["DATE_OBS"]) + seconds * u.s).isot
+        auxiliary.data[:, auxiliary.header["TIME"]] += seconds
+        hdulist.writeto(path)
+
+    def shifted(stamp):
+        time = datetime.strptime(stamp[0].decode(), "%Y%m%d_%H%M%S%f") + timedelta(seconds=float(seconds))
+        return time.strftime("%Y%m%d_%H%M%S%f")[:17].encode()
+
+    # irispy times an NUV exposure by its Level 1 file's name, changed in the file as astropy writes no changed text
+    path.write_bytes(re.sub(rb"\d{8}_\d{8}", shifted, path.read_bytes()))
+    return path
 
 
 # scan 0 of irispy's 3 test scans of 3860258481

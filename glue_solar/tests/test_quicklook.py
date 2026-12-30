@@ -23,7 +23,7 @@ from glue.core.roi import PolygonalROI, RectangularROI, XRangeROI, YRangeROI
 from glue.core.subset import RangeSubsetState, RoiSubsetState, SubsetState, roi_to_subset_state
 from glue.viewers.image.pixel_selection_subset_state import PixelSubsetState
 from glue.viewers.image.state import AggregateSlice
-from glue.viewers.profile.state import ProfileLayerState
+from glue.viewers.profile.state import ProfileLayerState, ProfileViewerState
 from glue_qt.app.application import GlueApplication
 from glue_qt.viewers.common.data_slice_widget import SliceWidget
 from glue_qt.viewers.image import ImageViewer
@@ -45,7 +45,7 @@ from astropy.wcs import WCS
 
 import glue_solar
 from glue_solar import describe
-from glue_solar.conftest import MD5, OBS_B, SCAN, find_irispy_test_file
+from glue_solar.conftest import MD5, OBS_B, SCAN, find_irispy_test_file, later_scan
 from glue_solar.quicklook import (
     MARK,
     Coordinator,
@@ -337,7 +337,7 @@ def test_the_menus_offer_what_can_act_on_the_data(bare_app, scans, irispy_test_f
         select_point(viewer, 2, 40)
         assert [entry for entry in offered(viewer) if entry in cuts] == cuts
     # none on 3824262996's single scan alone, which has no exposures or scans and no slit-jaw image loaded
-    [drift] = [path for path in irispy_test_files if "3824262996_raster" in path.name]
+    [drift] = [path for path in irispy_test_files if "wavelength_drift" in path.name and path.suffix == ".fits"]
     lone = quicklook(bare_app, raster_data([drift]))
     assert offered(lone["map"]) == [*time, "Clear point", *cuts, *blink, *overlaid(banded)]
 
@@ -1789,7 +1789,7 @@ def test_a_collapse_on_the_master_and_a_follower(bare_app, qtbot, irispy_test_fi
 
 
 @pytest.mark.remote_data
-def test_time_sync_on_a_negative_step_raster(bare_app, qtbot, irispy_data):
+def test_time_sync_on_a_negative_step_raster(bare_app, qtbot, tmp_path, irispy_data):
     # 3400109360: STEPS_AV -0.998, so irispy's orientation makes Time run backwards along the step axis
     [path] = irispy_data("iris_l2_20250328_225628_3400109360_cutout_raster.tar.gz")
     [scan] = raster_data([path])
@@ -1816,10 +1816,10 @@ def test_time_sync_on_a_negative_step_raster(bare_app, qtbot, irispy_data):
         text = f" · Δt {delta:+.1f} s" if matched else f"NO MATCH Δt = {delta:+.1f} s"
         qtbot.waitUntil(lambda text=text: text in readout(viewers["map"]))
     # a stack of the scan and its copy one scan later, with a slit-jaw image across both as master
-    [stack] = raster_data([path, path], stack=True)
-    later = stack[stack.id["Time"]].copy()
-    later[1] += last - first + np.median(np.abs(np.diff(times)))
-    stack.update_components({stack.id["Time"]: later})
+    seconds = (last - first + np.median(np.abs(np.diff(times)))) / np.timedelta64(1, "s")
+    copy = later_scan(path, tmp_path / "iris_l2_20250328_225628_3400109360_raster_t000_r00001.fits", seconds)
+    [stack] = raster_data([path, copy], stack=True)
+    later = stack[stack.id["Time"]]
     span = later.max() - first
     sji = slit_jaw(first + np.arange(40) * span / 39, stack, label="SJI_2796")
     viewers = quicklook(bare_app, [stack, sji])
@@ -2612,10 +2612,11 @@ def past(raster, sji, end, inner, frame):
     return 2 * end - inner
 
 
-def repointed(path, irispy_test_files, step=0.0, drift=0.0, roll=0.0):
+def repointed(path, irispy_test_files, step=0.0, drift=0.0, roll=0.0, days=0):
     """
     The sit-and-stare fixture's raster written to ``path``, stepping ``step`` arcsec west and drifting ``drift`` arcsec
-    north per exposure, with its slit rolled ``roll`` degrees: a scanning raster unless ``step`` is 0.
+    north per exposure, with its slit rolled ``roll`` degrees: a scanning raster unless ``step`` is 0; its FUV exposures
+    ``days`` later, as irispy stacks no scans that overlap in time.
     """
     with fits.open(find_irispy_test_file(irispy_test_files, SNS.format("raster_t000_r00000"))) as hdulist:
         aux, header = hdulist[-2], hdulist[0].header  # before the Level 1 file names
@@ -2625,6 +2626,8 @@ def repointed(path, irispy_test_files, step=0.0, drift=0.0, roll=0.0):
         roll = np.radians(roll)
         aux.data[:, aux.header["PC3_2IX"]], aux.data[:, aux.header["PC2_2IX"]] = np.sin(roll), np.cos(roll)
         header["STEPS_AV"] = step
+        header["DATE_OBS"] = (Time(header["DATE_OBS"]) + days * u.day).isot
+        aux.data[:, aux.header["TIME"]] += days * 86400
         hdulist.writeto(path)
     return path
 
@@ -2636,12 +2639,12 @@ def drifting_stack(tmp_path, irispy_test_files):
     middle step, its last the second.
     """
     paths = [
-        repointed(tmp_path / SNS.format(f"raster_t000_r0000{i}"), irispy_test_files, step=0.3, drift=0.1 * i)
+        repointed(tmp_path / SNS.format(f"raster_t000_r0000{i}"), irispy_test_files, step=0.3, drift=0.1 * i, days=i)
         for i in range(2)
     ]
     [stack] = raster_data(paths, ["Si IV 1403"], stack=True)
     times = stack[stack.id["Time"]].copy()
-    times[1] += (times.max() - times.min()) / 2
+    times[1] = times[0] + np.ptp(times[0]) / 2
     stack.update_components({stack.id["Time"]: times})
     return stack, [data for path in paths for data in raster_data([path], ["Si IV 1403"])]
 
@@ -2697,11 +2700,11 @@ def test_sji_to_raster_on_a_scanning_raster_and_a_stack(tmp_path, irispy_test_fi
 
     # a stack of the scan and a copy right after it drifting north: the scan nearest the frame's time at the step, and
     # the slit row in that scan's own pointing
-    later = repointed(tmp_path / SNS.format("raster_t000_r00001"), irispy_test_files, step=0.3, drift=0.01)
+    later = repointed(tmp_path / SNS.format("raster_t000_r00001"), irispy_test_files, step=0.3, drift=0.01, days=1)
     [stack] = raster_data([path, later], ["Si IV 1403"], stack=True)
     alone = [raster, *raster_data([later], ["Si IV 1403"])]
     times = stack[stack.id["Time"]].copy()
-    times[1] += times.max() - times.min()
+    times[1] = times[0] + np.ptp(times[0])
     stack.update_components({stack.id["Time"]: times})
     frames = sji[sji.id["Time"]][:, 0, 0]
     scans = []
@@ -2724,7 +2727,7 @@ def test_a_click_on_a_first_or_last_step_s_slit_reaches_it(irispy_data):
     """
     3620107423's 29 scans of a 4-step raster and its SJI 1400, a frame at steps 0 and 2 of each scan: the exposure taken
     with a frame, placed on it, comes back, at a first step too, whose scans drift past scan 0's; and a place up to half
-    a step past a first or last step is that step's. WCSLIB's -TAB inverse has no pixel past an edge step's center.
+    a step past a first or last step is that step's.
     """
     [stack] = raster_data(irispy_data("iris_l2_20250613_123658_3620107423_raster.tar.gz"), ["C II 1336"], stack=True)
     sji = image_data(irispy_data("iris_l2_20250613_123658_3620107423_SJI_1400_t000.fits.gz"))
@@ -2801,6 +2804,19 @@ def test_a_region_on_a_map_with_its_axes_swapped(bare_app, monkeypatch, irispy_t
     region = draw_region(bare_app, viewers["map"], roi)
     pixels = roi_to_subset_state(roi, x_att=raster.pixel_component_ids[1], y_att=raster.pixel_component_ids[0])
     check_outline(monkeypatch, raster, sji, region, pixels)
+
+
+def test_a_region_over_missing_exposures_is_outlined_by_the_others():
+    """
+    irispy's data_gap 3620104038 r00049, whose steps 7 to 15 have no pointing: a NaN corner would select nothing. The
+    outline ends at step 6's center, as between it and step 7 there is no place.
+    """
+    from irispy.data.test import ROOTDIR
+
+    [raster] = raster_data(list((ROOTDIR / "data_gap").glob("*_3620104038_raster_*")))[:1]
+    for roi, inside in ((RectangularROI(2.6, 12.4, 1.6, 6.4), {3, 4, 5}), (RectangularROI(8.6, 12.4, 1.6, 6.4), set())):
+        world = glue_solar.quicklook._outline_region(raster, roi, 0, 1, (0, 0, 0))
+        assert set(np.flatnonzero(world.to_mask(raster).any(axis=(1, 2)))) - {6} == inside
 
 
 def test_a_stack_map_region_reaches_another_window_by_its_outline(bare_app, monkeypatch, irispy_test_files):
@@ -2890,12 +2906,12 @@ def test_a_raster_region_edits_only_a_region_picked_to_edit(bare_app, irispy_tes
 
 def inside_in_frame(raster, sji, frame, roi):
     """
-    Whether each raster pixel lies inside ``roi`` within slit-jaw frame ``frame``, between its first and last pixel
-    centers, from the datasets' coordinates.
+    Whether each raster pixel lies inside ``roi`` within slit-jaw frame ``frame``, to its outer pixels' edges, from the
+    datasets' coordinates.
     """
     step, slit = np.indices(raster.shape[:2])
     x, y = raster_point_on_sji(raster, sji, step, slit, frame)
-    inside = roi.contains(x, y) & (0 <= x) & (x <= sji.shape[2] - 1) & (0 <= y) & (y <= sji.shape[1] - 1)
+    inside = roi.contains(x, y) & (-0.5 <= x) & (x <= sji.shape[2] - 0.5) & (-0.5 <= y) & (y <= sji.shape[1] - 0.5)
     return np.repeat(inside[..., None], raster.shape[2], axis=2)
 
 
@@ -4435,9 +4451,11 @@ def test_a_slit_jaw_click_moves_the_point_with_the_raster_panels_turned_off(
 
 def test_what_a_slit_jaw_click_moves_on_a_stack(bare_app, qtbot, tmp_path, irispy_test_files):
     path = repointed(tmp_path / SNS.format("raster_t000_r00000"), irispy_test_files, step=0.3)
-    [stack] = raster_data([path, path], ["Si IV 1403"], stack=True)
+    later = repointed(tmp_path / SNS.format("raster_t000_r00001"), irispy_test_files, step=0.3, days=1)
+    [stack] = raster_data([path, later], ["Si IV 1403"], stack=True)
     times = stack[stack.id["Time"]].copy()
-    times[0] -= times.max() - times.min()  # scan 0 before the slit-jaw image, scan 1 during it
+    times[1] = times[0]
+    times[0] -= np.ptp(times[1])  # scan 0 before the slit-jaw image, scan 1 during it
     stack.update_components({stack.id["Time"]: times})
     _, sji = sit_and_stare(irispy_test_files)
     # the slit-jaw image first: glue tells the stack's subset of the click after the coordinator has replaced it
@@ -5171,6 +5189,44 @@ def test_the_point_window_places_the_point_on_each_slit_jaw_image(bare_app, qtbo
     viewers["sji"][1].close(warn=False)
     settle(qtbot, window)
     assert rows(window) == [unpointed(data, sync(viewer)) for data, viewer in shows[:2]]
+
+
+def test_a_scan_with_no_data_has_no_point_on_a_slit_jaw_image(bare_app, qtbot, irispy_test_files):
+    """
+    irispy's data_gap files of 3860258481: r00066 has no data, its pointing NaN, and r00067 one
+    exposure, at step 2; with a slit-jaw image as of the same observation.
+    """
+    from irispy.data.test import ROOTDIR
+
+    [stack] = raster_data(sorted((ROOTDIR / "data_gap").glob("*_3860258481_*")), ["Si IV 1403"], stack=True)
+    sji = image_data(find_irispy_test_file(irispy_test_files, SNS.format("SJI_1400_t000")))
+    sji.meta.update(OBSID=stack.meta["OBSID"], STARTOBS=stack.meta["STARTOBS"])
+    viewers = quicklook(bare_app, [stack, sji])
+    window, coord, [sji_viewer] = point_window(bare_app), coordinator(bare_app.data_collection), viewers["sji"]
+    settle(qtbot, window)
+    assert coord.point.slices[0].start == 0  # scan 0, r00066
+    assert coord.point_on(sji_viewer) is None
+    assert "outside SJI FOV" not in readout(sji_viewer)
+    assert rows(window)[1][:6] == [sji.label, "", "", "", "", ""]
+    # r00067's exposure is placed, off this image of another place
+    slide(viewers["map"], 0, 1)
+    select_point(viewers["map"], 2, 50)
+    settle(qtbot, window)
+    assert np.isfinite(coord.point_on(sji_viewer)).all()
+    assert rows(window)[1][1] == "outside SJI FOV"
+
+
+def test_a_raster_file_with_no_data_opens_alone_in_a_quicklook(bare_app):
+    """irispy's data_gap r00066, whose longitude, glue's first Profile x axis, is NaN."""
+    from irispy.data.test import ROOTDIR
+
+    installed = ProfileViewerState._reset_x_limits is glue_solar.glue_patches._reset_x_limits
+    assert installed == glue_solar.glue_patches.needs_profile_nan_limits_workaround()  # probes glue's own method
+    assert not glue_solar.glue_patches.needs_profile_nan_limits_workaround(glue_solar.glue_patches._reset_x_limits)
+    [scan] = raster_data(list((ROOTDIR / "data_gap").glob("*_r00066_*")), ["Si IV 1403"])
+    state = quicklook(bare_app, [scan])["spectrum"].state
+    assert state.x_att is scan.world_component_ids[-1]  # wavelength
+    assert np.isfinite([state.x_min, state.x_max]).all()
 
 
 def test_each_quicklook_has_its_own_point_window(bare_app, qtbot, monkeypatch, scans):

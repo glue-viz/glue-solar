@@ -7,6 +7,7 @@ IRIS data share.
 """
 
 import copy
+import itertools
 import mmap
 import sys
 import threading
@@ -461,6 +462,25 @@ def test_the_time_axis_is_named_scan_time(tmp_path):
             hdulist[0].header[f"CNAME{axis}"] = name
     cube = sst_data(path)
     assert [cid.label for cid in cube.world_component_ids] == ["Scan Time", "Wavelength", "Spatial Y", "Spatial X"]
+
+
+@pytest.mark.parametrize("stokes", [1, 4])
+def test_a_nan_pixel_is_nan_on_the_axes_of_the_table_alone(tmp_path, stokes):
+    """
+    For each set of NaN pixel axes, as astropy 8.0.3 gave: astropy 8.1's wcslib crashes on them on x86-64
+    (astropy#20919), where alone this fails without glue_patches' `_all_pix2world`.
+    """
+    write_sst_cube(tmp_path / "cube.fits", (3, stokes, 5, 12, 16), drift=(5.0, -3.0))
+    wcs = sst_data(tmp_path / "cube.fits").coords
+    n, inside = wcs.pixel_n_dim, wcs.pixel_to_world_values(*[2.0] * wcs.pixel_n_dim)
+    assert np.isfinite(inside).all()
+    for lost in itertools.product([False, True], repeat=n):
+        on_stokes = [n == 5 and axis == 3 for axis in range(n)]
+        table = any(gone for gone, own in zip(lost, on_stokes) if not own)
+        expected = [np.nan if (gone if own else table) else at for at, gone, own in zip(inside, lost, on_stokes)]
+        pixels = [np.array([np.nan if gone else 2.0, 2.0]) for gone in lost]
+        np.testing.assert_allclose(np.transpose(wcs.pixel_to_world_values(*pixels)), [expected, inside], rtol=1e-12)
+        np.testing.assert_allclose(wcs.pixel_to_world_values(*[pixel[0] for pixel in pixels]), expected, rtol=1e-12)
 
 
 def test_an_image_viewer_shows_a_cube_without_specsys(app, qtbot, tmp_path):

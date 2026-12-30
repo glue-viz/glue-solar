@@ -9,7 +9,6 @@ import numpy as np
 from glue_qt.utils.decorators import messagebox_on_error
 
 import astropy.units as u
-from astropy.wcs import WCS
 from astropy.wcs.wcsapi.wrappers import SlicedLowLevelWCS
 
 from glue_solar import describe
@@ -32,6 +31,15 @@ FRAMES = 2
 # Samples per irispy call, which holds about 25 bytes for each: four times the line moments' slab, since each slab
 # reads `FRAMES` more on either side (17 s, not 22 s, for the 400 frames of 4000255147's SJI 1400; 15 s in one call)
 SLAB = 2**23
+# What irispy's reads hold a frame of, by which it places its bad-pixel table: the slit's place, and the shift the
+# pipeline moved the frame by with its flag
+_DUST_POINTING = {
+    "slit x position": u.pix,
+    "slit y position": u.pix,
+    "poffxsji": u.pix,
+    "poffysji": u.pix,
+    "pofffsji": u.one,
+}
 
 
 def _check_sji(data):
@@ -66,6 +74,7 @@ def remove_dust(data):
     ValueError
         For other data than an IRIS slit-jaw image, one whose dust is removed already, or one rebinned or regridded.
     """
+    from irispy.meta import SJIMeta
     from irispy.sji import SJICube
     from irispy.utils.dust import remove_dust as irispy_remove_dust
 
@@ -78,15 +87,15 @@ def remove_dust(data):
         rows = (slice(low, high),)
         slab = data[cid, rows]  # scaled float32, NaN where missing: irispy refuses the raw int16
         # the file's channel, summing and frame headers, which place irispy's bad-pixel table
-        meta = {**data.meta, "exposure time": data[exposure, (*rows, 0, 0)] * u.s}
+        meta = SJIMeta({**data.meta, "exposure time": data[exposure, (*rows, 0, 0)] * u.s})
         with WCS_LOCK:
             wcs = SlicedLowLevelWCS(data.coords._wcs, (*rows, slice(None), slice(None)))
         # saturated samples masked, as irispy's reads mask them, so never a replacement; kept at their value unless next
         # to dust, which irispy replaces like any neighbour
         saturated = at_ceiling(slab)
-        cube = SJICube(slab, wcs, mask=np.isnan(slab) | saturated, meta=meta)
-        for name in ("slit x position", "slit y position"):  # where the table goes in each frame, as irispy's reads
-            cube.extra_coords.add(name, 0, np.asarray(data.meta[name])[rows] * u.pix)
+        cube = SJICube(slab, wcs, unit=u.DN, mask=np.isnan(slab) | saturated, meta=meta)
+        for name, unit in _DUST_POINTING.items():  # where the table goes in each frame, as irispy's reads
+            cube.extra_coords.add(name, 0, np.asarray(data.meta[name])[rows] * unit)
         clean = irispy_remove_dust(cube, temporal_window=FRAMES)
         kept = slice(start - low, start - low + frames)
         values[start : start + frames] = np.where(clean.mask[kept] & ~saturated[kept], np.nan, clean.data[kept])
@@ -123,33 +132,13 @@ def remove_dust_iris(data, data_collection):
     analysis.start(data_collection, f"Removing dust from {data.label}…", "Could not remove dust", remove_dust, data)
 
 
-def _scan_wcses(data):
-    """
-    The FITS WCSes beneath the coordinates of ``data``, an IRIS raster window or stack, and any 'IRIS: rebin…': the
-    window's own, or a stack's each scan's (`stack_wcs`).
-    """
-    wcs = data.coords._wcs
-    while not isinstance(wcs, WCS) and not hasattr(wcs, "_wcses"):
-        wcs = wcs._wcs
-    return getattr(wcs, "_wcses", [wcs])
-
-
 def _check_radiance(data):
     """
-    Raise why ``data`` is not an IRIS raster window or stack that can be calibrated: one calibrated already, or a stack
-    with a scan whose pixel sizes, CDELT1-3, differ from its first scan's, which give every scan's factor.
+    Raise why ``data`` is not an IRIS raster window or stack that can be calibrated, or is calibrated already.
     """
     analysis.check(data)
     if data.find_component_id(f"{data.main_components[0].label} radiance") is not None:
         raise ValueError(f"{data.label} has its radiance already.")
-    with WCS_LOCK:
-        cdelts = [wcs.wcs.cdelt.tolist() for wcs in _scan_wcses(data)]
-    differs = next((k for k, cdelt in enumerate(cdelts) if cdelt != cdelts[0]), None)
-    if differs is not None:
-        raise ValueError(
-            f"The pixel sizes (CDELT1-3) of scan {differs} of {data.label} differ from scan 0's, whose spectral "
-            f"dispersion and solid angle the calibration takes for every scan."
-        )
 
 
 def radiometric_calibration(data):
@@ -160,12 +149,10 @@ def radiometric_calibration(data):
     erg / (Angstrom s sr cm2).
 
     The factor is irispy's ``radiometric_calibration``'s: ``calculate_dn_to_radiance_factor`` of the window's
-    wavelengths, detector, spectral dispersion and pixel solid angle, with the effective area of irispy's latest
-    response at its ``DATE_OBS``; a stack's with the first scan's spectral dispersion and solid angle, which every
-    scan's pixel sizes, CDELT1-3, must equal, and at the stack's ``DATE_OBS``, its first scan's, which only picks the
-    response; NaN at wavelengths the response does not cover. A bin of rebinned data is the mean of the window's
-    pixels, so the factor takes their spectral dispersion and solid angle, and the effective area at the bin's
-    wavelength, its pixels' mean.
+    wavelengths, detector, spectral dispersion and pixel solid angle, which irispy reads every scan of a stack with,
+    with the effective area of irispy's latest response at its ``DATE_OBS``, a stack's its first scan's; NaN at
+    wavelengths the response does not cover. A bin of rebinned data is the mean of the window's pixels, so the factor
+    takes their spectral dispersion and solid angle, and the effective area at the bin's wavelength, its pixels' mean.
 
     Returns
     -------
@@ -175,11 +162,9 @@ def radiometric_calibration(data):
     Raises
     ------
     ValueError
-        For other data than an IRIS raster window or stack, one calibrated already, or a stack with a scan whose
-        CDELT1-3 differ from its first scan's.
+        For other data than an IRIS raster window or stack, or one calibrated already.
     """
-    from irispy.spectrograph import SpectrogramCube
-    from irispy.utils.constants import RADIANCE_UNIT
+    from irispy.utils.constants import RADIANCE_UNIT, SLIT_WIDTH
     from irispy.utils.response import get_latest_response
     from irispy.utils.spectrograph import calculate_dn_to_radiance_factor
 
@@ -187,21 +172,14 @@ def radiometric_calibration(data):
     cid = data.main_components[0]
     label = f"{cid.label} radiance"
     rate, unit = data.id[f"{cid.label} DN / s"], analysis.unit(data)
-    scan, zeros = (0,) * (data.ndim - 3), np.broadcast_to(np.float32(0), data.shape[-3:])
-    meta = _irispy_meta(data, scan)  # its DATE_OBS, a stack's first scan's, every scan's
-    response = get_latest_response(meta.date_reference)
-    # the window's own, a stack's first scan's, whose pixel sizes are every scan's (`_check_radiance`)
-    pixel = SpectrogramCube(zeros, _scan_wcses(data)[0])  # of the window's pixels, of which a bin is the mean
-    with WCS_LOCK:  # irispy reads these from the astropy WCS's struct, which no `_LockedWCS` call guards
-        dispersion, solid_angle = pixel.spectral_dispersion, pixel.solid_angle
-    cube = SpectrogramCube(zeros, SlicedLowLevelWCS(data.coords._wcs, (*scan, ...)))
+    meta = _irispy_meta(data, (0,) * (data.ndim - 3))  # its DATE_OBS, a stack's first scan's
     factor = calculate_dn_to_radiance_factor(
-        iris_response=response,
-        # irispy's values, 40 ms sooner; a bin's at its middle, its pixels' mean; a stack's scans share them (stack_wcs)
-        wavelength=cube.axis_world_coords_values(cube.wavelength_axis)[0],
+        iris_response=get_latest_response(meta.date_reference),
+        wavelength=describe.wavelengths(data)[0] * u.AA,  # a bin's at its middle, its pixels' mean
         detector_type=meta.detector_band,
-        spectral_dispersion_per_pixel=dispersion,
-        solid_angle=solid_angle,
+        # the window's pixels', of which a bin is the mean, as irispy's cube has them
+        spectral_dispersion_per_pixel=meta["spectral dispersion"],
+        solid_angle=meta["slit pixel scale"] * SLIT_WIDTH,
     )
     factor = (unit.to(u.photon / u.s) * u.photon / u.s * factor).to_value(RADIANCE_UNIT)  # of 1 DN / s
     per_rate = _BroadcastComponent(np.broadcast_to(factor, data.shape), units=str(RADIANCE_UNIT / (u.DN / u.s)))

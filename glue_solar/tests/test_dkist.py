@@ -2726,3 +2726,19 @@ def test_a_dkist_file_read_before_its_values_hdu_is_written_reads_once_whole(tmp
     # not the file as astropy opened it, which never finds its second HDU
     shutil.copy(tmp_path / "whole.fits", tmp_path / "0.fits")
     np.testing.assert_array_equal(data.get_data(cid, view=view), values[0])
+
+
+@pytest.mark.parametrize("repeats", [2, 4, 8])
+def test_exposures_of_one_pointing_are_on_their_raster(repeats):
+    """As an IRIS sit-and-stare raster's, or one of several exposures a position: those at its ends were at no step."""
+    rng = np.random.default_rng(0)
+    starts = np.repeat(np.arange(8 // repeats), repeats)[:, None] * [1.0, 0.0] + [100.0, -200.0]
+    pixels = [0.0, 0.166] + rng.normal(0, 1e-6, (8, 2))  # slits not quite parallel
+    places = starts[:, None] + np.arange(400)[:, None] * pixels[:, None]
+    found = _SlitAt(starts, pixels, False)(places[..., 0], places[..., 1])
+    np.testing.assert_allclose(starts[np.round(found).astype(int)], np.broadcast_to(starts[:, None], places.shape))
+    # past an end, a step of that position, not one on the way to the next, however rounding orders its exposures
+    starts[[0, -1], 0] += [1e-6, -1e-6]
+    first, last = _SlitAt(starts, pixels, False)(starts[[0, -1], 0] + [-0.005, 0.005], starts[[0, -1], 1])
+    assert 0 <= first <= repeats - 1
+    assert 8 - repeats <= last <= 7

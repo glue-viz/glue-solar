@@ -1033,8 +1033,8 @@ class Coordinator(HubListener):
     def point_on(self, viewer):
         """
         Where the point of a raster of the same observation falls in ``viewer``'s slit-jaw frame, as
-        (x, y) pixels projected through that frame's own coordinates, or None; a DKIST raster's in its context image's
-        frame, beside it too (`tile_on`).
+        (x, y) pixels projected through that frame's own coordinates, or None, as for an exposure with no pointing; a
+        DKIST raster's in its context image's frame, beside it too (`tile_on`).
         """
         point, sji = self.point, viewer.state.reference_data
         if point is not None and describe.dkist(sji) == "imager":
@@ -1068,7 +1068,8 @@ class Coordinator(HubListener):
         if self._placed[0] != key:
             lon, lat = describe.lon_lat(point.reference_data, pixel)
             x, y = describe.frame_pixels(sji, [frame, 0, 0], lon, lat)
-            self._placed = (key, (float(x), float(y)))
+            # NaN for an exposure missing on both detectors, as in a raster file with no data
+            self._placed = (key, (float(x), float(y)) if np.isfinite([x, y]).all() else None)
         return self._placed[1]
 
     def footprint_on(self, viewer):
@@ -1286,12 +1287,12 @@ def _within_half_turn(lon, lat):
 
 def _outline_region(raster, roi, x_axis, y_axis, slices):
     """
-    ``roi`` on ``raster``'s pixel axes at ``slices`` as a helioprojective region (#116): within the outer pixel centers,
+    ``roi`` on ``raster``'s pixel axes at ``slices`` as a helioprojective region (#116): within the outer pixels' edges,
     past which glue's inverse places nothing, with a corner at each step crossed, between which the coordinates are
     linear; a slit-jaw frame's are linear throughout.
     """
-    margin = 1e-6  # so that pixel centers on the edge, such as another window's of the raster, are inside
-    box = Bbox([[-margin, -margin], [raster.shape[x_axis] - 1 + margin, raster.shape[y_axis] - 1 + margin]])
+    edge = 0.5 - 1e-6  # inside the pixels, however the clip rounds: past them a raster's coordinates are NaN
+    box = Bbox([[-edge, -edge], [raster.shape[x_axis] - 1 + edge, raster.shape[y_axis] - 1 + edge]])
     vertices = np.column_stack(roi.to_polygon())
     clipped = Path(np.vstack([vertices, vertices[:1]]), closed=True).clip_to_bbox(box).to_polygons()
     along = int(y_axis == raster.ndim - 3)  # the outline's coordinate along the steps
@@ -1307,6 +1308,8 @@ def _outline_region(raster, roi, x_axis, y_axis, slices):
     pixel = [np.full(len(x), getattr(s, "center", s)) for s in slices]
     pixel[x_axis], pixel[y_axis] = x, y
     lon, lat = describe.lon_lat(raster, pixel)
+    placed = np.isfinite(lon) & np.isfinite(lat)  # not at a missing exposure: glue's polygon with a NaN holds nothing
+    lon, lat = lon[placed], lat[placed]
     types = list(raster.coords.world_axis_physical_types)
     lon_id, lat_id = (
         raster.world_component_ids[raster.ndim - 1 - types.index(f"custom:pos.helioprojective.{angle}")]

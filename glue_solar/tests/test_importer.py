@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from irispy.io import read_files
+from irispy.io import read_raster, read_sji
 from qtpy.QtCore import QEvent, QMetaObject, Qt
 from qtpy.QtGui import QCursor
 from qtpy.QtTest import QTest
@@ -23,12 +23,22 @@ from astropy.wcs.wcsapi import HighLevelWCSWrapper
 from astropy.wcs.wcsapi.high_level_api import values_to_high_level_objects
 from astropy.wcs.wcsapi.wrappers import BaseWCSWrapper
 
-from glue_solar.conftest import MD5, OBS_A, OBS_B, OBS_C, OBS_S, find_irispy_test_file, int16_raster_copy, startobs
+from glue_solar.conftest import (
+    MD5,
+    OBS_A,
+    OBS_B,
+    OBS_C,
+    OBS_S,
+    find_irispy_test_file,
+    int16_raster_copy,
+    later_scan,
+    startobs,
+)
 from glue_solar.sources.iris import is_iris_fits, read_iris_file
+from glue_solar.sources.loaders import iris
 from glue_solar.sources.loaders.iris import (
     _RUNNING,
     QtIRISImporter,
-    _raster_collection_data,
     image_data,
     raster_data,
 )
@@ -119,27 +129,33 @@ def test_load_selected_real_sji(qtbot, tmp_path, irispy_test_files):
 
 def counted_reads(monkeypatch, on_read=None):
     """
-    The ``(files, spectral_windows)`` of each read of raster files, as the loaders make them; ``on_read(n)`` after the
-    n-th, on the thread that reads.
+    The ``(files, windows)`` of each read of raster files, as the loaders make them: each file's, then for a stack
+    irispy's of its files together; ``on_read(n)`` after the n-th, on the thread that reads.
     """
     reads = []
 
-    def read(files, **kwargs):
-        collection = read_files(files, **kwargs)
-        reads.append((files, kwargs["spectral_windows"]))
-        if on_read is not None:
-            on_read(len(reads))
-        return collection
+    def counted(read):
+        def count(files, spectral_windows=None, **kwargs):
+            result = read(files, spectral_windows, **kwargs)
+            reads.append((files, spectral_windows))
+            if on_read is not None:
+                on_read(len(reads))
+            return result
 
-    monkeypatch.setattr("irispy.io.read_files", read)  # the loaders import it as they read
+        return count
+
+    # the loaders import irispy's as they read
+    monkeypatch.setattr(
+        "irispy.io.read_raster", counted(lambda files, windows, **kw: read_raster(files, spectral_windows=windows, **kw))
+    )
+    monkeypatch.setattr(iris, "_raw_windows", counted(iris._raw_windows))
     return reads
 
 
-def test_ticked_raster_windows_of_an_observation_are_read_together_file_by_file(qtbot, monkeypatch,
-                                                                                 irispy_test_files):
+def test_ticked_raster_windows_of_an_observation_are_read_together_file_by_file(qtbot, monkeypatch, stack_paths):
     # each read maps the file, and a mapped file stays open; one file at a time, so that a load can stop between them
     reads = counted_reads(monkeypatch)
-    scans = sorted(path for path in irispy_test_files if "3860258481_raster_t000_r" in path.name)
+    scans = stack_paths
     dialog = QtIRISImporter(scans[0].parent)
     qtbot.addWidget(dialog)
     scanned(qtbot, dialog)
@@ -149,7 +165,7 @@ def test_ticked_raster_windows_of_an_observation_are_read_together_file_by_file(
         entry.setCheckState(0, Qt.Checked)
     load_selected(qtbot, dialog)
     windows = [name for _, _, name, _ in dialog.loaded]
-    assert reads == [([scan], windows) for scan in scans]
+    assert reads == [(scan, windows) for scan in scans]
     assert len(windows) == 2
     for _, _, name, datasets in dialog.loaded:
         assert [data.label for data in datasets] == [data.label for data in raster_data(scans, [name])]
@@ -203,8 +219,8 @@ def test_load_reads_a_file_at_a_time_off_the_gui_thread(dialog, qtbot, monkeypat
     dialog.progress.valueChanged.connect(lambda value: progress.append((value, any(w.isEnabled() for w in widgets))))
     load_selected(qtbot, dialog)
     assert dialog.result() == QDialog.Accepted
-    assert len(reads) == 2
-    assert on_gui == [False, False, True]  # the reads, then the result
+    assert [files for files, _ in reads] == [*reads[2][0], reads[2][0]]  # each file, then irispy's of them together
+    assert on_gui == [False, False, False, True]  # the reads, then the result
     # from the scan's 100%, the slit-jaw file, each raster file, then the color limits
     assert progress == [(0, False), (25, False), (50, False), (75, False), (100, False)]
     assert [data.ndim for data in dialog.datasets] == [3, 4]
@@ -229,20 +245,32 @@ def test_stop_keeps_the_entries_read_in_full(dialog, qtbot, monkeypatch):
     assert data.get_component(data.main_components[0])._counts is not None  # not left to its first viewer
 
 
-def test_stop_keeps_every_window_of_a_raster_read_in_full(dialog, qtbot, monkeypatch):
-    # both windows of OBS_A come from the same two raster files, read together: Stop during file 2 (the last)
+@pytest.mark.parametrize("stack", [False, True])
+def test_stop_keeps_every_window_of_a_raster_read_in_full(dialog, qtbot, monkeypatch, stack):
+    # both windows of OBS_A come from the same two raster files, read together: Stop during the last read, of file 2, or
+    # for a stack irispy's of both files, each only opened until then
     tick(dialog, "C II", "Mg II k")
-    dialog.stack.setChecked(True)
+    dialog.stack.setChecked(stack)
+    last = 3 if stack else 2
 
-    def stop_in_the_last_file(n):
-        if n == 2:
+    def stop_in_the_last_read(n):
+        if n == last:
             from_the_worker(dialog.cancel, "click")
 
-    reads = counted_reads(monkeypatch, stop_in_the_last_file)
+    reads = counted_reads(monkeypatch, stop_in_the_last_read)
     load_selected(qtbot, dialog)
-    assert len(reads) == 2
+    assert len(reads) == last
     assert dialog.result() == QDialog.Accepted
     assert [name for _, _, name, _ in dialog.loaded] == ["C II 1336", "Mg II k 2796"]
+
+
+def test_stop_before_a_stack_s_files_are_read_together_loads_nothing(dialog, qtbot, monkeypatch):
+    tick(dialog, "C II")
+    dialog.stack.setChecked(True)
+    reads = counted_reads(monkeypatch, lambda n: n == 2 and from_the_worker(dialog.cancel, "click"))
+    load_selected(qtbot, dialog)
+    assert len(reads) == 2
+    assert dialog.status.text() == "Nothing was loaded"
 
 
 def test_a_load_that_reads_nothing_keeps_the_browser_open_with_its_ticks(dialog, qtbot, monkeypatch):
@@ -265,15 +293,13 @@ def test_a_failure_once_the_files_are_read_reads_none_again(dialog, qtbot, monke
     tick(dialog, "Mg II k")
     dialog.stack.setChecked(True)
 
-    def fail(collection, **kwargs):
-        if any(len(cubes) > 1 for cubes in collection.values()):  # the scans together, not one alone
-            raise ValueError("the scans differ")
-        return _raster_collection_data(collection, **kwargs)
+    def fail(*args):
+        raise ValueError("the scans differ")
 
-    monkeypatch.setattr("glue_solar.sources.loaders.iris._raster_collection_data", fail)
+    monkeypatch.setattr(iris, "_stack_data", fail)
     reads = counted_reads(monkeypatch)
     load_selected(qtbot, dialog)
-    assert len(reads) == 2  # each file once: none again to find the one that fails
+    assert len(reads) == 3  # each file once and both together: none again to find the one that fails
     assert dialog.status.text() == "Loading Mg II k 2796 from 2 raster files failed: the scans differ"
 
 
@@ -413,7 +439,7 @@ def test_sot_cubes_are_listed_by_observation_and_loaded(qtbot, tmp_path, irispy_
     shutil.copy2(sot[-1], repeat)
     assert {obs.obsid: list(obs.sot) for obs in scan_directory(tmp_path)} == {
         "3603259402": ["G band 4305"],
-        "3680100932": ["TF Na I 5896", "6302A B_LOS", f"6302A B_LOS ({repeat.stem})"],  # as irispy's read_files keys
+        "3680100932": ["TF Na I 5896", "6302A B_LOS", f"6302A B_LOS ({repeat.stem})"],  # as irispy's read_raster keys
     }
     assert len(find_observation_files(tmp_path)) == 4
 
@@ -862,7 +888,7 @@ def test_file_open_reads_no_header_from_a_file_that_does_not_start_as_fits(tmp_p
 
 def test_real_sji_adapter_preserves_mask_units_and_coordinates(irispy_test_files):
     path = find_irispy_test_file(irispy_test_files, "iris_l2_20210905_001833_3620258102_SJI_1400_t000.fits")
-    cube = read_files(path, memmap=False, uncertainty=False)
+    cube = read_sji(path)
     data = image_data(path)
 
     science, mask, _time, exposure = data.main_components
@@ -937,8 +963,8 @@ def test_labels_name_the_window_and_its_observation_and_results_follow_them(iris
 def test_real_raster_preserves_exact_exposure_times(irispy_test_files):
     path = find_irispy_test_file(irispy_test_files, "iris_l2_20140329_140938_3860258481_raster_t000_r00000.fits")
     data = raster_data([path], ["C II 1336"], stack=True)
-    cube = read_files(path, spectral_windows=["C II 1336"], memmap=False, uncertainty=False)["C II 1336"][0]
-    expected_times = cube.axis_world_coords("time", wcs=cube.extra_coords)[0].utc.to_value("datetime64")
+    cube = read_raster(path, spectral_windows=["C II 1336"])["C II 1336"][0]
+    expected_times = cube.time.utc.to_value("datetime64")
 
     assert len(data) == 1
     assert data[0].label == "C II 1336 2014-03-29 14:09 scan 0"
@@ -960,10 +986,8 @@ def test_real_raster_preserves_exact_exposure_times(irispy_test_files):
 
 def test_real_rasters_stack_without_resampling_and_keep_scan_times(irispy_test_files):
     paths = sorted(path for path in irispy_test_files if "20140329_140938_3860258481_raster_t000_r" in path.name)
-    sequence = read_files(paths, spectral_windows=["C II 1336"], memmap=False, uncertainty=False)["C II 1336"]
-    expected_times = [
-        cube.axis_world_coords("time", wcs=cube.extra_coords)[0].utc.to_value("datetime64") for cube in sequence
-    ]
+    sequence = list(read_raster(paths, spectral_windows=["C II 1336"])["C II 1336"])
+    expected_times = [cube.time.utc.to_value("datetime64") for cube in sequence]
     data = raster_data(paths, ["C II 1336"], stack=True)[0]
 
     science = data.main_components[0]
@@ -995,32 +1019,88 @@ def test_real_rasters_stack_without_resampling_and_keep_scan_times(irispy_test_f
     stacked_world = data.coords.pixel_to_world_values(*pixel)
     for k, cube in enumerate(sequence):
         scan_world = data.coords.pixel_to_world_values(*(p[..., k] for p in pixel[:3]), k)
-        source_world = cube.wcs.pixel_to_world_values(*(p[..., k] for p in pixel[:3]))
-        for expected, actual, alone, unit, physical_type in zip(
-            source_world, stacked_world[:3], scan_world, cube.wcs.world_axis_units, cube.wcs.world_axis_physical_types
-        ):
-            if physical_type in SHOWN:
-                expected = (expected * u.Unit(unit)).to_value(SHOWN[physical_type])
-            np.testing.assert_allclose(actual[..., k], expected)
+        wcs = cube.wcs.low_level_wcs  # irispy's own order of the world axes, with the time
+        source_world = zip(wcs.pixel_to_world_values(*(p[..., k] for p in pixel[:3])), wcs.world_axis_units)
+        source_world = dict(zip(wcs.world_axis_physical_types, source_world))
+        for actual, alone, physical_type in zip(stacked_world, scan_world, data.coords.world_axis_physical_types[:3]):
+            expected, unit = source_world[physical_type]
+            np.testing.assert_allclose(actual[..., k], (expected * u.Unit(unit)).to_value(SHOWN[physical_type]))
             np.testing.assert_array_equal(alone, actual[..., k])
     assert np.ptp(stacked_world[2][0, 0, 0]) > 0.05  # longitude, arcsec
     for i, name in ((1, "Helioprojective Latitude"), (2, "Helioprojective Longitude")):
         np.testing.assert_array_equal(data[name], stacked_world[i].T)
     for actual, expected in zip(data.coords.world_to_pixel_values(*stacked_world), pixel):
-        np.testing.assert_allclose(actual, expected, atol=3e-6)
+        np.testing.assert_allclose(actual, expected, atol=2e-4)  # the slit taken as straight in longitude and latitude
 
-    with pytest.raises(ValueError, match="same shape"):
-        _raster_collection_data({"C II 1336": [sequence[0], sequence[1][:-1]]}, stack=True)
+
+def test_a_place_on_a_raster_with_missing_exposures_is_at_the_step_that_took_it():
+    """irispy's data_gap files: 3620104038's r00049 lost its last 9 of 16 exposures, 3860258481's r00066 every one."""
+    from irispy.data.test import ROOTDIR
+
+    [partial] = ROOTDIR.glob("data_gap/*_3620104038_raster_*")
+    gaps = sorted(ROOTDIR.glob("data_gap/*_3860258481_*"))
+    datasets = raster_data([partial])[:1] + raster_data(gaps[:1])[:1] + raster_data(gaps, stack=True)[:1]
+    for data, placed in zip(datasets, (7, 0, 1), strict=True):
+        pixel = np.meshgrid(*[np.arange(n, dtype=float) for n in data.shape[::-1]], indexing="ij")
+        world = data.coords.pixel_to_world_values(*pixel)
+        lost = np.isnan(world[1])  # the steps with no pointing, along every wavelength and slit pixel
+        assert (~lost).sum() == placed * data.shape[-1] * data.shape[-2]
+        np.testing.assert_array_equal(np.isnan(world[2]), lost)
+        found = data.coords.world_to_pixel_values(*world)
+        for axis, (actual, expected) in enumerate(zip(found, pixel)):
+            tied = axis in (1, 2)  # the slit pixel and the step
+            np.testing.assert_allclose(actual, np.where(lost & tied, np.nan, expected), atol=2e-3)
+    # between two steps is the nearer one's slit; past an edge step's far side, or either end of the slit, none
+    [scan] = datasets[:1]
+    for step, row, on in ((2.4, 5, True), (-0.4, 5, True), (-0.6, 5, False), (3, -0.4, True), (3, 14.6, False)):
+        ends = [np.array(scan.coords.pixel_to_world_values(0, r, s)) for r, s in ((5, 3), (6, 3), (5, 2))]
+        wavelength, lat, lon = ends[0] + (row - 5) * (ends[1] - ends[0]) + (step - 3) * (ends[0] - ends[2])
+        pixels = scan.coords.world_to_pixel_values(wavelength, lat, lon)
+        assert np.isfinite(pixels).tolist() == [True, on, on]
+        if on:
+            assert pixels[1:] == pytest.approx((row, step), abs=0.05)  # as the steps are not quite even
+
+
+def test_a_raster_rebinned_along_its_steps_keeps_its_slit_rows():
+    """
+    irispy's 3824262996, 20 arcsec steps of a slit tilted to them: a pixel of two steps lies half way between their slits,
+    27 rows from the row level with it on either. Within a third of a row, as its step is found from parallel slits.
+    """
+    from irispy.data.test import ROOTDIR
+
+    from glue_solar.regrid import rebin
+
+    [path] = (ROOTDIR / "wavelength_drift").glob("*_3824262996_raster_*")
+    for data in (raster_data([path])[0], rebin(raster_data([path])[0], (2, 1, 1))):
+        rows, steps = np.meshgrid([0.0, 500.0, data.shape[1] - 1], np.arange(data.shape[0]) * 1.0)
+        found = data.coords.world_to_pixel_values(*data.coords.pixel_to_world_values(0, rows, steps))
+        np.testing.assert_allclose(found[1], rows, atol=0.35)
+        np.testing.assert_allclose(found[2], steps, atol=0.02)
+
+
+def test_a_raster_window_s_fits_header_has_every_history_line(stack_paths):
+    """As docs/user_guide/loading-data.rst says of ``raster.meta.fits_header``: the meta itself holds only the last."""
+    [raster] = raster_data(stack_paths[:1], ["Si IV 1403"])
+    history = fits.getheader(stack_paths[0])["HISTORY"]
+    assert len(history) > 1
+    assert list(raster.meta.fits_header["HISTORY"]) == list(history)
+
+
+def test_a_file_without_a_window_of_the_first_is_named(stack_paths):
+    with fits.open(stack_paths[1], mode="update") as hdulist:
+        hdulist[0].header["TDESC5"] = "Other"
+    with pytest.raises(ValueError, match=f"Si IV 1403.* not in .*{stack_paths[1].name}"):
+        raster_data(stack_paths)
 
 
 def test_scans_whose_wavelengths_differ_are_refused_as_a_stack_naming_the_first(stack_paths):
     """
-    3860258481's three scans, the second's Si IV 1403 a third of a sample redder, are not stacked, as an analysis
-    takes one wavelength axis for every scan of a stack; they load scan by scan, and their other windows stack.
+    3860258481's three scans, the second's Si IV 1403 a third of a sample redder, are not stacked, as irispy combines
+    no scans of different grids; they load scan by scan, and their other windows stack.
     """
     with fits.open(stack_paths[1], mode="update") as hdulist:
         hdulist[5].header["CRVAL1"] += hdulist[5].header["CDELT1"] / 3
-    why = "^All raster scans must have the same wavelengths to be stacked: scan 1's differ from scan 0's$"
+    why = f"{stack_paths[1].name}, window Si IV 1403: CRVAL1 is .*, expected .*with different detector grids separately"
     with pytest.raises(ValueError, match=why):
         raster_data(stack_paths, ["Si IV 1403"], stack=True)
     assert [data.ndim for data in raster_data(stack_paths, ["Si IV 1403"])] == [3] * 3
@@ -1169,9 +1249,19 @@ def test_arcsec_coordinates_reuse_identical_conversions(irispy_test_files):
 _THREADS = """
 import os, sys, threading, traceback
 import numpy as np
+from astropy.io import fits
+from astropy.wcs import WCS
 from glue_solar.sources.loaders import iris
 
-wcs = iris.raster_data([sys.argv[1]], ["Si IV 1403"])[0].coords
+table = np.moveaxis(np.indices((2, 2)) * 6.0, 0, -1)[None]  # a FITS -TAB lookup table, as an SST cube's coordinates
+table = fits.BinTableHDU.from_columns([fits.Column("C", "8D", dim="(2,2,2)", array=table)], name="T")
+header = fits.Header({"WCSAXES": 2})
+for i, kind in enumerate(("HPLN-TAB", "HPLT-TAB"), 1):
+    header.update({f"CTYPE{i}": kind, f"CUNIT{i}": "arcsec", f"CRPIX{i}": 1, f"CRVAL{i}": 1, f"CDELT{i}": 1 / 19})
+    header.update({f"PS{i}_0": "T", f"PS{i}_1": "C", f"PV{i}_3": i})
+wcs = WCS(header, fits.HDUList([fits.PrimaryHDU(), table]))
+wcs.pixel_shape = 20, 20
+wcs = iris._GlueWCS(wcs)
 pixels = [np.arange(1000.0) % n for n in wcs.pixel_shape]
 done = threading.Event()
 
@@ -1191,7 +1281,7 @@ def convert():
 
 thread = threading.Thread(target=convert)
 thread.start()
-for i in range(20_000):
+for i in range(10_000):
     wcs.pixel_to_world_values(*pixels_of(i))
 done.set()
 thread.join()
@@ -1217,11 +1307,10 @@ for thread in threads:
 """
 
 
-def test_raster_coordinates_are_thread_safe(irispy_test_files):
-    # wcslib crashes when two threads use one -TAB WCS (astropy/astropy#19174), so run it apart
-    path = find_irispy_test_file(irispy_test_files, "iris_l2_20210905_001833_3620258102_raster_t000_r00000.fits")
+def test_wcslib_coordinates_are_thread_safe():
+    # wcslib crashes when two threads use one of its -TAB WCSs (astropy/astropy#19174), so run it apart
     env = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
-    result = subprocess.run([sys.executable, "-c", _THREADS, str(path)], env=env, capture_output=True, text=True)
+    result = subprocess.run([sys.executable, "-c", _THREADS], env=env, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr[-2000:]
 
 
@@ -1240,7 +1329,8 @@ def test_negative_step_raster_fill_follows_the_flipped_data(tmp_path, irispy_tes
     scan = raster_data([path], ["Si IV 1403"])[0]
     np.testing.assert_array_equal(np.isnan(scan[scan.main_components[0]]), fill)
     np.testing.assert_array_equal(scan[f"{scan.main_components[0].label} mask"], fill)
-    stack = raster_data([path, path], ["Si IV 1403"], stack=True)[0]
+    later = later_scan(path, tmp_path / path.name.replace("r00000", "r00001"), 86400)
+    stack = raster_data([path, later], ["Si IV 1403"], stack=True)[0]
     for values in stack[stack.main_components[0]]:
         np.testing.assert_array_equal(np.isnan(values), fill)
 
@@ -1345,13 +1435,14 @@ def test_raster_load_failure_names_the_file_that_fails(qtbot, tmp_path, irispy_t
 
 
 @pytest.mark.remote_data
-def test_negative_step_raster_keeps_irispys_orientation(app, irispy_data):
+def test_negative_step_raster_keeps_irispys_orientation(app, tmp_path, irispy_data):
     # a STEPS_AV < 0 raster keeps irispy's orientation, unflipped, and longitude grows with step
     from glue_qt.viewers.image import ImageViewer
 
     [path] = irispy_data("iris_l2_20250328_225628_3400109360_cutout_raster.tar.gz")
     [scan] = raster_data([path], ["Mg II k 2796"])
-    [stack] = raster_data([path, path], ["Mg II k 2796"], stack=True)
+    later = later_scan(path, tmp_path / "iris_l2_20250328_225628_3400109360_raster_t000_r00001.fits", 86400)
+    [stack] = raster_data([path, later], ["Mg II k 2796"], stack=True)
     assert scan.meta["STEPS_AV"] < -0.01
     row = scan.shape[1] // 2
 

@@ -15,7 +15,7 @@ from glue.core import Data
 from glue_qt.core.data_exporters import dialog
 from glue_qt.viewers.image import ImageViewer
 from glue_qt.viewers.profile import ProfileViewer
-from irispy.io import read_files
+from irispy.io import read_raster
 from irispy.spectrograph import SpectrogramCube
 from irispy.utils.constants import DN_UNIT
 from irispy.utils.spectrograph import subtract_background
@@ -467,7 +467,7 @@ def test_ticked_error_maps_are_irispys_from_its_readers_uncertainty(app, qtbot, 
     opened = answer(monkeypatch, "1402.77", continuum=continuum, errors=True)
     maps = run(app, qtbot, raster)
     assert opened == [OPENED]
-    cube = read_files([scan_path], spectral_windows=["Si IV 1403"], uncertainty=True)["Si IV 1403"][0]
+    cube = read_raster([scan_path], spectral_windows=["Si IV 1403"], uncertainty=True)["Si IV 1403"][0]
     cube = cube.apply_exposure_time_correction()
     if continuum:
         cube = subtract_background(cube, [(1401.5, 1402.0), (1403.5, 1404.0)] * u.AA, degree=1)
@@ -496,7 +496,7 @@ def test_nuv_error_maps_take_irispys_nuv_noise(tmp_path, irispy_test_files):
     [raster] = raster_data([path], ["Mg II k 2796"])
     maps = line_moments(raster, 2796.35, errors=True)
     assert maps.get_component("intensity error").units == "DN_IRIS_NUV / s"
-    cube = read_files([path], spectral_windows=["Mg II k 2796"], uncertainty=True)["Mg II k 2796"][0]
+    cube = read_raster([path], spectral_windows=["Mg II k 2796"], uncertainty=True)["Mg II k 2796"][0]
     cube = cube.apply_exposure_time_correction()
     direct = irispy.utils.moments.calculate_moments(
         cube, rest_wavelength=2796.35 * u.AA, velocity_range=(-107, 107) * u.km / u.s

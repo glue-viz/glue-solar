@@ -670,24 +670,35 @@ class _SlitAt:
             self._frames = _ScanAt(steps)
             return
         # the slits' offsets across them, in order, and half a step past each end, beyond which a point is no match
-        along = self.pixels.mean(axis=0)
+        known = np.flatnonzero(np.isfinite(self.starts).all(axis=-1))  # a step with no pointing is at no place
+        if not known.size:
+            self._across, self._offsets, self._steps = np.zeros(2), np.zeros(1), np.full(1, np.nan)
+            return
+        along = self.pixels[known].mean(axis=0)
         self._across = np.array([-along[1], along[0]])
-        offsets = self.starts @ self._across
-        order = np.argsort(offsets)
+        offsets = self.starts[known] @ self._across
+        order = np.argsort(offsets, kind="stable")
         if len(order) == 1:  # one step, of a raster with repeats or measurements: half a slit pixel either side of it
             half = along @ along / 2
-            self._offsets, self._steps = np.r_[offsets[0] - half, offsets, offsets[0] + half], np.zeros(3)
+            self._offsets, self._steps = np.r_[offsets[0] - half, offsets, offsets[0] + half], np.repeat(known, 3)
             return
-        self._offsets, self._steps = (
-            np.r_[1.5 * x[0] - 0.5 * x[1], x, 1.5 * x[-1] - 0.5 * x[-2]] for x in (offsets[order], order * 1.0)
-        )
+        x, steps = offsets[order], known[order]
+        run = np.diff(steps)[[0, -1]]
+        # or 0.01 arcsec, as exposures of one pointing are no distance apart and the ends of their own slits, up to 0.006
+        # off the outer slits' lines on real rasters, were past it; there the outer exposure's own step, as half a step
+        # on can be toward an exposure of the next position
+        half, least = np.diff(x)[[0, -1]] / abs(run) / 2, 0.01 * np.linalg.norm(along)
+        before, after = np.maximum(half, least)
+        ends = np.where(half < least, 0, np.sign(run) / 2)
+        self._offsets = np.r_[x[0] - before, x, x[-1] + after]
+        self._steps = np.r_[steps[0] - ends[0], steps, steps[-1] + ends[1]]
 
     def __call__(self, lon, lat, index=None):
         if self.repeats is not None:
             lon, lat, repeat = np.broadcast_arrays(lon, lat, self._frames(index))
             found = np.full(repeat.shape, np.nan)  # none for a frame of no time
-            for k, table in enumerate(self._tables):
-                found[repeat == k] = table(lon[repeat == k], lat[repeat == k])
+            for k in np.unique(repeat[~np.isnan(repeat)]):
+                found[repeat == k] = self._tables[int(k)](lon[repeat == k], lat[repeat == k])
             return found
         place = np.stack(np.broadcast_arrays(lon, lat), axis=-1)
         if self.steps is None:
@@ -951,7 +962,7 @@ def _mosaic_image(tiles, at):
     fitted = []
     for image, tile_wcs in zip(images, sliced):
         y, x = (grid.ravel() for grid in np.mgrid[0 : image.shape[0] - 1 : 3j, 0 : image.shape[1] - 1 : 3j])
-        fitted.append(fit_wcs_from_points((x, y), tile_wcs.pixel_to_world(x, y), projection=wcs))
+        fitted.append(fit_wcs_from_points((x, y), tile_wcs.pixel_to_world(x, y), origin=0, projection=wcs))
     values = np.zeros(shape, np.float32)
     reproject_and_coadd(
         list(zip(images, fitted)),

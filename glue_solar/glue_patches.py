@@ -10,6 +10,7 @@ import builtins
 import inspect
 import os
 import re
+import warnings
 from contextlib import nullcontext
 from functools import cache, partial, wraps
 from tempfile import TemporaryDirectory
@@ -78,6 +79,7 @@ from qtpy import QtCore, QtGui, QtWidgets
 
 import astropy.units as u
 from astropy.io import fits
+from astropy.units.quantity import conf as units_conf
 from astropy.visualization.wcsaxes import WCSAxes
 from astropy.wcs import WCS
 from astropy.wcs.utils import pixel_to_pixel
@@ -157,6 +159,38 @@ def reset_wcs(self, wcs=None, *args, **kwargs):
 
 
 WCSAxes.reset_wcs = reset_wcs
+
+
+_original_all_pix2world = WCS._all_pix2world
+
+
+def _all_pix2world(self, pixels, origin):
+    """
+    astropy's ``WCS._all_pix2world``, NaN on a lookup (-TAB) table's axes at a pixel with a NaN on any of them, as
+    astropy 8.0 gave: astropy 8.1's wcslib looks one up in the table, which crashes on x86-64 (astropy/astropy#20919).
+    SST cubes have such tables, and the maps `~glue_solar.sources.iris.export_iris_fits` writes. Always on, since a
+    crash cannot be probed. ``wcs_pix2world``, which nothing here calls, still crashes.
+    """
+    lost = np.isnan(pixels)
+    if not lost.any() or not (tables := self.wcs.tab):
+        return _original_all_pix2world(self, pixels, origin)
+    # the world axes each NaN reaches, through the PC matrix and then a table
+    gone, off = (lost[:, None] & WCS.axis_correlation_matrix.fget(self)).any(axis=2), np.zeros((len(lost), 1), dtype=bool)
+    for table in tables:
+        axes = list(table.map)
+        gone[:, axes] = gone[:, axes].any(axis=1, keepdims=True)
+        off |= gone[:, axes[:1]]
+    world = _original_all_pix2world(self, np.where(off & lost, 0, pixels), origin)
+    world[off & gone] = np.nan
+    return world
+
+
+WCS._all_pix2world = _all_pix2world
+
+# astropy 8.1 switches this to "never" for the whole process while it reads a table. Two threads reading one at once, as
+# a worker reads irispy's lines for `main_lines`, could leave it so: `180 * u.deg` was then a whole number, which
+# `Angle.wrap_at` refuses, and saving a path failed. "always", as astropy 8.0 did, is never switched.
+units_conf.quantity_convert_int_to_float = "always"
 
 
 def _dask_probe(shape):
@@ -1077,6 +1111,40 @@ def needs_profile_restore_workaround(method=_original_update_priority):
 
 if _needs(needs_profile_restore_workaround):
     ProfileViewerState._update_priority = _update_priority
+
+
+_original_reset_x_limits = ProfileViewerState._reset_x_limits
+
+
+def _reset_x_limits(self, *event):
+    """
+    glue-core's ``ProfileViewerState._reset_x_limits``, leaving the limits as they are where its x values are all NaN,
+    which matplotlib refuses: the longitude glue takes first along a raster file with no data, whose quicklook did not
+    open.
+    """
+    data, att = self.reference_data, self.x_att
+    if data is not None and att in data.world_component_ids:
+        view = [0] * data.ndim
+        view[data.world_component_ids.index(att)] = slice(None)
+        if np.isnan(data[att, tuple(view)]).all():
+            return
+    _original_reset_x_limits(self, *event)
+
+
+def needs_profile_nan_limits_workaround(method=_original_reset_x_limits):
+    """Whether a Profile viewer state with ``method`` takes NaN x limits from a world axis of NaN."""
+    wcs = WCS(naxis=1)
+    wcs.wcs.crval = [np.nan]
+    data = Data(x=np.zeros(2), coords=wcs, label="probe")
+    state = type("ProbeState", (ProfileViewerState,), {"_reset_x_limits": method})()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # glue's nanmin of no number
+        state.layers.append(ProfileLayerState(layer=data, viewer_state=state))
+    return state.x_min is not None and np.isnan(state.x_min)
+
+
+if _needs(needs_profile_nan_limits_workaround):
+    ProfileViewerState._reset_x_limits = _reset_x_limits
 
 
 _original_close_event = ImageViewer.closeEvent

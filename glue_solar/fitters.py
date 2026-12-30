@@ -333,7 +333,7 @@ class GaussianConstantFitter(AstropyFitter1D):
                     parameter.value, -np.inf if lower is None else lower, np.inf if upper is None else upper
                 )
         x, y, dy = x[fitted], y[fitted], dy if dy is None else dy[fitted]
-        return fitter(model, x, y, weights=self._sigma_to_weights(dy), **_jacobian(model)), fitter
+        return fitter(model, x, y, weights=self._sigma_to_weights(dy)), fitter
 
     def parameter_guesses(self, x, y, dy):
         level, spacing = np.median(y), np.ptp(x) / (len(x) - 1)
@@ -432,16 +432,6 @@ class GaussianConstantFitter(AstropyFitter1D):
         if count := model.meta.get("partly_saturated"):  # their mean biased low
             text += f"\n{count} wavelength{'s include' if count > 1 else ' includes'} saturated pixels"
         return text
-
-
-def _jacobian(model):
-    """
-    The fitter's options for ``model``: astropy's analytic Jacobian drops a tied parameter's part (fitting.py
-    `_wrap_deriv`, report candidate), so tied models fit with an estimated one, its step 1e-6 of each parameter up to
-    astropy 8.0.1, which takes the square root, and 1e-12 from 8.0.2 (astropy#20462): 8.0.1's default, 1e-4, is wider
-    than a line at 1335 Å.
-    """
-    return {"estimate_jacobian": True, "epsilon": 1e-12} if model.has_tied else {}
 
 
 _profile_fit = ProfileTools._fit

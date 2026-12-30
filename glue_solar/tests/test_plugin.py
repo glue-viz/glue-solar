@@ -47,9 +47,7 @@ from glue_qt.viewers.profile import ProfileViewer
 from glue_qt.viewers.profile.profile_tools import ProfileTools
 from glue_qt.viewers.scatter import ScatterViewer
 from glue_qt.viewers.table import TableViewer
-from irispy.io import read_files
-from irispy.io.sji import read_sji_lvl2
-from irispy.utils.fitting import profiles_on_background
+from irispy.io import read_sji
 from matplotlib.backend_bases import KeyEvent, MouseButton, MouseEvent, key_press_handler
 from matplotlib.backends.backend_qt import NavigationToolbar2QT
 from matplotlib.colors import to_hex, to_rgb
@@ -446,7 +444,7 @@ def test_open_real_sji_through_load_data(irispy_test_files):
     assert data.shape == (62, 40, 37)
     assert data.style.preferred_cmap.name == "irissji1400"
     # SJI keeps time in its gWCS rather than an extra coordinate; every frame gets its UTC time
-    expected_times = read_files(str(path), memmap=False, uncertainty=False).axis_world_coords("time")[0]
+    expected_times = read_sji(path).axis_world_coords("time")[0]
     np.testing.assert_array_equal(data["Time"][:, 0, 0], expected_times.utc.to_value("datetime64"))
     np.testing.assert_array_equal(data["Time"][:, -1, -1], expected_times.utc.to_value("datetime64"))
 
@@ -479,7 +477,7 @@ def test_open_sot_cube_through_load_data(tmp_path, irispy_test_files, name, labe
     path = shutil.copy2(source, tmp_path)
     with fits.open(path, mode="update") as hdul:
         hdul[0].data[0, 0, 0] = -200  # IRIS's fill code, a value in a SOT cube
-    data, cube = load_data(path), read_sji_lvl2(path)
+    data, cube = load_data(path), read_sji(path)
     assert isinstance(data.coords, _GlueWCS)
     assert (data.label, data.style.preferred_cmap.name) == (label, "hinodesotintensity")  # fields too, as SOTMap
     assert describe.role(data) == "aia"  # which follows the time as an AIA cutout
@@ -967,7 +965,7 @@ def test_physical_aspect_draws_a_square_of_sky_square(app, qtbot, request, sourc
 
     if source is None:
         data, x, y = generated_map(), 1, 0
-    else:  # real rasters, whose step axis is a -TAB lookup table
+    else:  # real rasters, each step at its own place
         paths = request.getfixturevalue("irispy_data")(source)
         [data] = raster_data(paths if isinstance(paths, list) else [paths])
         x, y = 0, 1
@@ -1035,7 +1033,7 @@ def test_physical_aspect_draws_a_square_of_sky_square(app, qtbot, request, sourc
     state.aspect = "equal"  # and 'Square Pixels' then gives square pixels
     assert square_pixels()
 
-    pan(nx)  # the view center past the last step, where -TAB rasters have no coordinates
+    pan(nx)  # the view center past the last step, where rasters have no coordinates
     button.trigger()  # from 'Square Pixels', as on a slit-jaw viewer,
     pan(-nx)
     assert square()
@@ -1147,7 +1145,7 @@ def test_sky_length_on_a_raster_map(app, irispy_test_files):
     viewer.state.x_att, viewer.state.y_att = data.pixel_component_ids[0], data.pixel_component_ids[1]  # step, slit
     _, lat, lon = data.coords.pixel_to_world_values([0, 0], [10, 90], [0, 7])  # IRIS rasters: wavelength, lat, lon
     assert sky_length(viewer, [0, 7], [10, 90])[1] == pytest.approx(_separation(lon, lat, u.arcsec))
-    # a -TAB raster has no coordinates past its outer steps
+    # a raster has no coordinates past its outer steps
     assert sky_length(viewer, [-1, 3], [10, 90])[1:] == (None, None)
     # its maps keep no DSUN_OBS, only STARTOBS: km at Earth's distance then
     maps = line_moments(data, 1335.71)
@@ -3101,8 +3099,8 @@ def test_the_iris_fitter_fits_the_c_ii_pair_as_two_lines(qtbot, monkeypatch, iri
 @pytest.mark.remote_data
 @pytest.mark.parametrize("lorentzian", [False, True])
 @pytest.mark.parametrize("linear_background", [False, True])
-def test_the_iris_fitter_fits_irispys_line_on_a_background(irispy_data, linear_background, lorentzian):
-    """At a 4000005156 Si IV 1403 point, irispy's model, from the fitter's starts, fitted with astropy's TRF."""
+def test_the_iris_fitter_fits_an_emission_line_on_a_background(irispy_data, linear_background, lorentzian):
+    """At a 4000005156 Si IV 1403 point, astropy's model, from the fitter's starts, fitted with its TRF."""
     [raster] = raster_data([irispy_data("iris_l2_20130902_182935_4000005156_raster_t000_r00000_si_iv.fits.gz")])
     x = raster[raster.id["Wavelength"]][0, 237]
     y = np.asarray(raster[raster.main_components[0]][0, 237])
@@ -3115,19 +3113,15 @@ def test_the_iris_fitter_fits_irispys_line_on_a_background(irispy_data, linear_b
     model, fitted_with = fitter.build_and_fit(x, y)
     starts = fitter.parameter_guesses(x, y, None)
     *_, level, amplitude, center, width = model.param_names
-    irispys = profiles_on_background(
-        starts[center],
-        amplitudes=[starts[amplitude]],
-        widths=[starts[width]],
-        background="linear" if linear_background else "constant",
-        background_level=starts[level],
-        profile="lorentzian" if lorentzian else "gaussian",
-        bounds={amplitude: (0, None)},  # an emission line's
-    )
-    expected = TRFLSQFitter()(irispys, x, y)
+    background = models.Linear1D(0, starts[level]) if linear_background else models.Const1D(starts[level])
+    line = models.Lorentz1D if lorentzian else models.Gaussian1D
+    # an emission line's, of a positive width, a Lorentzian's too
+    bounds = {line.param_names[0]: (0, None), line.param_names[2]: models.Gaussian1D.stddev.bounds}
+    line = line(starts[amplitude], starts[center], starts[width], bounds=bounds)
+    expected = TRFLSQFitter()(background + line, x, y)
     assert isinstance(fitted_with, TRFLSQFitter)
     assert model.param_names == expected.param_names
-    assert model.bounds == expected.bounds  # irispy's, a Lorentzian's width positive too
+    assert model.bounds == expected.bounds
     np.testing.assert_array_equal(model.parameters, expected.parameters)
     assert 1402.7 < getattr(model, center).value < 1402.9
 
