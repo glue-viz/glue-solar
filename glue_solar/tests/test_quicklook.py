@@ -2703,16 +2703,16 @@ def past(raster, sji, end, inner, frame):
     return 2 * end - inner
 
 
-def repointed(path, irispy_test_files, step=0.0, drift=0.0, roll=0.0, days=0):
+def repointed(path, irispy_test_files, step=0.0, drift=0.0, roll=0.0, days=0, west=0.0):
     """
-    The sit-and-stare fixture's raster written to ``path``, stepping ``step`` arcsec west and drifting ``drift`` arcsec
-    north per exposure, with its slit rolled ``roll`` degrees: a scanning raster unless ``step`` is 0; its FUV exposures
-    ``days`` later, as irispy stacks no scans that overlap in time.
+    The sit-and-stare fixture's raster written to ``path``, moved ``west`` arcsec west, stepping ``step`` arcsec west
+    and drifting ``drift`` arcsec north per exposure, with its slit rolled ``roll`` degrees: a scanning raster unless
+    ``step`` is 0; its FUV exposures ``days`` later, as irispy stacks no scans that overlap in time.
     """
     with fits.open(find_irispy_test_file(irispy_test_files, SNS.format("raster_t000_r00000"))) as hdulist:
         aux, header = hdulist[-2], hdulist[0].header  # before the Level 1 file names
         n = np.arange(len(aux.data)) - len(aux.data) // 2
-        aux.data[:, aux.header["XCENIX"]] = header["XCEN"] + step * n
+        aux.data[:, aux.header["XCENIX"]] = header["XCEN"] + west + step * n
         aux.data[:, aux.header["YCENIX"]] = header["YCEN"] + drift * n
         roll = np.radians(roll)
         aux.data[:, aux.header["PC3_2IX"]], aux.data[:, aux.header["PC2_2IX"]] = np.sin(roll), np.cos(roll)
@@ -2811,6 +2811,47 @@ def test_sji_to_raster_on_a_scanning_raster_and_a_stack(tmp_path, irispy_test_fi
     assert describe.sji_to_raster(sji, 0, x, y, stack) == (1, 0, 9)
     x, y = raster_point_on_sji(raster, sji, 0, 9, 0)
     assert describe.sji_to_raster(sji, 0, x, y, raster) == (0, 9)
+
+
+def test_a_click_reaches_a_stacks_later_scan_off_the_first_ones_field(tmp_path, irispy_test_files):
+    # as a long stack's scans, whose field follows the Sun's rotation
+    paths = [
+        repointed(tmp_path / SNS.format(f"raster_t000_r0000{i}"), irispy_test_files, step=0.3, days=i, west=100 * i)
+        for i in range(2)
+    ]
+    [stack] = raster_data(paths, ["Si IV 1403"], stack=True)
+    _, sji = sit_and_stare(irispy_test_files)
+    sji.update_components({sji.id["Time"]: sji[sji.id["Time"]] + np.timedelta64(1, "D")})
+    for step in (0, stack.shape[1] - 1):
+        x, y = raster_point_on_sji(stack, sji, step, 9, 0, 1)
+        assert describe.sji_to_raster(sji, 0, x, y, stack) == (1, step, 9)
+    # a frame nearer the scan before by its middle step, whose field does not reach the click
+    times = stack[stack.id["Time"]].copy()
+    when = sji[sji.id["Time"]][0, 0, 0]
+    times[0], times[1, : step // 2 + 1], times[1, step] = when - np.timedelta64(1, "h"), when + np.timedelta64(1, "D"), when
+    stack.update_components({stack.id["Time"]: times})
+    assert describe.sji_to_raster(sji, 0, x, y, stack) == (1, step, 9)
+
+
+def test_a_click_reaches_a_step_missing_from_the_scan_nearest_mid_raster(tmp_path, irispy_test_files):
+    # as 3620104038's scans 49 and 50 lost exposures, where a click on a slit of scan 48 or 51 found no match
+    paths = [
+        repointed(tmp_path / SNS.format(f"raster_t000_r0000{i}"), irispy_test_files, step=0.3, days=i) for i in range(5)
+    ]
+    for path in paths[1:4]:
+        with fits.open(path, mode="update") as hdulist:
+            aux = hdulist[-2]
+            aux.data[5:, [aux.header["XCENIX"], aux.header["YCENIX"]]] = 0  # as a file has a missing exposure's
+    [stack] = raster_data(paths, ["Si IV 1403"], stack=True)
+    _, sji = sit_and_stare(irispy_test_files)
+    last, times = stack.shape[1] - 1, stack[stack.id["Time"]].copy()
+    for scan in (0, 4):
+        # the frame nearest the middle scan mid-raster and this one at the last step
+        times[:] = sji[sji.id["Time"]][0, 0, 0] + np.timedelta64(1, "D")
+        times[2, : last // 2 + 1] = times[scan, last // 2 + 1 :] = sji[sji.id["Time"]][0, 0, 0]
+        stack.update_components({stack.id["Time"]: times})
+        x, y = raster_point_on_sji(stack, sji, last, 9, 0, scan)
+        assert describe.sji_to_raster(sji, 0, x, y, stack) == (scan, last, 9)
 
 
 @pytest.mark.remote_data

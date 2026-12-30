@@ -114,9 +114,9 @@ def sji_to_raster(sji, frame, x, y, raster):
 
     A scanning raster's step and slit row are those nearest that place. A sit-and-stare raster's exposure is the one
     nearest the frame's time, as its slit stays in place, if within half its cadence, and its slit row the one
-    level with the pixel, beside the slit too. A stack's scan is the one nearest the frame's time at the step scan 0
-    places there, however far from it, and its step and slit row are those nearest that place with that scan's own
-    pointing.
+    level with the pixel, beside the slit too. A stack's scan is the one nearest the frame's time at the step that
+    the scan nearest it mid-raster places there, however far from it, and its step and slit row are those nearest that
+    place with that scan's own pointing.
 
     Parameters
     ----------
@@ -154,7 +154,18 @@ def sji_to_raster(sji, frame, x, y, raster):
             return (_SlitAt(starts, pixels, along)(lon, lat) for along in (False, True))
 
         scan = 0
+        if raster.ndim == 4:  # the later scans drift off the first's field
+            [scan], _ = nearest([when], times(raster, steps // 2))
         step, slit = place(scan)
+        if raster.ndim == 4 and np.isnan(step):
+            # the scans beside it, as the field drifts, then, as a missing exposure has no pointing, the nearest with a
+            # first step's and with a last step's
+            ends, _ = lon_lat(raster, (np.arange(raster.shape[0])[:, None], [0, steps - 1], 0, 0))
+            having = (np.flatnonzero(end) for end in np.isfinite(ends).T)
+            nearby = [scans[np.argmin(abs(scans - scan))] for scans in having if len(scans)]
+            for beside in (scan - 1, scan + 1, *nearby):
+                if np.isnan(step) and 0 <= beside < raster.shape[0]:
+                    step, slit = place(beside)
         if raster.ndim == 4 and 0 <= np.round(step) < steps:  # again in the scan's own pointing
             [scan], _ = nearest([when], times(raster, int(np.round(step))))
             step, slit = place(scan)
