@@ -40,6 +40,7 @@ from glue_qt.app.application import GlueApplication
 from glue_qt.app.layer_tree_widget import UserAction
 from glue_qt.config import keyboard_shortcut
 from glue_qt.plugins.tools import pv_slicer
+from glue_qt.viewers.common.data_slice_widget import SliceWidget
 from glue_qt.viewers.histogram import HistogramViewer
 from glue_qt.viewers.image import ImageViewer
 from glue_qt.viewers.image.profile_viewer_tool import ProfileViewerTool
@@ -65,6 +66,7 @@ from qtpy.QtWidgets import (
     QMessageBox,
     QPushButton,
     QToolBar,
+    QWidget,
 )
 
 import astropy.units as u
@@ -216,6 +218,70 @@ def test_reset_session_asks_before_it_closes_everything(app, qtbot, monkeypatch)
         window._actions["session_reset"].trigger()  # as the region is left
         assert not hasattr(window, "_new_application")
     assert asked == [app, app, first, first]
+
+
+def opened(app, viewer_class, data, direct):
+    """A viewer of ``data`` in a tab of ``app``, or, if ``direct``, in a window of its own, as a script opens one."""
+    app.data_collection.append(data)
+    if not direct:
+        return app.new_data_viewer(viewer_class, data=data)
+    viewer = viewer_class(app.session)
+    viewer.register_to_hub(app.session.hub)
+    viewer.add_data(data)
+    return viewer
+
+
+@pytest.mark.parametrize("direct", [False, True])
+@pytest.mark.parametrize("viewer_class", [ImageViewer, ProfileViewer, TableViewer])
+def test_a_viewer_kept_by_cancel_keeps_its_layers(app, monkeypatch, viewer_class, direct):
+    x = np.arange(6.0) if viewer_class is TableViewer else np.arange(24.0).reshape(2, 3, 4)
+    data = Data(label="kept", x=x)
+    viewer = opened(app, viewer_class, data, direct)
+    sliders = viewer.options_widget().findChildren(SliceWidget)  # an Image viewer's
+    for slider in sliders:
+        slider._adjust_play("forw")
+    monkeypatch.delenv("GLUE_TESTING")  # glue-qt asks nothing while testing
+    answers = [QMessageBox.Cancel, QMessageBox.Ok]
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args, **kwargs: answers.pop(0))
+    window = viewer.parent() or viewer  # whose title bar has the close button
+    assert not QWidget.close(window)
+    assert [layer.layer for layer in viewer.layers] == [data]
+    assert all(slider._play_timer.isActive() for slider in sliders)
+    assert QWidget.close(window)  # asked once, not again within
+    assert answers == []
+    assert not any(slider._play_timer.isActive() for slider in sliders)
+
+
+@pytest.mark.parametrize("direct", [False, True])
+def test_a_viewer_whose_data_go_while_it_asks_to_close_closes(app, monkeypatch, direct):
+    data = Data(label="gone", x=np.zeros((2, 3)))
+    viewer = opened(app, ImageViewer, data, direct)
+    monkeypatch.delenv("GLUE_TESTING")  # glue-qt asks nothing while testing
+    monkeypatch.setattr(
+        QMessageBox, "warning", lambda *args, **kwargs: app.data_collection.remove(data) or QMessageBox.Cancel
+    )
+    assert QWidget.close(viewer.parent() or viewer)  # not left open, empty
+
+
+def test_a_viewer_that_refuses_to_close_asks_again_and_its_events_reach_another_plugins_handler(app, monkeypatch):
+    refusing, seen, handler = [True], [], glue_patches._original_viewer_event
+
+    class Refusing(ImageViewer):
+        def closeEvent(self, event):
+            event.ignore() if refusing else super().closeEvent(event)
+
+    def earlier(viewer, event):  # another plugin's, there before glue-solar's
+        seen.append(event.type())
+        return handler(viewer, event)
+
+    monkeypatch.setattr(glue_patches, "_original_viewer_event", earlier)
+    viewer = opened(app, Refusing, Data(label="kept", x=np.zeros((2, 3))), direct=True)
+    asked = []
+    monkeypatch.setattr(viewer, "_confirm_close", lambda: not asked.append(viewer))
+    assert not QWidget.close(viewer)
+    refusing.clear()
+    assert QWidget.close(viewer)
+    assert (len(asked), seen.count(QEvent.Close)) == (2, 2)
 
 
 def test_data_actions_show_only_for_the_data_they_take(app, monkeypatch, tmp_path, irispy_test_files, iris_tree):

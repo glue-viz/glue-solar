@@ -63,6 +63,7 @@ from glue_qt.config import layer_action as glue_layer_action
 from glue_qt.core.data_collection_model import DataCollectionModel
 from glue_qt.core.fitters import FitSettingsWidget
 from glue_qt.utils import colors
+from glue_qt.viewers.common.base_widget import BaseQtViewerWidget
 from glue_qt.viewers.common.data_slice_widget import SliceWidget
 from glue_qt.viewers.common.slice_widget import MultiSliceWidgetHelper
 from glue_qt.viewers.common.toolbar import BasicToolbar
@@ -1157,14 +1158,35 @@ def close_event(self, event):
     stepping the closed viewer, whose options stay in the options panel (#115).
     """
     _original_close_event(self, event)
-    if not event.isAccepted():
-        return  # canceled at glue-qt's confirmation: the viewer stays, playing
     for slider in self.options_widget().findChildren(SliceWidget):
         if slider._play_timer.isActive():
             slider._adjust_play("stop")  # glue-qt's Stop button
 
 
 ImageViewer.closeEvent = close_event
+
+
+_original_viewer_event = BaseQtViewerWidget.event
+
+
+def viewer_event(self, event):
+    """
+    Qt's ``event`` of a viewer, asking "Do you want to close this window?" before its ``closeEvent``: glue-qt asks
+    within, and after Cancel goes on to take the layers from a viewer that stays, and to close a table.
+    """
+    if event.type() != QtCore.QEvent.Close or not self._warn_close:
+        return _original_viewer_event(self, event)
+    # its last dataset, removed while the question is open, closes it whatever the answer
+    if not self._confirm_close() and self._warn_close:
+        event.ignore()
+        return True
+    self._warn_close = False  # asked
+    handled = _original_viewer_event(self, event)
+    self._warn_close = not event.isAccepted()  # by a viewer that stays open after all
+    return handled
+
+
+BaseQtViewerWidget.event = viewer_event  # each kind of viewer has its own copy of glue-qt's ``closeEvent``
 
 
 _original_application_gluestate = GlueApplication.__gluestate__
