@@ -208,7 +208,9 @@ def _walk(root):
         yield from (Path(top, name) for name in files)
 
 
-def scan_directory(root, recursive=True, skipped=None, stop=None, report=None, start=None, end=None, pattern=None):
+def scan_directory(
+    root, recursive=True, skipped=None, stop=None, report=None, start=None, end=None, pattern=None, unreadable=None
+):
     """
     Group every IRIS Level 2 file below ``root``, outside hidden files and folders, into `Observation` objects, and
     every SST CRISP or CHROMIS cube as the SST archive exports them by its folder, an observation of the archive, under
@@ -235,6 +237,9 @@ def scan_directory(root, recursive=True, skipped=None, stop=None, report=None, s
         listed if it begins within a day before ``start``, as its end is not known until it is extracted.
     pattern : str, optional
         A glob, such as ``"*SJI_1400*"``, that the file names, without pooch's prefix, must match.
+    unreadable : list, optional
+        Gets the path of every FITS file named as a Level 2 file whose header cannot be read, as an interrupted download
+        leaves it.
 
     Returns
     -------
@@ -270,6 +275,8 @@ def scan_directory(root, recursive=True, skipped=None, stop=None, report=None, s
         try:
             header = _primary_header(path)
         except Exception:  # noqa: BLE001 - not a FITS file after all
+            if unreadable is not None and _L2_STEM.match(name):
+                unreadable.append(path)
             continue
         if _is_sst(header):  # an observation of the archive's per folder, as two share an instrument and STARTOBS
             key = (str(header["INSTRUME"]), str(header.get("STARTOBS", ""))[:19], path.parent)

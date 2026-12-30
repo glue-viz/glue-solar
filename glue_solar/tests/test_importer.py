@@ -105,6 +105,16 @@ def test_derived_raster_file_is_never_a_window_and_counted(dialog, qtbot, tmp_pa
     assert dialog.status.text() == ""
 
 
+def test_a_raster_file_that_cannot_be_read_is_named_and_its_scan_said_missing(qtbot, stack_paths):
+    stack_paths[1].write_bytes(b"")  # as an interrupted download leaves it: the stack missed a scan with no word
+    dialog = QtIRISImporter(stack_paths[0].parent)
+    qtbot.addWidget(dialog)
+    scanned(qtbot, dialog)
+    assert dialog.status.text() == f"Cannot read {stack_paths[1].name}: empty, cut short or not FITS."
+    row = _row(dialog, "3860258481")
+    assert row.child(0).text(0) == "C II 1336 — 2 raster file(s), no scan 1"
+
+
 def test_ticking_the_observation_ticks_its_files(dialog):
     row = _row(dialog, OBS_A[2])
     row.setCheckState(0, Qt.Checked)
@@ -1440,6 +1450,17 @@ def test_raster_load_failure_names_the_file_that_fails(qtbot, tmp_path, irispy_t
     assert dialog.result() == 0
     window = dialog.observations[0].windows[0]
     assert dialog.status.text().startswith(f"Loading {window} from {truncated.name} failed:")
+
+
+# astropy's, of the same
+@pytest.mark.filterwarnings("ignore:File may have been truncated", "ignore:Error validating header")
+@pytest.mark.parametrize("part", [0.25, 0.5, 0.75, 0.99])
+def test_a_stack_s_file_cut_short_is_named_and_said_so(stack_paths, part):
+    # by the browser: 'Loading Mg II k 2796 from …r00001.fits failed: list index out of range'
+    data = stack_paths[1].read_bytes()
+    stack_paths[1].write_bytes(data[: int(part * len(data))])
+    with pytest.raises(EOFError, match=f"{stack_paths[1].name} (is cut short|has an incomplete FITS header or data)"):
+        raster_data(stack_paths, ["Mg II k 2796"], stack=True)
 
 
 @pytest.mark.remote_data

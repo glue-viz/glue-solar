@@ -20,7 +20,8 @@ Browsing observations
    files. For another folder, type it in "Folder" and press Return, or pick it with "Change…".
 3. Expand an observation and tick what to load, or tick the observation for all of it:
 
-   - a raster window, such as ``Mg II k 2796 — 8 raster file(s)``, with every scan;
+   - a raster window, such as ``Mg II k 2796 — 8 raster file(s)``, with every scan, and
+     ``no scan 2`` after it where that file is missing between its first and last;
    - a slit-jaw channel, such as ``SJI_1400`` or ``SJI_2796 (deconvolved)``;
    - an aligned AIA cutout, such as ``AIA 1700``, or Hinode/SOT cube, such as ``SOT G band 4305``
      or ``SOT 6302A B_LOS`` (`ITN 32 <https://iris.lmsal.com/itn32/>`__);
@@ -39,7 +40,8 @@ Unticked, the first slit-jaw image or AIA cutout opens in an Image viewer.
 stack are read together, the longest part of its load, which "Stop" waits for with the bar near its
 end: about 15 s for 1,200 files. If an entry
 fails to load, or an archive to unpack, a message under the progress bar names the file and the
-error, and the browser stays open.
+error, and the browser stays open. After a search the message names the Level 2 files it cannot read,
+such as one an interrupted download left empty: download them again.
 
 To narrow the list:
 

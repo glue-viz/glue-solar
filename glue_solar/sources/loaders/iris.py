@@ -627,6 +627,8 @@ def _raw_windows(path, windows=None):
     """
     with fits.open(path, memmap=True, do_not_scale_image_data=True, decompress_in_memory=True) as hdulist:
         header, raw = hdulist[0].header, {}
+        if len(hdulist) < header["NWIN"] + 3:  # each window, then two tables of the exposures
+            raise EOFError(f"{path} is cut short: download it again")
         for i in range(1, header["NWIN"] + 1):
             if windows is None or header[f"TDESC{i}"] in windows:
                 raw[header[f"TDESC{i}"]] = hdulist[i].data, _raw_scaling(hdulist[i].header)
@@ -1309,10 +1311,14 @@ def _extract(load, archives, stop, report):
 def _scan(load, directory, recursive, start, end, stop, report):
     """
     `scan_directory` from ``start`` to ``end`` on glue-qt's worker thread until ``stop`` is set, ``report(load,
-    percent)`` before each file; returns ``(load, observations, skipped)``, ``skipped`` the raster files not Level 2.
+    percent)`` before each file; returns ``(load, observations, skipped, unreadable)``, ``skipped`` the raster files not
+    Level 2 and ``unreadable`` the Level 2 files whose header cannot be read.
     """
-    skipped = []
-    return load, scan_directory(directory, recursive, skipped, stop, partial(report, load), start, end), skipped
+    skipped, unreadable = [], []
+    found = scan_directory(
+        directory, recursive, skipped, stop, partial(report, load), start, end, unreadable=unreadable
+    )
+    return load, found, skipped, unreadable
 
 
 # glue-qt's workers that are still running: Python would delete one that nothing holds, which aborts the process
@@ -1495,7 +1501,7 @@ class QtIRISImporter(QtWidgets.QDialog):
         self.places.setCurrentIndex(index)
 
     def _scanned(self, note, result):
-        load, observations, skipped = result
+        load, observations, skipped, unreadable = result
         if load != self._load:
             return
         self._busy(False)
@@ -1503,8 +1509,12 @@ class QtIRISImporter(QtWidgets.QDialog):
         self.populate()
         if self.progress.value() < 100:  # Stop broke the scan off before it read every file
             note = f"Scan stopped at {self.progress.value()}% of the files: observations may be missing or incomplete"
-        elif skipped and not note:
-            note = f"Skipped {len(skipped)} raster file(s) that are not Level 2"
+        elif not note:
+            note = f"Skipped {len(skipped)} raster file(s) that are not Level 2" if skipped else ""
+            if unreadable:
+                names = ", ".join(strip_pooch(path.name) for path in unreadable[:3])
+                more = f" and {len(unreadable) - 3} more" if len(unreadable) > 3 else ""
+                note = f"Cannot read {names}{more}: empty, cut short or not FITS. {note}".strip()
         self.status.setText(note or "")
 
     def populate(self):
@@ -1523,8 +1533,11 @@ class QtIRISImporter(QtWidgets.QDialog):
                     str(obs.nfiles),
                 ],
             )
+            numbers = {int(n) for path in obs.rasters for n in re.findall(r"_r(\d{5})", path.name)}
+            gaps = [str(n) for n in range(min(numbers, default=0), max(numbers, default=0)) if n not in numbers]
+            gap = f", no scan {', '.join(gaps[:5])}{'…' if len(gaps) > 5 else ''}" if gaps else ""
             entries = [(band, (i, "sji", band)) for band in sorted(obs.sji)]
-            entries += [(f"{w} — {len(obs.rasters)} raster file(s)", (i, "raster", w)) for w in obs.windows]
+            entries += [(f"{w} — {len(obs.rasters)} raster file(s){gap}", (i, "raster", w)) for w in obs.windows]
             entries += [(f"AIA {band}", (i, "sdo", band)) for band in sorted(obs.sdo)]
             entries += [(f"SOT {band}", (i, "sot", band)) for band in sorted(obs.sot)]
             entries += [(f"SST {obs.obsid} {name}", (i, "sst", name)) for name in sorted(obs.sst)]
