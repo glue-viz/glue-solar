@@ -2066,7 +2066,7 @@ def _fill(app, tab, datasets, window=None, main=None, group=None, shown=()):
         made.append((panel, viewer))
         viewer.window_closed.connect(partial(setattr, viewer, "_closed", True))  # glue-qt's close box does not mark it
         viewer.toolbar.setIconSize(QSize(16, 16))  # glue-qt's are 25 px: more of the narrow panels' tools in sight
-        viewer.parent().setWindowIcon(viewer.windowIcon())  # glue-solar's (`_init`) on its title bar, not Qt's logo
+        viewer.parent().setWindowIcon(viewer.windowIcon())  # glue-solar's (`_create_menu`) on its title bar, not Qt's
         if panel.window is not None and panel.window not in windows:
             windows[panel.window] = {}
             viewers["windows"].append(windows[panel.window])

@@ -192,8 +192,8 @@ def test_setup_registers_hooks():
         assert iris.priority > (other.priority or 0)
 
 
-def test_glue_shows_glue_solars_icon(app, tmp_path):
-    # the macOS app's icon on the application, its window, its viewers and a quicklook panel's title bar
+def test_glue_shows_glue_solars_icon(app, first_window, tmp_path):
+    # the macOS app's icon on the application, its windows, its viewers and a quicklook panel's title bar
     ours = QIcon(os.path.join(os.path.dirname(glue_solar.__file__), "icons", "glue_solar.png")).pixmap(32).toImage()
     viewer = app.new_data_viewer(ImageViewer)
     cube, _ = spectral_cube(tmp_path / "cube.fits", (7, 12, 16))
@@ -202,18 +202,24 @@ def test_glue_shows_glue_solars_icon(app, tmp_path):
     # each window in its tab, panels, Point window and Panels list, whose title bar draws Qt's logo unless given one
     windows = app.current_tab.subWindowList()
     assert all(window.testAttribute(Qt.WA_SetWindowIcon) for window in windows)
-    for icon in (app.app.windowIcon(), app.windowIcon(), viewer.windowIcon(), *(w.windowIcon() for w in windows)):
-        assert icon.pixmap(32).toImage() == ours
+    for shown in (app.app, app, first_window, viewer, *windows):
+        assert shown.windowIcon().pixmap(32).toImage() == ours
 
 
-def test_reset_session_asks_before_it_closes_everything(app, qtbot, monkeypatch):
-    # qglue's window, its process's first, loads glue-solar within glue-qt's own ``__init__``
-    monkeypatch.setattr(GlueApplication, "__init__", glue_solar._glue_init)
-    qtbot.addWidget(first := GlueApplication())
+@pytest.fixture
+def first_window(app, qtbot, monkeypatch):
+    """A window as ``qglue`` opens its process's first: its own ``__init__`` loads glue-solar."""
+    monkeypatch.setattr(GlueApplication, "_create_menu", glue_solar._glue_create_menu)
+    monkeypatch.setattr("glue_qt.app.application.load_plugins", lambda **_: glue_solar.setup())
+    qtbot.addWidget(window := GlueApplication())
+    return window
+
+
+def test_reset_session_asks_before_it_closes_everything(app, first_window, monkeypatch):
     monkeypatch.delenv("GLUE_TESTING")  # glue-qt asks nothing while testing
     asked = []
     monkeypatch.setattr(QMessageBox, "warning", lambda *args, **kwargs: asked.append(args[0]) or QMessageBox.Cancel)
-    for window in (app, first):
+    for window in (app, first_window):
         collection, data = window.data_collection, Data(label="kept", x=[1])
         collection.append(data)
         region = collection.new_subset_group()
@@ -223,7 +229,7 @@ def test_reset_session_asks_before_it_closes_everything(app, qtbot, monkeypatch)
         collection.remove(data)
         window._actions["session_reset"].trigger()  # as the region is left
         assert not hasattr(window, "_new_application")
-    assert asked == [app, app, first, first]
+    assert asked == [app, app, first_window, first_window]
 
 
 def opened(app, viewer_class, data, direct):
