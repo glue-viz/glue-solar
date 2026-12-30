@@ -72,8 +72,12 @@ def line_ratio(numerator, denominator, quantity, ratio, name=QUANTITIES[0]):
     """
     from irispy.utils.density import density_diagnostic
 
+    # a table's blank cells, which astropy reads as masked with 0 beneath
+    quantity, ratio = (x.astype(float).filled(np.nan) if np.ma.isMaskedArray(x) else x for x in (quantity, ratio))
     ratio = u.Quantity(ratio, u.one, dtype=float).value
-    known = np.isfinite(ratio)  # irispy drops the rows without one
+    known = np.isfinite(ratio)  # irispy drops the rows without a ratio or a quantity
+    if np.shape(quantity) == ratio.shape:  # else irispy says that they differ
+        known &= np.isfinite(u.Quantity(quantity).value)
     at = ratio[known]
     if (np.diff(at) == 0).any():  # irispy refuses a repeated ratio, as rounded tables have: part them by rounding errors
         ratio[known] = at + np.sign(at[-1] - at[0]) * np.arange(at.size) * np.spacing(np.abs(at).max())

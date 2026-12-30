@@ -14,6 +14,7 @@ from irispy.utils.density import density_diagnostic
 from qtpy import QtWidgets
 
 import astropy.units as u
+from astropy.table import MaskedColumn
 from astropy.wcs import WCS
 
 from glue_solar.conftest import SCAN, find_irispy_test_file
@@ -161,6 +162,7 @@ def test_a_table_may_repeat_a_ratio():
     quantity, curve = np.arange(8.0, 14), np.array([0.17, 0.17, 0.28, 0.38, 0.42, 0.42])
     observed = np.array([0.16, 0.225, 0.28, 0.40, 0.42, 0.43])
     missing = np.r_[np.nan, curve[1:]]  # a row without a ratio, as the first of the two at 0.17
+    blank = MaskedColumn([0, *curve[1:]], mask=[True, *[False] * 5])  # and as astropy reads a blank cell
     for over, theoretical in (
         (observed, curve),
         (1 - observed, 1 - curve),
@@ -169,7 +171,11 @@ def test_a_table_may_repeat_a_ratio():
         maps = Data(label="maps", over=over, under=np.ones(6))
         result = line_ratio(maps.id["over"], maps.id["under"], quantity, theoretical)
         np.testing.assert_allclose(result["log n_e"], [np.nan, 9.5, 10, 11.5, 12, np.nan], atol=1e-9)
-    result = line_ratio(maps.id["over"], maps.id["under"], quantity, missing)  # still one repeated, at the end
+    for theoretical in (missing, blank):  # still one repeated, at the end
+        result = line_ratio(maps.id["over"], maps.id["under"], quantity, theoretical)
+        np.testing.assert_allclose(result["log n_e"], [np.nan, 9.5, 10, 11.5, 12, np.nan], atol=1e-9)
+    # a row without a quantity, whose ratio is on the curve's other side
+    result = line_ratio(maps.id["over"], maps.id["under"], np.r_[quantity, np.nan], np.r_[curve, 0.1])
     np.testing.assert_allclose(result["log n_e"], [np.nan, 9.5, 10, 11.5, 12, np.nan], atol=1e-9)
 
 
