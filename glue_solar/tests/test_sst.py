@@ -34,6 +34,7 @@ from qtpy.QtWidgets import QInputDialog, QListWidget, QMessageBox
 import astropy.wcs.wcsapi.fitswcs
 from astropy.io import fits
 from astropy.stats import mad_std
+from astropy.utils.exceptions import AstropyUserWarning
 from astropy.wcs import WCS
 
 import glue_solar
@@ -212,6 +213,38 @@ def test_time_and_wavelengths_are_the_table_s_at_every_pixel(tmp_path):
     # the pointing of each scan, at the field's corners
     corners = data[lon][:, 0][:, [0, -1]][:, :, [0, -1]], data[lat][:, 0][:, [0, -1]][:, :, [0, -1]]
     np.testing.assert_allclose(corners, np.moveaxis(coord[:, 0, :, :, :2], -1, 0), atol=1e-9)
+
+
+def test_a_file_that_is_no_whole_cube_says_so(tmp_path):
+    # glue's error box says 'wrong load method?', and its details said "Keyword 'NAXIS4' not found."
+    text, image, cube, damaged = (tmp_path / f"{name}.fits" for name in ("text", "image", "cube", "damaged"))
+    text.write_text("no cube")
+    fits.PrimaryHDU(np.zeros((4, 5))).writeto(image)
+    write_sst_cube(cube)
+    write_sst_cube(damaged)
+    with fits.open(damaged, mode="update") as hdulist:
+        del hdulist[0].header["PS1_0"]  # the name of its coordinates' table
+    with pytest.raises(EOFError, match="damaged.fits is cut short or damaged: download it again"):
+        sst_data(damaged)
+    cube.write_bytes(cube.read_bytes()[:11520])  # within its values: 'Extension ('WCS-TAB', 1) not found.'
+    for path, said in ((text, "is not a FITS file"), (image, "is not an SST CRISP or CHROMIS cube")):
+        with pytest.raises((OSError, ValueError), match=f"{path.name} {said}"):
+            sst_data(path)
+    truncated = pytest.warns(AstropyUserWarning, match="File may have been truncated")
+    with truncated, pytest.raises(EOFError, match="cube.fits is cut short or damaged: download it again"):
+        sst_data(cube)
+
+
+def test_the_table_of_the_coordinates_has_the_name_the_header_gives(tmp_path):
+    write_sst_cube(tmp_path / "cube.fits")
+    with fits.open(tmp_path / "cube.fits") as hdulist:
+        hdulist["WCS-TAB"].name = "COORDINATES"
+        for axis in (1, 2, 3, 5):
+            hdulist[0].header[f"PS{axis}_0"] = "COORDINATES"
+        hdulist.writeto(tmp_path / "renamed.fits")
+    cube, renamed = (sst_data(tmp_path / name) for name in ("cube.fits", "renamed.fits"))
+    for cid, other in zip(cube.world_component_ids, renamed.world_component_ids):
+        np.testing.assert_array_equal(cube[cid], renamed[other])
 
 
 def test_a_cube_s_values_are_mapped_read_only(tmp_path):

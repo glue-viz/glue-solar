@@ -438,8 +438,12 @@ def sst_data(path):
     -------
     `~glue.core.data.Data`
     """
+    if not _is_sst(_primary_header(path)):
+        raise ValueError(f"{path} is not an SST CRISP or CHROMIS cube of the SST archive: choose another file type")
     # mapped read-only: astropy's default maps private copies, whose pages macOS kept once read, 60 MB a scan looked at
     with fits.open(path, memmap=True, mode="denywrite") as hdulist:
+        if hdulist[0].header.get("PS1_0") not in hdulist:  # its coordinates' table, which follows its values
+            raise EOFError(f"{path} is cut short or damaged: download it again")
         header = hdulist[0].header.copy()
         if not header.get("SPECSYS"):
             header["SPECSYS"] = "TOPOCENT"

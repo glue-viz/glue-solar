@@ -792,7 +792,10 @@ def mosaic_data(path):
     header = _primary_header(path)
     scaling = _raw_scaling(header)
     with fits.open(path, memmap=bool(scaling), do_not_scale_image_data=bool(scaling)) as hdulist:
-        values = hdulist[0].data
+        try:
+            values = hdulist[0].data
+        except (TypeError, ValueError) as error:  # 'buffer is too small for requested array', mapped, or 'cannot reshape'
+            raise EOFError(f"{path} is cut short: download it again") from error
     header.update(CTYPE1="HPLN-TAN", CTYPE2="HPLT-TAN", CTYPE3="WAVE")
     header["DATE-OBS"] = header["DATE_OBS"]
     earth = get_earth(header["DATE_OBS"])  # its observer, as irispy's of IRIS data

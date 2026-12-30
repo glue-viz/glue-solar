@@ -33,6 +33,7 @@ import astropy.units as u
 import astropy.wcs
 from astropy.coordinates import SkyCoord
 from astropy.io import fits
+from astropy.utils.exceptions import AstropyUserWarning
 from astropy.wcs import WCS
 from astropy.wcs.wcsapi import HighLevelWCSWrapper
 
@@ -44,7 +45,7 @@ from glue_solar.regrid import north_up, rebin, regrid_on_time
 from glue_solar.sources.bursts import si_iv_bursts, sji_bursts
 from glue_solar.sources.calibration import radiometric_calibration, remove_dust
 from glue_solar.sources.doppler import doppler_image
-from glue_solar.sources.iris import browse_iris, link_iris, shift_pointing_iris
+from glue_solar.sources.iris import browse_iris, link_iris, read_iris_mosaic, shift_pointing_iris
 from glue_solar.sources.loaders.iris import (
     _RUNNING,
     WCS_LOCK,
@@ -572,6 +573,19 @@ def test_a_full_disk_iris_mosaic_opens_as_one_dataset_that_a_map_is_drawn_over(a
     for restored in twice(DataCollection([load_data(str(path))])):
         np.testing.assert_array_equal(restored[0]["Intensity"], data["Intensity"])
         np.testing.assert_allclose(restored[0][restored[0].world_component_ids[2]], data[lon])
+    # another file, chosen by hand, and one cut short, say so
+    fits.PrimaryHDU(np.zeros((4, 5))).writeto(tmp_path / "image.fits")
+    with pytest.raises(ValueError, match="image.fits is not an IRIS full-disk mosaic"):
+        read_iris_mosaic(tmp_path / "image.fits")
+    floats = tmp_path / "IRISMosaic_floats.fits"
+    for key in ("BSCALE", "BZERO"):
+        del mosaic.header[key]
+    fits.PrimaryHDU(raw.astype(np.float32), mosaic.header).writeto(floats)
+    for cut in (path, floats):  # in the file, and read whole
+        cut.write_bytes(cut.read_bytes()[:5000])
+        truncated = pytest.warns(AstropyUserWarning, match="File may have been truncated")
+        with truncated, pytest.raises(EOFError, match=f"{cut.name} is cut short: download it again"):
+            read_iris_mosaic(cut)
 
 
 @pytest.mark.parametrize("frame", [0, -1])

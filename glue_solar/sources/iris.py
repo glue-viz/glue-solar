@@ -91,6 +91,8 @@ def is_iris_mosaic(filename, **_kwargs):
 @data_factory("IRIS full-disk mosaic", is_iris_mosaic, priority=200)  # as "IRIS Level 2 FITS"
 def read_iris_mosaic(file_path):
     """Read a full-disk mosaic of an IRIS window as one dataset, which links to AIA's maps."""
+    if not is_iris_mosaic(file_path):
+        raise ValueError(f"{file_path} is not an IRIS full-disk mosaic: choose another file type")
     return mosaic_data(file_path)
 
 
