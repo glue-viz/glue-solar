@@ -2378,12 +2378,15 @@ class _ScriptTool(PythonExportTool):
 
     def _watch_menu(self):
         toolbar = self.viewer.toolbar
-        toolbar.widgetForAction(toolbar.actions["save"]).menu().aboutToShow.connect(self._offer)
+        menu = toolbar.widgetForAction(toolbar.actions["save"]).menu()
+        # hidden itself, as glue-qt 0.4.2 hides no entry of a menu by its tool's ``enabled`` (`_ToolMenu`)
+        self._entry = next(entry for entry in menu.actions() if entry.text() == self.action_text)
+        menu.aboutToShow.connect(self._offer)
 
     def _offer(self):
         viewer, state = self.viewer, self.viewer.state
         drawn = [layer.state for layer in viewer.layers if layer.enabled and layer.visible]
-        self.enabled = not (
+        runs = not (
             "\n" in f"{state.x_axislabel}{state.y_axislabel}"
             or any(isinstance(at, AggregateSlice) for at in getattr(state, "slices", None) or ())
             or any(isinstance(end, np.datetime64) for end in (state.x_min, state.y_min))
@@ -2393,6 +2396,7 @@ class _ScriptTool(PythonExportTool):
             or isinstance(viewer, HistogramViewer)
             and any(isinstance(layer.layer.data.get_component(state.x_att), RawComponent) for layer in drawn)
         )
+        self._entry.setVisible(runs)
 
 
 viewer_tool.members[PythonExportTool.tool_id] = _ScriptTool  # glue refuses to register a second tool of one name
