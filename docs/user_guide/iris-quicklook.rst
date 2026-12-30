@@ -63,14 +63,14 @@ value and time sync in each dataset, and the Panels list turns each panel on and
 The map shows the wavelength nearest the window's reference wavelength. The panels use 99.5 % limits
 and a stretch for their band: log in the FUV, square root about Mg II k and h, linear elsewhere in
 the NUV. Change either in the layer options. The image panels open without axes; "Hide axes" in any
-panel's View menu (the gear icon) shows or hides them on all of them. A sit-and-stare raster's time
-axis is an index: exposures are evenly spaced whatever their cadence (see :ref:`Regridding on time
+panel's View menu shows or hides them on all of them. A sit-and-stare raster's time axis is an
+index: exposures are evenly spaced whatever their cadence (see :ref:`Regridding on time
 <glue_solar_users_guide_iris_regrid>`).
 
 Picking a point
 ---------------
 
-The point, the subset "Point", starts at the center of the map with the Pixel tool on. It is a
+The point, the subset "Point", starts at the center of the map with the Point tool on. It is a
 detector pixel, a step or exposure and a slit position, at every wavelength.
 
 - **Click or drag on the map.** The spectrogram moves to the point's step, the wavelength panel to its
@@ -82,14 +82,14 @@ detector pixel, a step or exposure and a slit position, at every wavelength.
   the frame shown: the nearest step and slit position, or on a sit-and-stare raster the exposure
   nearest the frame's time. A click off the raster leaves the point, and the viewer's "Frame time"
   says "outside raster FOV".
-- **Follow the mouse.** Choose "Follow/lock" in a panel's toolbar: the point follows the mouse over
-  that panel until a left click locks it. A right click or :kbd:`Esc` unlocks it.
+- **Follow the mouse.** Choose "Follow/lock" in a panel's Tools menu: the point follows the mouse
+  over that panel until a left click locks it. A right click or :kbd:`Esc` unlocks it.
 
-Each image panel takes the Pixel tool as it becomes active, and again after a region, a zoom, a button
-such as Home, or :kbd:`Esc`, so a click on any panel moves the point, whatever the toolbar's "Active
-Subset" is. Undo (:kbd:`Ctrl+Z`, :kbd:`Cmd+Z` on macOS) takes a move back. "Clear point", in the
-Coordinate menu's "Point" submenu (the link icon), removes the point until the next click, as does
-removing the point's dataset from the data collection.
+Each image panel takes the Point tool as it becomes active, and again after a region, a zoom, a
+button such as Home, or :kbd:`Esc`, so a click on any panel moves the point, whatever the toolbar's
+"Active Subset" is. Undo (:kbd:`Ctrl+Z`, :kbd:`Cmd+Z` on macOS) takes a move back. Tools → Point →
+"Clear point" removes the point until the next click, as does removing the point's dataset from the
+data collection.
 
 Each quicklook has its own point. Drag "Point" from the data collection onto another viewer to show
 it there. Closing the quicklook's tab removes the point and its spectra, rows and columns, also from
@@ -101,14 +101,14 @@ Stepping in time and wavelength
 
 Press :kbd:`D` and :kbd:`F` to step a frame, exposure, step or scan back and on, :kbd:`A` and
 :kbd:`S` to step the map's wavelength, and :kbd:`Space` to play the time. The keys act on the panel
-last clicked.
+last clicked. Its Time menu plays and steps the time too.
 
 The panels follow one time. The raster leads the time: each slit-jaw viewer shows the frame nearest
-the time of the point's exposure or step. Choose "Lead the time" in a slit-jaw viewer's Coordinate
-menu to make it lead; the raster then follows, moving to the exposure or scan nearest each of its
-frames. An Image viewer of an aligned AIA cutout or SOT cube of the observation follows the time too,
-and can lead it. Every Image viewer of the leading dataset moves with the one whose slider moves, and
-one opened later shows the same frame.
+the time of the point's exposure or step. Choose "Lead the time" in a slit-jaw viewer's Time menu to
+make it lead; the raster then follows, moving to the exposure or scan nearest each of its frames. An
+Image viewer of an aligned AIA cutout or SOT cube of the observation follows the time too, and can
+lead it. Every Image viewer of the leading dataset moves with the one whose slider moves, and one
+opened later shows the same frame.
 
 The "Frame time" line under each panel gives the time of day of the frame shown, such as
 ``17:19:13``, and on a map the wavelength before it; its tooltip gives the date and milliseconds. "no
@@ -119,11 +119,11 @@ step of that time keeps its frame, is grayed and says "NO MATCH" with that frame
 image keeps the frame you click, and is not grayed, until the point moves again. While the raster
 leads, it says when the slit was at the place you clicked, such as "slit here 25.2 s later".
 
-- **Go to a time.** "Go to UTC…" in the Coordinate menu moves the dataset that leads the time to its
+- **Go to a time.** "Go to UTC…" in the Time menu moves the dataset that leads the time to its
   frame nearest a typed time, such as ``2013-09-02T17:00:00``, or ``17:00:00`` alone.
-- **Loop a range.** "Loop…" in the Coordinate menu plays a range of the first slider, such as
-  ``100 120`` or ``±10`` around the current index, every Nth index, or back and forth with "Bounce".
-  To play a slit-jaw viewer with the raster following, make it lead the time first.
+- **Loop a range.** "Loop…" in the Time menu plays a range of the first slider, such as ``100 120``
+  or ``±10`` around the current index, every Nth index, or back and forth with "Bounce". To play a
+  slit-jaw viewer with the raster following, make it lead the time first.
 
 Lines mark the wavelength and the time. The wavelength panel has a dashed white line at the map's
 wavelength and a dotted one at the synced time; the spectrum panel has a dashed gray line at the
@@ -134,28 +134,29 @@ gives the wavelength panel the same range.
 Regions
 -------
 
-Draw a region with glue's region tools, such as "Rectangular ROI" (:kbd:`R`), and the spectrum panel
-adds its spectrum, the mean until you pick another function: on a stack that of every scan the region
-covers, not of the one shown, as the panel says. A region on the map or a slit-jaw image also selects
-that place on the Sun in the other data; one on the spectrogram or the wavelength panel selects on
-that raster only. Each region is a new subset, "Region 1", "Region 2" and on, and the next click moves
-the point again. To change a region, such as adding to it, pick it as the toolbar's "Active Subset"
-before drawing.
+Draw a region with "Region" (:kbd:`R`), or a range, circle or polygon from the Tools menu, and the
+spectrum panel adds its spectrum, the mean until you pick another function: on a stack that of every
+scan the region covers, not of the one shown, as the panel says. A region on the map or a slit-jaw
+image also selects that place on the Sun in the other data; one on the spectrogram or the wavelength
+panel selects on that raster only. Each region, also one on another viewer such as the light curves,
+is a new subset, "Region 1", "Region 2" and on, and the next click moves the point again. To change a
+region, such as adding to it, pick it as the toolbar's "Active Subset" before drawing.
 
 Light curves, rows and columns
 ------------------------------
 
-The Coordinate menu's "Point" submenu plots the data through the point. Each plot follows the point.
+A panel's Analyze menu plots the data through the point, as does the Coordinate menu's "Point"
+submenu of another Image viewer. Each plot follows the point.
 
-- **"Light curves at the point"**, on any Image viewer of IRIS, AIA or SOT data once a raster has a
-  point, as a quicklook's does, plots the value at the point, in DN / s, against time in one Scatter
-  viewer. It has a curve for each window with exposures or scans, and one for each slit-jaw channel
-  the quicklook shows. A window's curve is over the wavelength or band its map shows when the entry
-  is chosen, else its line core. Each curve is a new dataset: ``<label> light curve <wavelength>``,
-  a band's written as ``2796.17–2796.37``, or ``<label> light curve`` for a slit-jaw image. That one
-  ends in ``under the slit`` where the point is under it in most frames, so that the curve is of the
-  slit's shadow: on a sit-and-stare raster, and on one of a few steps at the step its slit-jaw
-  channel is taken at. "ECSV (with Time)" exports a curve (see :ref:`Exporting derived data
+- **"Light curves at the point"**, for IRIS, AIA or SOT data once a raster has a point, as a
+  quicklook's does, plots the value at the point, in DN / s, against time in one Scatter viewer. It has
+  a curve for each window with exposures or scans, and one for each slit-jaw channel the quicklook
+  shows. A window's curve is over the wavelength or band its map shows when the entry is chosen, else
+  its line core. Each curve is a new dataset: ``<label> light curve <wavelength>``, a band's written as
+  ``2796.17–2796.37``, or ``<label> light curve`` for a slit-jaw image. That one ends in
+  ``under the slit`` where the point is under it in most frames, so that the curve is of the slit's
+  shadow: on a sit-and-stare raster, and on one of a few steps at the step its slit-jaw channel is
+  taken at. "ECSV (with Time)" exports a curve (see :ref:`Exporting derived data
   <glue_solar_users_guide_exporting_derived_data>`).
 - **"Row at the point"** and **"Column at the point"**, on any raster map: the map's row along x, or
   its column along the slit, through the point.
@@ -200,8 +201,9 @@ a slit-jaw image. An SOT cube often has no frame near the time. Its panel is the
 Blinking
 --------
 
-The Coordinate menu's "Blink" submenu alternates a viewer between two positions, such as the map at
-Mg II k and at Si IV 1403, two wavelengths of one window, or two slit-jaw frames or channels.
+The "Blink" submenu of a panel's Tools, or of another Image viewer's Coordinate menu, alternates the
+viewer between two positions, such as the map at Mg II k and at Si IV 1403, two wavelengths of one
+window, or two slit-jaw frames or channels.
 
 1. Show the position to blink against. For another window, drag it onto the viewer, choose it as the
    reference data in the viewer's options and move its sliders.
@@ -274,7 +276,7 @@ The point, clicks and keys work as in the IRIS quicklook, and the scan and Stoke
 map move the other panels. Cubes with overlapping scan times, such as the CRISP and CHROMIS cubes of
 one morning, share one time. Once linked (see :ref:`Linking <glue_solar_users_guide_iris_linking>`),
 a point on one cube moves the points of the other cubes that share its time to the same place on
-the Sun, each at its own scan and tuning. It does so while Coordinate → Point → "Link points across
+the Sun, each at its own scan and tuning. It does so while Tools → Point → "Link points across
 cubes" is on, as it is at first. IRIS data's points stay. Another such cube's quicklook opens with
 its point at that place, or at its map's center if the place is off the cube.
 

@@ -713,7 +713,7 @@ def test_a_restored_quicklook_has_its_panels_off_and_their_axes(app, qtbot, monk
     look.cmap, look.stretch, look.v_min = colormaps["viridis"], "sqrt", 5.0
     for viewer, title in ((viewers["map"], "my map"), (viewers["sji"][0], "my SJI")):  # one on, one off
         monkeypatch.setattr(glue_qt.viewers.common.tools, "get_text", lambda **_: title)
-        [rename] = [tool for tool in viewer.toolbar.tools["window"].subtools if tool.tool_id == "window:title"]
+        rename = viewer.toolbar.tools["window:title"]
         rename.activate()  # glue-qt's 'Change viewer title'
     app.save_session(str(tmp_path / "panels.glu"), absolute_paths=False)
     restored = restore(qtbot, monkeypatch, tmp_path / "panels.glu")

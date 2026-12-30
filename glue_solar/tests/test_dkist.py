@@ -57,7 +57,7 @@ from glue_solar.sources.loaders.iris import image_data
 from glue_solar.sources.sst import sst_data
 from glue_solar.tests.helpers import mouse, restore, shift
 from glue_solar.tests.test_lazy import SJI
-from glue_solar.tests.test_quicklook import bare_app_for, point_window, rows, slide
+from glue_solar.tests.test_quicklook import bare_app_for, offered, point_window, rows, slide
 from glue_solar.tests.test_regrid import known_times, with_times
 from glue_solar.tests.test_sst import write_sst_cube
 
@@ -399,6 +399,17 @@ def test_a_point_on_a_dkist_raster_s_default_view_keeps_its_clicked_wavelength(q
     # at the viewer's Stokes parameter and the clicked wavelength, its profile along the steps alone, where it spanned
     # the wavelengths too
     assert group.subset_state.slices == [slice(2, 3), slice(None), slice(400, 401), slice(851, 852)]
+
+
+def test_the_time_menu_does_not_step_a_dkist_cube_s_stokes_parameters(qtbot, monkeypatch, tmp_path):
+    app = bare_app_for(qtbot, monkeypatch)
+    with pytest.warns(UserWarning, match="0 of 2752 files"):
+        visp = load_data(str(asdf_alone(tmp_path, "croppable_visp")))
+    with pytest.warns(UserWarning, match="VBI AJQWW: 0 of 27 files"):
+        tile = load_data(str(asdf_alone(tmp_path, "large_vbi")))[4]
+    app.data_collection.extend([visp, tile])
+    stepped = {data: "Step on\tF" in offered(app.new_data_viewer(ImageViewer, data=data)) for data in (visp, tile)}
+    assert stepped == {visp: False, tile: True}  # its first axis, the Stokes parameters, and a tile's frames
 
 
 @small_visp_dated_2044

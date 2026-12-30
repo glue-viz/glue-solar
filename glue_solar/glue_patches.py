@@ -1581,7 +1581,7 @@ if _needs(needs_combo_match_workaround):
 
 
 _original_can_trigger = UserAction._can_trigger
-_APPLIES = {}  # a layer action's callback: its ``applies``, where glue-qt's layer actions take none
+_APPLIES = {}  # the callback of each of glue-solar's layer actions: its ``applies``
 
 
 def user_action_can_trigger(self):
@@ -1654,12 +1654,18 @@ def layer_action(label, check, **kwargs):
             func(selection, data_collection)
             refresh_layer_actions(data_collection)
 
+        _APPLIES[run] = applies
         if _needs_applies_workaround:
-            _APPLIES[run] = applies
             return glue_layer_action(label, **kwargs)(run)
         return glue_layer_action(label, applies=applies, **kwargs)(run)
 
     return adder
+
+
+def actions_on(data):
+    """glue-solar's right-click entries of one dataset, as glue-qt keeps them, that take ``data``."""
+    ours = (item for item in glue_layer_action if item.single and item.callback in _APPLIES)
+    return [item for item in ours if _APPLIES[item.callback](data)]
 
 
 _original_on_add_data = DataCollectionModel._on_add_data

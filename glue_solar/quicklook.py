@@ -11,7 +11,7 @@ from typing import NamedTuple
 
 import numpy as np
 from echo import delay_callback
-from glue.config import layer_artist_maker, session_patch
+from glue.config import layer_artist_maker, session_patch, viewer_tool
 from glue.core import Data, Subset
 from glue.core.command import Command
 from glue.core.hub import HubListener
@@ -30,6 +30,8 @@ from glue.core.roi import PolygonalROI
 from glue.core.subset import RangeSubsetState, RoiSubsetState, SliceSubsetState, SubsetState
 from glue.core.units import UnitConverter
 from glue.utils import as_list, compute_statistic
+from glue.viewers.common.tool import DropdownTool
+from glue.viewers.common.utils import get_viewer_tools
 from glue.viewers.image.pixel_selection_mode import PixelSelectionTool
 from glue.viewers.image.pixel_selection_subset_state import PixelSubsetState
 from glue.viewers.image.state import AggregateSlice
@@ -1464,13 +1466,66 @@ class QuicklookImageViewer(ImageViewer):
     that mode ends: a click on it moves the point, whatever the edit subset is.
     """
 
+    # its toolbar: four tools, then menus by their names
+    MENUS = {
+        "solar:coordinate": "Time",
+        "solar:analyze": "Analyze",
+        "solar:view": "View",
+        "solar:modes": "Tools",
+        "save": "Save",
+    }
+    TIPS = {
+        "image:point_selection": "Point: click a place to move every panel to it",
+        "select:rectangle": "Region: drag a box to select what is inside it",
+        "mpl:zoom": "Zoom: drag a box to fill the panel with it",
+        "mpl:home": "Home: show the whole image",
+    }
+    inherit_tools = False
+    tools = [*TIPS, *MENUS]
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         # before the mouse modes' own presses, which glue connects as each is turned on
         self.figure.canvas.mpl_connect("button_press_event", self._edit_point)
         self.figure.canvas.mpl_connect("button_release_event", self._zoomed)
-        self.toolbar_added.connect(lambda: self.toolbar.tool_deactivated.connect(self._point_again))
         self.state.add_callback("layers", self._retitle)  # also as a layer's attribute changes
+
+    def initialize_toolbar(self):
+        """
+        glue-qt's, with the menus named and every other tool of the Image viewer, another plugin's too, in 'Tools', whose
+        button stays pressed while one of them is on; but another plugin's menu of actions, which are no tools, keeps its
+        own button.
+        """
+        tools, subtools = get_viewer_tools(ImageViewer)
+        others = [tool for tool in tools if tool not in {*self.TIPS, *self.MENUS}]
+        menus = [m for m in others if m not in subtools and issubclass(viewer_tool.members[m], DropdownTool)]
+        others = sorted((tool for tool in others if tool not in menus), key="window".__eq__)  # its entries last
+        entries = [*subtools["solar:modes"], *(each for tool in others for each in subtools.get(tool, [tool]))]
+        QuicklookImageViewer.tools = [*self.TIPS, *self.MENUS, *menus]  # glue takes a class's
+        QuicklookImageViewer.subtools = {**subtools, "solar:modes": entries}
+        super().initialize_toolbar()
+        toolbar = self.toolbar
+        buttons = {tool: toolbar.widgetForAction(toolbar.actions[tool]) for tool in self.MENUS}
+        for tool, name in self.MENUS.items():
+            buttons[tool].setText(f"{name}  ")  # room for the arrow, which Qt draws over it
+            buttons[tool].setToolButtonStyle(Qt.ToolButtonTextOnly)
+        buttons["solar:coordinate"].setToolTip("Play or step the time, go to a time or loop a range")
+        buttons["solar:modes"].setToolTip("Every other tool, such as pan, other regions, paths and blinking")
+        for tool, tip in self.TIPS.items():  # before the key glue adds to its own
+            key = toolbar.actions[tool].toolTip().removeprefix(toolbar.tools[tool].tool_tip)
+            toolbar.actions[tool].setToolTip(tip + key)
+        time, more = buttons["solar:coordinate"].menu(), buttons["solar:modes"]
+        for action in [action for action in time.actions() if action.menu() is not None]:  # 'Point' and 'Blink'
+            time.removeAction(action)
+            more.menu().addAction(action)
+        more.setCheckable(True)
+
+        def press():
+            more.setChecked(getattr(toolbar.active_tool, "tool_id", None) in entries)
+
+        for signal in (toolbar.tool_activated, toolbar.tool_deactivated, more.menu().aboutToHide):
+            signal.connect(press)
+        toolbar.tool_deactivated.connect(self._point_again)
 
     @property
     def window_title(self):

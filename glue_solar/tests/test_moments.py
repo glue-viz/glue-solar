@@ -784,8 +784,9 @@ def test_a_pixel_profile_less_the_mean_spectrum_is_its_spectrum_less_numpys_nanm
     assert iris._RUNNING  # on glue-qt's worker
     assert app.statusBar().currentMessage() == f"Computing the mean spectrum of {data.label}…"
     qtbot.waitUntil(lambda: not iris._RUNNING, timeout=60_000)
-    said = f"{data.label}: 2 saturated samples are left out of the mean spectrum" if which == "window" else ""
-    assert app.statusBar().currentMessage() == said
+    said = f"pick '{cid.label} minus mean spectrum' as a layer's attribute to see it"  # no viewer shows it by itself
+    said = "2 saturated samples are left out of the mean spectrum" if which == "window" else said
+    assert app.statusBar().currentMessage() == f"{data.label}: {said}"
     mean, difference = data.id[f"{cid.label} mean spectrum"], data.id[f"{cid.label} minus mean spectrum"]
     assert [data.get_component(c).units for c in (mean, difference)] == ["DN / s"] * 2
     assert not any(data.get_component(mean).data.strides[:-1])  # one spectrum held

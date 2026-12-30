@@ -28,8 +28,8 @@ window and the Panels list sit at the bottom.
    wavelength, and :kbd:`Space` to play.
 6. With several raster windows loaded, tick another in the Panels list to compare its spectrum at
    the same point.
-7. To save frames or a movie, choose "Save frames or movie…" in a panel's save menu, the disk
-   icon.
+7. To map a line, choose "Line maps…" in the map's Analyze menu.
+8. To save frames or a movie, choose "Save frames or movie…" in a panel's Save menu.
 
 From a terminal, ``glue --startup=iris_quicklook raster.fits sji.fits`` opens the same quicklook.
 

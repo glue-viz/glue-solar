@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from echo import delay_callback
-from glue.config import data_exporter, settings
+from glue.config import data_exporter, settings, viewer_tool
 from glue.core import ComponentID, Data, DataCollection
 from glue.core.component import DateTimeComponent
 from glue.core.edit_subset_mode import OrMode
@@ -24,10 +24,12 @@ from glue.core.message import NumericalDataChangedMessage, SettingsChangeMessage
 from glue.core.parse import ParsedCommand, ParsedComponentLink
 from glue.core.roi import PolygonalROI, RectangularROI, XRangeROI, YRangeROI
 from glue.core.subset import RangeSubsetState, RoiSubsetState, SubsetState, roi_to_subset_state
+from glue.viewers.common.tool import DropdownTool, Tool
 from glue.viewers.image.pixel_selection_subset_state import PixelSubsetState
 from glue.viewers.image.state import AggregateSlice
 from glue.viewers.profile.state import ProfileLayerState, ProfileViewerState
 from glue_qt.app.application import GlueApplication
+from glue_qt.config import layer_action
 from glue_qt.viewers.common.data_slice_widget import SliceWidget
 from glue_qt.viewers.image import ImageViewer
 from glue_qt.viewers.profile import ProfileViewer
@@ -139,24 +141,33 @@ def menu_actions(menu):
             yield from menu_actions(action.menu())
 
 
+def tool_menu(viewer, tool_id):
+    """The menu of a button of the viewer's toolbar."""
+    return viewer.toolbar.widgetForAction(viewer.toolbar.actions[tool_id]).menu()
+
+
 def menu_action(viewer, text):
-    """The action of the ``solar:coordinate`` menu entry, or else submenu, ``text``, as the toolbar shows it."""
-    button = viewer.toolbar.widgetForAction(viewer.toolbar.actions["solar:coordinate"])
-    actions = sorted(menu_actions(button.menu()), key=lambda action: action.menu() is not None)  # stable
-    return next(action for action in actions if action.text() == text)
+    """The action of the entry, or else submenu, ``text`` of the viewer's toolbar, whichever menu has it."""
+    menus = [tool_menu(viewer, tool_id) for tool_id in ("solar:coordinate", "solar:modes")]
+    actions = [*viewer.toolbar.actions.values(), *(action for menu in menus for action in menu_actions(menu))]
+    return next(action for action in sorted(actions, key=lambda a: a.menu() is not None) if action.text() == text)
 
 
 def offered(viewer):
     """
-    The entries of the viewer's Coordinate and View menus and their submenus, but the blink intervals, that show as
-    they open, " (grayed)" after a grayed one.
+    The entries of the viewer's Coordinate menu, 'Time' on a quicklook's panel, then of that panel's 'Analyze' and of
+    the submenus of its 'Tools', and of the View menu, but the blink intervals, that show as they open, " (grayed)"
+    after a grayed one.
     """
+    menus = [tool_menu(viewer, "solar:coordinate"), tool_menu(viewer, "solar:view")]
+    if "solar:analyze" in viewer.toolbar.tools:
+        submenus = [action.menu() for action in tool_menu(viewer, "solar:modes").actions()]
+        menus[1:1] = [tool_menu(viewer, "solar:analyze"), *filter(None, submenus)]
     shown = []
-    for menu in ("solar:coordinate", "solar:view"):
-        menu = viewer.toolbar.widgetForAction(viewer.toolbar.actions[menu]).menu()
+    for menu in menus:
         menu.aboutToShow.emit()
         for action in menu_actions(menu):
-            if action.isVisible() and action.menu() is None and not action.text().endswith(" s"):
+            if action.isVisible() and action.text() and action.menu() is None and not action.text().endswith(" s"):
                 shown.append(action.text() + ("" if action.isEnabled() else " (grayed)"))
     return shown
 
@@ -253,33 +264,23 @@ def test_the_menus_offer_what_can_act_on_the_data(bare_app, scans, irispy_test_f
     sji_2796 = image_data(find_irispy_test_file(irispy_test_files, SNS.format("SJI_2796_t000")))
     bare_app.data_collection.extend([scan, stack, sot, flat, c_ii, o_i, sji_2796])
     viewers = quicklook(bare_app, [raster, c_ii, sji], window=["Si IV 1403", "C II 1336"])
-    # the Coordinate menu's time entries, then its Point and Blink submenus
-    button = viewers["map"].toolbar.widgetForAction(viewers["map"].toolbar.actions["solar:coordinate"])
-    assert [action.text() for action in button.menu().actions()] == [
-        LEAD,
-        "Go to UTC…",
-        "Loop…",
-        "Point",
-        "Blink",
-    ]
-    submenus = {action.text(): action.menu() for action in button.menu().actions() if action.menu() is not None}
-    assert [action.text() for action in submenus["Point"].actions()] == [
-        "Clear point",
-        "Link points across cubes",
-        POINT_CURVES,
-        "Row at the point",
-        "Column at the point",
-    ]
-    assert [action.text() for action in submenus["Blink"].actions()] == [
-        "Set blink partner here",
-        "Blink",
-        "Blink interval",
-    ]
+    # the Coordinate menu's time entries, then its Point and Blink submenus, which a panel has in its 'Tools', without
+    # the curves and cuts at the point, which are in its 'Analyze'
+    time = ["Play or stop\tSpace", "Step back\tD", "Step on\tF", LEAD, "Go to UTC…"]
+    linked, cuts = ["Clear point", "Link points across cubes"], ["Row at the point", "Column at the point"]
+    plain = image(bare_app, flat, 1, 0)
+    for viewer, tool_id, entries, point in (
+        (plain, "solar:coordinate", [*time, "Loop…", "Point", "Blink"], [*linked, POINT_CURVES, *cuts]),
+        (viewers["map"], "solar:modes", ["Point", "Blink"], linked),
+    ):
+        actions = tool_menu(viewer, tool_id).actions()[-len(entries) :]
+        assert [action.text() for action in actions] == entries
+        submenus = [[action.text() for action in action.menu().actions()] for action in actions[-2:]]
+        assert submenus == [point, ["Set blink partner here", "Blink", "Blink interval"]]
+    assert [action.text() for action in tool_menu(viewers["map"], "solar:coordinate").actions()] == [*time, "Loop…"]
     for tool_id in ("solar:time_master", "solar:point_curves", "solar:blink"):  # found by id, as a button
         assert viewers["map"].toolbar.tools[tool_id].tool_id == tool_id
-    time = [LEAD, "Go to UTC…"]
     point = ["Clear point", POINT_CURVES]
-    cuts = ["Row at the point", "Column at the point"]
     blink = ["Set blink partner here"]  # and "Blink" once a partner is set
     view = ["Hide axes", "Per-frame limits", "Physical aspect", "Color bar", "Cursor readout"]
     banded = ["Frame time", *view[:2], "Wavelength band…", *view[2:]]
@@ -288,19 +289,27 @@ def test_the_menus_offer_what_can_act_on_the_data(bare_app, scans, irispy_test_f
         """``entries`` with "Raster overlays", offered where a raster of the viewer's observation is loaded."""
         return [*entries[:-1], "Raster overlays", entries[-1]]
 
+    # the right-click entries that take the panel's data, those that correct or resample it last, in a submenu
+    resample = ["Regrid on time", "Rebin…", "Shift pointing…"]
+    on_raster = ["Line maps…", "Detect UV bursts…", "Set rest wavelength…", "Radiometric calibration"]
+    on_raster += ["Subtract mean spectrum", *resample]
+    on_sji = ["Detect UV bursts…", "Remove dust", "North up", *resample]
+
     # the cuts on any raster map with a point on its file, the band where wavelength has a slider, a loop where the
     # data's first axis has one
-    assert offered(viewers["map"]) == [*time, *point, *cuts, *blink, *overlaid(banded)]
-    for panel in (viewers["spectrogram"], viewers["sji"][0]):
-        assert offered(panel) == [*time, "Loop…", *point, *blink, *overlaid(["Frame time", *view])]
-    assert offered(viewers["wavelength"]) == [*time, *point, *blink, *overlaid(["Frame time", *view])]
+    on_map = [*time, POINT_CURVES, *cuts, *on_raster, "Clear point", *blink, *overlaid(banded)]
+    assert offered(viewers["map"]) == on_map
+    for panel, analyses in ((viewers["spectrogram"], on_raster), (viewers["sji"][0], on_sji)):
+        shown = [POINT_CURVES, *analyses, "Clear point", *blink, *overlaid(["Frame time", *view])]
+        assert offered(panel) == [*time, "Loop…", *shown]
+    shown = [POINT_CURVES, *on_raster, "Clear point", *blink, *overlaid(["Frame time", *view])]
+    assert offered(viewers["wavelength"]) == [*time, *shown]
     stack_map, scan_map = image(bare_app, stack, 1, 2), image(bare_app, scan, 0, 1)
     assert offered(stack_map) == [*time, "Loop…", *point, *blink, *overlaid(banded)]
     assert offered(scan_map) == [*time, *point, *blink, *overlaid(banded)]
     # no raster of its observation on a SOT cube
     assert offered(image(bare_app, sot, 2, 1)) == [*time, "Loop…", *point, *blink, "Frame time", *view]
     # nothing of an observation or a time on a plain array
-    plain = image(bare_app, flat, 1, 0)
     assert offered(plain) == ["Clear point", *blink, *view]
     menu_action(plain, "Set blink partner here").trigger()
     assert offered(plain) == ["Clear point", *blink, "Blink", *view]
@@ -314,7 +323,7 @@ def test_the_menus_offer_what_can_act_on_the_data(bare_app, scans, irispy_test_f
     with monkeypatch.context() as patch:
         for module in ("tools", "quicklook"):  # the entry's check and its run's
             patch.setattr(f"glue_solar.{module}._check_cut", lambda *args, **kwargs: 1 / 0)
-        assert offered(viewers["map"]) == [*time, *point, *cuts, *blink, *overlaid(banded)]
+        assert offered(viewers["map"]) == on_map
         errors = refusals(patch)
         menu_action(viewers["map"], "Row at the point").trigger()
         assert errors == ["Could not open the cut\ndivision by zero"]
@@ -335,7 +344,7 @@ def test_the_menus_offer_what_can_act_on_the_data(bare_app, scans, irispy_test_f
         assert curves(viewers["map"]) == expected
     # none without a point, nor the cuts
     menu_action(viewers["map"], "Clear point").trigger()
-    assert offered(viewers["map"]) == [*time, "Clear point", *blink, *overlaid(banded)]
+    assert offered(viewers["map"]) == [*time, *on_raster, "Clear point", *blink, *overlaid(banded)]
     # of a point of no quicklook, its own window's and every slit-jaw image's
     other = image(bare_app, raster, 0, 1)
     bare_app.session.edit_subset_mode.edit_subset = [bare_app.data_collection.new_subset_group(label="Other")]
@@ -348,7 +357,8 @@ def test_the_menus_offer_what_can_act_on_the_data(bare_app, scans, irispy_test_f
     # none on 3824262996's single scan alone, which has no exposures or scans and no slit-jaw image loaded
     [drift] = [path for path in irispy_test_files if "wavelength_drift" in path.name and path.suffix == ".fits"]
     lone = quicklook(bare_app, raster_data([drift]))
-    assert offered(lone["map"]) == [*time, "Clear point", *cuts, *blink, *overlaid(banded)]
+    shown = offered(lone["map"])
+    assert [entry for entry in shown if entry in (*time, *point, *cuts)] == [*time, *cuts, "Clear point"]
 
 
 def test_a_slit_jaw_click_outside_a_quicklook_stays_a_slit_jaw_point(app, qtbot, irispy_test_files):
@@ -7129,6 +7139,94 @@ def test_the_spectrum_panel_labels_the_main_lines(bare_app, scans):
     viewers = quicklook(bare_app, [scans[0]])  # C II 1336
     tool = viewers["spectrum"].toolbar.tools["solar:lines"]
     assert sorted(x for _, xs in tool.positions() for x in xs) == pytest.approx([1334.5323, 1335.6628, 1335.7079])
+
+
+def test_a_panel_has_nine_named_controls_and_every_other_tool_in_its_tools_menu(
+    bare_app, monkeypatch, irispy_test_files
+):
+    class OtherTool(Tool):  # another plugin's, added once glue-solar is set up
+        tool_id, action_text, tool_tip = "other:tool", "Other", "Another plugin's tool"
+
+    class OtherMenu(DropdownTool):
+        tool_id, action_text, tool_tip = "other:menu", "Other menu", "Another plugin's menu of actions"
+
+        def menu_actions(self):
+            return [QtWidgets.QAction("Another", self.viewer)]
+
+    for tool in (OtherTool, OtherMenu):
+        monkeypatch.setitem(viewer_tool.members, tool.tool_id, tool)
+    monkeypatch.setattr(ImageViewer, "tools", [*ImageViewer.tools, OtherTool.tool_id, OtherMenu.tool_id])
+    monkeypatch.setattr(QuicklookImageViewer, "tools", QuicklookImageViewer.tools)  # which a toolbar's setup sets
+    raster, sji = sit_and_stare(irispy_test_files)
+    viewers = quicklook(bare_app, [raster, sji])
+    plain = image(bare_app, raster, 0, 1)
+    raster_map = viewers["map"]
+    for viewer in (raster_map, viewers["spectrogram"], viewers["wavelength"], viewers["sji"][0]):
+        toolbar = viewer.toolbar
+        buttons = [toolbar.widgetForAction(action) for action in QtWidgets.QToolBar.actions(toolbar)]
+        assert [button.toolTip().split(":")[0] for button in buttons[:4]] == ["Point", "Region", "Zoom", "Home"]
+        assert [button.text().strip() for button in buttons[4:9]] == ["Time", "Analyze", "View", "Tools", "Save"]
+        [menu] = buttons[9:]  # whose actions no other menu can hold
+        assert [action.text() for action in menu.menu().actions()] == ["Another"]
+        assert buttons[1].toolTip().endswith(" [shortcut: R]")
+        assert buttons[4].toolTip().startswith("Play or step the time")
+        assert {*plain.toolbar.tools} - {*toolbar.tools} == {"window"}  # whose entries are in Tools
+        entries = [action.text() for action in tool_menu(viewer, "solar:modes").actions()]
+        assert {"Other", "Pan", "Follow/lock", "Profile viewer", "Change viewer title"} < {*entries}
+        assert "" not in entries
+    # Tools stays pressed while one of its tools is on, also once its menu closes
+    raster_map.parent().mdiArea().setActiveSubWindow(raster_map.parent())
+    toolbar = raster_map.toolbar
+    tools = toolbar.widgetForAction(toolbar.actions["solar:modes"])
+    for tool_id in ("select:circle", "mpl:pan", MeasureTool.tool_id):
+        toolbar.actions[tool_id].trigger()
+        assert (toolbar.active_tool.tool_id, tools.isChecked()) == (tool_id, True)
+        toolbar.actions["image:point_selection"].trigger()
+        assert not tools.isChecked()
+        tools.setChecked(True)  # as a click on it does
+        tools.menu().aboutToHide.emit()
+        assert not tools.isChecked()
+
+
+def test_the_time_menu_plays_and_steps_as_the_keys_do(bare_app, qtbot, irispy_test_files):
+    viewers = quicklook(bare_app, sit_and_stare(irispy_test_files))
+    raster_map = viewers["map"]
+    label, (exposure, slit, _) = viewers["map"].state.reference_data.label, expected_start(raster_map.state.reference_data)
+    for text, step in (("Step on\tF", 1), ("Step back\tD", 0)):
+        moved = changes(bare_app, qtbot, viewers, menu_action(raster_map, text).trigger)
+        assert moved["point"] == (label, (exposure + step, slit, None))
+    slider = viewers["spectrogram"].options_widget().slice_helper._sliders[0]
+    for playing in (True, False):
+        menu_action(raster_map, "Play or stop\tSpace").trigger()
+        assert slider._play_timer.isActive() is playing
+    # the first slider of a viewer of data of no observation, and nothing without one
+    cube, flat = Data(label="cube", values=np.zeros((3, 4, 5))), Data(label="flat", values=np.zeros((4, 5)))
+    bare_app.data_collection.extend([cube, flat])
+    viewer = image(bare_app, cube, 2, 1)
+    assert offered(viewer)[:3] == ["Play or stop\tSpace", "Step back\tD", "Step on\tF"]
+    menu_action(viewer, "Step on\tF").trigger()
+    assert viewer.state.slices[0] == 1
+    assert offered(image(bare_app, flat, 1, 0))[0] == "Clear point"
+
+
+def test_analyze_runs_a_right_click_entry_on_the_panel_s_data(bare_app, qtbot, irispy_test_files):
+    raster, sji = sit_and_stare(irispy_test_files)
+    viewers = quicklook(bare_app, [raster, sji])
+    menu = tool_menu(viewers["map"], "solar:analyze")
+    menu.aboutToShow.emit()
+    mode = viewers["map"].toolbar.active_tool
+    [subtract] = [action for action in menu_actions(menu) if action.text() == "Subtract mean spectrum"]
+    [item] = [item for item in layer_action if item.label == "IRIS: subtract mean spectrum"]
+    assert subtract.toolTip() == item.tooltip
+    before = {*raster.components}
+    subtract.trigger()
+    qtbot.waitUntil(lambda: {*raster.components} > before, timeout=10_000)
+    assert viewers["map"].toolbar.active_tool is mode
+    # a panel whose data none takes says so
+    flat = Data(label="flat", values=np.zeros((4, 5)))
+    bare_app.data_collection.append(flat)
+    viewer = bare_app.new_data_viewer(QuicklookImageViewer, data=flat)
+    assert "No analysis takes this panel's data (grayed)" in offered(viewer)
 
 
 def test_the_panels_have_small_toolbar_icons(bare_app, scans):

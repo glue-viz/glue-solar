@@ -45,7 +45,7 @@ Point window gives the point in the raster and in the tile under it.
 6. Click the VBI panel, on any tile, to move the point to the raster there: the step whose slit
    passes nearest and the slit pixel level with it. Press :kbd:`D` and :kbd:`F` to step the
    raster, the VBI panel showing the frame nearest each step. Choose "Lead the time" in the VBI
-   panel's Coordinate menu, and they step its frames, the raster following.
+   panel's Time menu, and they step its frames, the raster following.
 7. With IRIS data of the same place and time loaded, choose "Link helioprojective coordinates" in
    the "Plugins" menu: a point on the IRIS data reaches the raster at the step whose slit passes
    nearest it, and a point on the raster reaches the IRIS data in the frame nearest its step's time.

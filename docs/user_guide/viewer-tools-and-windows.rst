@@ -7,14 +7,31 @@ Viewer tools
 glue's `getting started guide <http://docs.glueviz.org/en/stable/getting_started/index.html>`__
 describes its own viewers and tools. A button's tooltip gives its key.
 
-glue-solar adds a button and three menus to each Image viewer's toolbar, after "Zoom": "Follow/lock",
-the pencil (mouse modes), the link icon (the Coordinate menu) and the gear (the View menu). A menu
-shows only the entries that can act on the viewer's data, with a check by those that are on. A narrow
-viewer moves the last buttons behind the toolbar's » button. In a quicklook, the status bar of glue's
-window says how to use the tool chosen.
+An image panel of a quicklook, and an analysis's map, has four tools, "Point", "Region", "Zoom" and
+"Home", and five menus:
+
+- **Time** plays and steps the time, goes to a time and loops a range.
+- **Analyze** has the light curves, row and column at the point, and the analyses and data actions
+  of the right-click menu that take the panel's data.
+- **View** has the display tools.
+- **Tools** has every other tool. Its button stays pressed while one of them is on. A menu that another
+  plugin adds has a button of its own, after "Save".
+- **Save** saves the plot, frames or a movie.
+
+Any other Image viewer has glue's toolbar, with a button and three menus of glue-solar's after
+"Zoom": "Follow/lock", the pencil (mouse modes), the link icon (the Coordinate menu) and the gear
+(the View menu).
+
+A menu shows only the entries that can act on the viewer's data, with a check by those that are on.
+A narrow viewer moves the last buttons behind the toolbar's » button. In a quicklook, the status bar
+of glue's window says how to use the tool chosen.
 
 Image viewer
 ------------
+
+The table names the menus of glue's toolbar. On a quicklook's panel, "Follow/lock" and the entries
+of the pencil and of Coordinate → Point and → Blink are in "Tools", the time entries of Coordinate
+in "Time", and those at the point in "Analyze".
 
 .. list-table::
    :header-rows: 1
@@ -23,7 +40,7 @@ Image viewer
    * - Entry
      - What it does
      - Key
-   * - "Pixel", glue's
+   * - "Pixel", glue's, or a panel's "Point"
      - Click or drag to move the point (see :ref:`Quicklook <glue_solar_users_guide_iris_quicklook>`).
      -
    * - "Follow/lock"
@@ -51,6 +68,9 @@ Image viewer
    * - Pencil → "Save path as ECSV…", "Open path from ECSV…", "Path from points…", "Path on other data…"
      - Save, reopen, type and reuse a path (see `Path diagrams`_).
      -
+   * - Coordinate → "Play or stop", "Step back", "Step on"
+     - Play or step the time, as the keys do (see `Windows and keys`_).
+     - Space, D, F
    * - Coordinate → "Lead the time"
      - Make this dataset's time the one the others follow.
      -

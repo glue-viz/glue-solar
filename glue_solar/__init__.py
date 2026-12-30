@@ -273,8 +273,9 @@ def _setup():
     pv_slicer_plugin.setup = lambda: None
     ours = [tool.tool_id for tool in (tools.FollowLockTool, tools.ModesTool, tools.CoordinateTool, tools.ViewTool)]
     ImageViewer.tools[:] = ours + [tool for tool in ImageViewer.tools if tool not in [*ours, "slice"]]
-    # glue-qt 0.4.2's Profile viewer button has neither text nor tooltip
+    # glue-qt 0.4.2's Profile viewer button has neither text nor tooltip; a quicklook panel has it in a menu
     if ProfileViewerTool.tool_tip is None:
+        ProfileViewerTool.action_text = "Profile viewer"
         ProfileViewerTool.tool_tip = "Open a Profile viewer of this viewer's data along a slider's axis"
     for viewer, tool in ((ImageViewer, tools.SaveSequenceTool), (ProfileViewer, tools.SaveProfileTool)):
         if tool.tool_id not in viewer.subtools["save"]:

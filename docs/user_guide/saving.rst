@@ -50,7 +50,8 @@ session exported or opened, and not changed since, brings no message.
 Frames and movies
 -----------------
 
-1. In an Image viewer, choose "Save frames or movie…" in the save menu, the disk icon.
+1. In an Image viewer, choose "Save frames or movie…" in the save menu, the disk icon, or a
+   quicklook panel's "Save".
 2. With several sliders, pick one: the data's first axis, such as a slit-jaw image's frames, comes
    first.
 3. Type the first and last index, such as ``100 120``, or ``±10`` around the current one.
@@ -65,7 +66,7 @@ stays.
 Each frame is what "Save plot to file" saves at that index, at the screen's own resolution, and the
 other viewers follow, as when the slider plays. A frame far from the time of the dataset that leads
 it is saved in its own colors, not grayed as NO MATCH. Where that dataset puts the viewer back, a
-message ends the save: choose "Lead the time" in the viewer's Coordinate menu first.
+message ends the save: choose "Lead the time" in the viewer's Coordinate or Time menu first.
 Every frame has the same color limits, the whole cube's with "Per-frame limits" on. glue stays usable
 while the viewer saves, grayed. "Cancel", closing the viewer or resizing it keeps the frames saved so
 far, as does quitting glue, even if you then press "Cancel" to keep glue open.

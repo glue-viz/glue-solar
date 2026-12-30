@@ -82,7 +82,7 @@ from astropy.wcs.wcsapi import HighLevelWCSWrapper
 from sunpy.coordinates import get_earth
 
 from glue_solar import describe
-from glue_solar.glue_patches import _takes
+from glue_solar.glue_patches import _takes, actions_on
 from glue_solar.lines import KM_S, _icon, rest_wavelength
 from glue_solar.quicklook import (
     QuicklookImageViewer,
@@ -2248,7 +2248,43 @@ def _first_slider(viewer):
     return sliders[axis] if axis < len(sliders) else None
 
 
-class _GoToUTCEntry(_CoordinateEntry):
+class _PlayEntry(_CoordinateEntry):
+    """A key of `KEYS` as an entry, for the observation's time master, or without one the viewer's `_first_slider`."""
+
+    tool_id = "solar:play"
+    action_text = "Play or stop\tSpace"
+    tool_tip = "Play the dataset that leads the time, and the others with it, or stop it"
+    key = QtCore.Qt.Key_Space
+
+    def _master(self):
+        data = self.viewer.state.reference_data
+        return self.menu.coordinator._master(describe.observation_key(data)) if describe.timed(data) else None
+
+    def offered(self):
+        data = self.viewer.state.reference_data
+        # the slider of a DKIST dataset without its pair may be of its Stokes parameters, which the menu Time is not for
+        timeless = isinstance(data, DKISTData) and (describe.time_axis(data) or 0) not in _time_axes(data)
+        return self._master() is not None or (not timeless and _first_slider(self.viewer) is not None)
+
+    def run(self, coordinator):
+        KEYS[self.key](self.viewer.session)
+
+
+class _StepBackEntry(_PlayEntry):
+    tool_id = "solar:step_back"
+    action_text = "Step back\tD"
+    tool_tip = "Move the dataset that leads the time one frame, exposure, step or scan back, and the others with it"
+    key = QtCore.Qt.Key_D
+
+
+class _StepOnEntry(_PlayEntry):
+    tool_id = "solar:step_on"
+    action_text = "Step on\tF"
+    tool_tip = "Move the dataset that leads the time one frame, exposure, step or scan on, and the others with it"
+    key = QtCore.Qt.Key_F
+
+
+class _GoToUTCEntry(_PlayEntry):
     """
     Move the observation's time master, or without one the viewer's slider of time (`_first_slider`), to its index
     nearest a typed UTC time; nothing past half its cadence.
@@ -2258,13 +2294,8 @@ class _GoToUTCEntry(_CoordinateEntry):
     action_text = "Go to UTC…"
     tool_tip = "Move the dataset that leads the time to its frame, exposure, step or scan nearest a UTC time"
 
-    def _master(self):
-        data = self.viewer.state.reference_data
-        return self.menu.coordinator._master(describe.observation_key(data)) if describe.timed(data) else None
-
     def offered(self):
-        timed = describe.timed(self.viewer.state.reference_data)
-        return self._master() is not None or (timed and _first_slider(self.viewer) is not None)
+        return super().offered() and describe.timed(self.viewer.state.reference_data)
 
     @messagebox_on_error("Could not go to UTC")
     def run(self, coordinator):
@@ -2962,7 +2993,7 @@ class _ToolMenu(SimpleToolMenu):
     tool itself, where glue-qt's toolbar would first end the mouse mode, and an unfinished path with it.
     """
 
-    def __init__(self, viewer, subtools=None):
+    def __init__(self, viewer, subtools=()):
         super().__init__(viewer, subtools=subtools)
         viewer.toolbar_added.connect(self._add_entries)
 
@@ -3018,10 +3049,10 @@ class CoordinateTool(_ToolMenu):
     # no action_text, which glue-qt would show beside the icon, to keep the toolbar short
     tool_tip = "Coordinate this viewer with the others of its observation"
     # the entries of the menu, then of each submenu, by its title, with its tooltip
-    ENTRIES = (_TimeMasterEntry, _GoToUTCEntry, _LoopEntry)
+    ENTRIES = (_PlayEntry, _StepBackEntry, _StepOnEntry, _TimeMasterEntry, _GoToUTCEntry, _LoopEntry)
     SUBMENUS = {
         "Point": (
-            "The point: clear it, link it across cubes, its light curves, or the map's row and column through it",
+            "Clear the point, link it across cubes or plot the data through it",
             (_ClearPointEntry, _LinkPointsEntry, _PointCurvesEntry, _RowEntry, _ColumnEntry),
         ),
         "Blink": ("Alternate the viewer between its position and a partner", (_PartnerEntry, _BlinkEntry)),
@@ -3079,10 +3110,12 @@ class CoordinateTool(_ToolMenu):
         submenus = {}
         for title, (tool_tip, entries) in self.SUBMENUS.items():
             submenus[title] = _submenu(menu, title, tool_tip)
+            submenus[title].aboutToShow.connect(self._check)  # a quicklook panel has it in another menu
             for entry in entries:
                 action = self.toolbar.actions[entry.tool_id]
                 menu.removeAction(action)
-                submenus[title].addAction(action)
+                if AnalyzeTool.tool_id not in self.toolbar.tools or entry not in AnalyzeTool.AT_POINT:
+                    submenus[title].addAction(action)
         self._action = self.toolbar.actions[_BlinkEntry.tool_id]
         intervals = _submenu(submenus["Blink"], "Blink interval", "How often the viewer alternates")
         group = QtWidgets.QActionGroup(intervals)
@@ -3174,6 +3207,58 @@ class CoordinateTool(_ToolMenu):
         )
         if any([_place(artist, xy) for artist, xy in drawn]):  # each sync calls this: redraw only for a move
             viewer.figure.canvas.draw_idle()
+
+
+@viewer_tool
+class AnalyzeTool(_ToolMenu):
+    """
+    A quicklook panel's Analyze menu, filled as it opens: the light curves, row and column at the point, then those of
+    glue-solar's right-click entries that take the panel's data.
+    """
+
+    tool_id = "solar:analyze"
+    tool_tip = "Light curves and cuts at the point, and the analyses that take this panel's data"
+    AT_POINT = (_PointCurvesEntry, _RowEntry, _ColumnEntry)
+    # the right-click entries of its submenu
+    CORRECTIONS = (
+        "Set rest wavelength…",
+        "IRIS: radiometric calibration",
+        "IRIS: subtract mean spectrum",
+        "IRIS: remove dust",
+        "IRIS: north up",
+        "IRIS: regrid on time",
+        "IRIS: rebin…",
+        "IRIS: shift pointing…",
+    )
+
+    def _add_entries(self):
+        button = self.viewer.toolbar.widgetForAction(self.viewer.toolbar.actions[self.tool_id])
+        self._menu = QtWidgets.QMenu(button)
+        self._menu.setToolTipsVisible(True)
+        self._corrections = _submenu(self._menu, "Correct or resample", "Calibrate, clean, shift, regrid or bin the data")
+        self._menu.aboutToShow.connect(self._offer)
+        button.setMenu(self._menu)
+
+    def _offer(self):
+        """Fill the menu for the data and the point there are now."""
+        toolbar, data = self.viewer.toolbar, self.viewer.state.reference_data
+        toolbar.tools[CoordinateTool.tool_id]._check()
+        self._menu.clear()
+        self._corrections.clear()
+        self._menu.addActions([toolbar.actions[entry.tool_id] for entry in self.AT_POINT])
+        self._menu.addSeparator()
+        for item in [] if data is None else actions_on(data):
+            if item.label == "Quicklook…":  # which opened the panel
+                continue
+            label = item.label.removeprefix("IRIS: ")
+            menu = self._corrections if item.label in self.CORRECTIONS else self._menu
+            action = menu.addAction(label[0].upper() + label[1:])
+            action.setToolTip(item.tooltip)
+            action.triggered.connect(lambda _checked, run=item.callback: run(data, self.viewer._data))
+        if not self._corrections.isEmpty():
+            self._menu.addMenu(self._corrections)
+        if self._menu.isEmpty():
+            self._menu.addAction("No analysis takes this panel's data").setEnabled(False)
 
 
 @viewer_tool
