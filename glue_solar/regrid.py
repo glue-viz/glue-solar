@@ -22,6 +22,7 @@ from astropy.wcs.wcsapi.wrappers import BaseWCSWrapper, SlicedLowLevelWCS
 
 from glue_solar import describe
 from glue_solar.glue_patches import _application, layer_action
+from glue_solar.quicklook import add_result
 from glue_solar.sources import analysis
 from glue_solar.sources.loaders.iris import (
     _SJI_POINTING,
@@ -283,6 +284,7 @@ def north_up_iris(data, data_collection):
         viewer = app.new_data_viewer(ImageViewer, data=grid)
         viewer.add_data(data)
         viewer.state.layers[0].visible = False
+        add_result(viewer)
 
 
 def _check(data):

@@ -230,7 +230,10 @@ def test_a_slit_jaw_image_gives_irispys_labels_and_events_on_its_coordinates(
     assert given == [2, 1]
     assert opened == [{"sigma_factor": 10.0, "min_pixels": 2}]
     [[viewer]] = app.viewers  # glue's Image viewer of the labels, none of the table
-    assert viewer.state.layers[0].attribute is labels.main_components[0]
+    layer = viewer.state.layers[0]
+    assert layer.attribute is labels.main_components[0]
+    # every burst white, its label 1 or 26: in grays up to the last label the first were as black as no burst
+    assert (layer.v_min, layer.v_max) == (0, 1)
     assert_irispys(labels, table, *find_bright_image_events(read_sji(path)))
     assert [cid.label for cid in table.main_components] == ["label", "frame", "npix", "threshold", "y", "x", *POSITION]
     assert table.meta == {

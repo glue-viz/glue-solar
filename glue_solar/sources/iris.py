@@ -24,7 +24,7 @@ from astropy.wcs.wcsapi import HighLevelWCSWrapper
 
 from glue_solar import describe
 from glue_solar.glue_patches import _application, export_fits, layer_action
-from glue_solar.quicklook import _pick_sjis, _pick_windows, coordinator, quicklook
+from glue_solar.quicklook import PERCENTILE, _pick_sjis, _pick_windows, coordinator, quicklook
 from glue_solar.regrid import _NorthUp
 from glue_solar.sources import analysis
 from glue_solar.sources.bursts import _shift_events
@@ -99,18 +99,21 @@ def read_iris_mosaic(file_path):
 @layer_artist_maker("IRIS: transparent NaN pixels")
 def iris_image_layer(viewer, data):
     """
-    Give image layers of IRIS and DKIST datasets transparent NaN pixels, as matplotlib draws them.
+    Give image layers of IRIS and DKIST datasets transparent NaN pixels, as matplotlib draws them, and those of IRIS
+    99.5 % limits, as in a quicklook: at glue's Min/Max, of a few hot pixels, a full-disk mosaic is evenly brown.
 
     glue's default paints NaN opaque in the colormap's "bad" color, black for the IRIS
     colormaps, so gaps and off-detector areas look like dark data, and each tile of a DKIST mosaic
     paints the tiles beneath it black around its own.
     """
-    ours = "OBSID" in getattr(data, "meta", {}) or isinstance(data, DKISTData)
-    if not isinstance(viewer, MatplotlibImageMixin) or not ours:
+    iris = "OBSID" in getattr(data, "meta", {})
+    if not isinstance(viewer, MatplotlibImageMixin) or not (iris or isinstance(data, DKISTData)):
         return None  # not an image viewer, a subset, or neither an IRIS nor a DKIST dataset: glue's default artist
     artist = viewer.get_data_layer_artist(data)
     if hasattr(artist.state, "cmap_bad"):  # a 1-D dataset's scatter layer has none
         artist.state.cmap_bad = (0, 0, 0, 0)
+        if iris:
+            artist.state.percentile = PERCENTILE
     return artist
 
 

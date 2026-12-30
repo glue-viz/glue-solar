@@ -87,6 +87,11 @@ tools under ``tools.ViewTool`` and the mouse modes under ``tools.ModesTool``. An
 ``_CoordinateEntry`` in ``glue_solar/tools.py``, listed in ``CoordinateTool.ENTRIES`` or ``SUBMENUS``,
 with ``run(coordinator)`` in place of ``activate``.
 
+A quicklook's panels have the toolbar of ``QuicklookImageViewer`` in ``glue_solar/quicklook.py``:
+its "Tools" menu takes every tool added to ``ImageViewer`` that has no place of its own, and its
+"Analyze" menu every ``layer_action`` of one dataset that takes the panel's, in the submenu "Correct
+or resample" if ``AnalyzeTool.CORRECTIONS`` lists its label.
+
 An analysis
 -----------
 
@@ -99,7 +104,8 @@ An analysis is a data action that computes a new dataset in the background and a
 - ``start(data_collection, text, title, function, *args)`` computes ``function(*args)`` on a worker
   thread while glue's status bar says ``text``, then adds the result, its helioprojective coordinates
   linked with the other IRIS data's. An error shows in a box, under ``title``. With ``view=True`` the
-  result opens in an Image viewer.
+  result opens in an Image viewer, below a quicklook's panels. ``quicklook.add_result`` puts a viewer
+  you open yourself there.
 - ``form(title)`` and ``accepted(dialog, form)`` make and run a dialog for settings: see ``_ask`` in
   ``glue_solar/sources/mg_features.py``.
 

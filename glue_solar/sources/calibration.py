@@ -199,5 +199,7 @@ def radiometric_calibration(data):
 )
 @messagebox_on_error("Could not calibrate the radiance")
 def radiometric_calibration_iris(data, data_collection):
-    """Add the `radiometric_calibration` components to ``data``."""
-    radiometric_calibration(data)
+    """Add the `radiometric_calibration` components to ``data``, and say where: no viewer shows them by itself."""
+    radiance, status = radiometric_calibration(data), analysis.status_bar(data_collection)
+    if status is not None:
+        status.showMessage(f"{data.label}: pick '{radiance.label}' as a layer's attribute to see it")

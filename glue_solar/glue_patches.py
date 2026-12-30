@@ -442,10 +442,20 @@ def apply_subset_state(self, session):
     glue-core's ``ApplySubsetState.do``, whose Redo puts back the subset states its first run made: glue-core
     applies the state again, from the viewers of then, so a Redo after the quicklook's frame moved gave another exposure
     (#182). A Redo whose subsets Undo deleted, as a new subset group's, stays glue's. Installed whatever the probe says,
-    as `undo_subset_state` needs what each run made; the probe switches the put-back alone.
+    as `undo_subset_state` needs what each run made; the probe switches the put-back alone. A region that glue would put
+    in place of a quicklook's point is a new subset (`Coordinator.region_beside`): here, as each glue-qt viewer class
+    has its own copy of glue's ``Viewer.apply_subset_state``.
     """
-    made = getattr(self, "_solar_made", None)
-    if not _put_back_on_redo or made is None or any(subset not in subset.data.subsets for subset in made):
+    made, region = getattr(self, "_solar_made", None), getattr(self, "_solar_region", None)
+    put_back = _put_back_on_redo and made is not None and all(subset in subset.data.subsets for subset in made)
+    if region is None and not put_back:
+        coordinator = getattr(self.data_collection, "_solar_coordinator", None)
+        region = coordinator and coordinator.region_beside(self.subset_state, session.edit_subset_mode.edit_subset)
+        self._solar_region = region
+    if region is not None:
+        region.do(session)
+        return
+    if not put_back:
         _original_apply_subset_state(self, session)
         subsets = [subset for data in self.data_collection for subset in data.subsets]
         self._solar_made = {s: s.subset_state for s in subsets if s.subset_state is not self.old_states.get(s)}
@@ -491,7 +501,10 @@ def undo_subset_state(self, session):
     not a click, which other points would follow. It deletes only the groups the command made: glue deletes every
     subset made since, as a later quicklook's point, cut or exposure mark, whose group then stays dead.
     """
-    made = getattr(self, "_solar_made", None)  # set by `apply_subset_state`
+    if getattr(self, "_solar_region", None) is not None:  # both set by `apply_subset_state`
+        self._solar_region.undo(session)
+        return
+    made = getattr(self, "_solar_made", None)
     if made is not None:
         created = {getattr(s, "group", s) for s in made if s not in self.old_states}
         for data in self.data_collection:
@@ -1193,7 +1206,14 @@ def close_event(self, event):
     stepping the closed viewer, whose options stay in the options panel (#115).
     """
     _original_close_event(self, event)
-    for slider in self.options_widget().findChildren(SliceWidget):
+    stop_playing(self)
+
+
+def stop_playing(viewer, axis=None):
+    """Stop the playback of ``viewer``'s slice sliders, or of that along ``axis`` alone, if any plays."""
+    options = viewer.options_widget()
+    ours = options.findChildren(SliceWidget) if axis is None else options.slice_helper._sliders[axis : axis + 1]
+    for slider in filter(None, ours):
         if slider._play_timer.isActive():
             slider._adjust_play("stop")  # glue-qt's Stop button
 
@@ -1568,7 +1588,7 @@ if _needs(needs_combo_match_workaround):
 
 
 _original_can_trigger = UserAction._can_trigger
-_APPLIES = {}  # a layer action's callback: its ``applies``, where glue-qt's layer actions take none
+_APPLIES = {}  # the callback of each of glue-solar's layer actions: its ``applies``
 
 
 def user_action_can_trigger(self):
@@ -1641,12 +1661,18 @@ def layer_action(label, check, **kwargs):
             func(selection, data_collection)
             refresh_layer_actions(data_collection)
 
+        _APPLIES[run] = applies
         if _needs_applies_workaround:
-            _APPLIES[run] = applies
             return glue_layer_action(label, **kwargs)(run)
         return glue_layer_action(label, applies=applies, **kwargs)(run)
 
     return adder
+
+
+def actions_on(data):
+    """glue-solar's right-click entries of one dataset, as glue-qt keeps them, that take ``data``."""
+    ours = (item for item in glue_layer_action if item.single and item.callback in _APPLIES)
+    return [item for item in ours if _APPLIES[item.callback](data)]
 
 
 _original_on_add_data = DataCollectionModel._on_add_data

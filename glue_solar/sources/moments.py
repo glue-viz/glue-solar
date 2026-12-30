@@ -391,13 +391,16 @@ def subtract_mean_spectrum(data):
     return _subtract(data, _mean_spectrum(data)[0])
 
 
-def _left_out(data, mean):
-    """What glue's status bar says of the saturated samples `_mean_spectrum` left out of ``mean``, or None for none."""
+def _said(data, mean):
+    """
+    What glue's status bar says of the saturated samples `_mean_spectrum` left out of ``mean``, or for none, where the
+    difference is, as no viewer shows it by itself.
+    """
     count = mean[1]
     if count:
         samples = f"{count} saturated samples are" if count > 1 else "1 saturated sample is"
         return f"{data.label}: {samples} left out of the mean spectrum"
-    return None
+    return f"{data.label}: pick '{data.main_components[0].label} minus mean spectrum' as a layer's attribute to see it"
 
 
 @layer_action(
@@ -414,5 +417,5 @@ def mean_spectrum_iris(data, data_collection):
     """
     _check_mean(data)
     text, title = f"Computing the mean spectrum of {data.label}…", "Could not subtract the mean spectrum"
-    said, add = partial(_left_out, data), lambda mean: _subtract(data, mean[0])  # on the main thread
+    said, add = partial(_said, data), lambda mean: _subtract(data, mean[0])  # on the main thread
     analysis.start(data_collection, text, title, _mean_spectrum, data, said=said, add=add)

@@ -10,12 +10,13 @@ import itertools
 from functools import partial
 
 import numpy as np
+from glue.config import colormaps
 from glue.core.data import Data
 from glue.core.link_helpers import LinkSame
 from glue.core.util import disambiguate
 from glue_qt.utils.decorators import messagebox_on_error
 from glue_qt.utils.threading import Worker
-from glue_qt.viewers.image import ImageViewer
+from matplotlib.cm import RdBu_r
 from qtpy import QtCore, QtWidgets
 
 import astropy.units as u
@@ -24,7 +25,7 @@ from astropy.wcs.wcsapi.wrappers import SlicedLowLevelWCS
 
 from glue_solar import describe
 from glue_solar.glue_patches import _application, refresh_layer_actions
-from glue_solar.quicklook import _show, coordinator, edit_point
+from glue_solar.quicklook import QuicklookImageViewer, _show, add_result, coordinator, zoom_to
 from glue_solar.sources.loaders.iris import (
     _AXIS_NAMES,
     _HPC,
@@ -215,18 +216,73 @@ def form(title):
     return dialog, QtWidgets.QFormLayout(dialog)
 
 
-def view(data_collection, result):
+def _signed(name):
+    """Whether the map ``name`` says which way by its sign: a velocity, not its width or error, or a red less blue wing."""
+    return ("velocity" in name or "blue" in name) and not any(word in name for word in ("width", "fwhm", "error"))
+
+
+def readable(layer, seen=()):
     """
-    Open each map of ``result``, a dataset or a list, in a glue Image viewer in the current tab, at its first component
-    and with its subsets, of the quicklooks' Points the followed one alone, longitude along x as on a quicklook's map;
-    a table, such as the burst events, opens none. Its pixels are linked to those of the dataset it is made from:
-    through the helioprojective links alone, glue inverts the WCS for the Point, 5 exposures off and 0.2 s more a step
-    on 4000255147's sit-and-stare. Return the last viewer opened, or None.
+    Give each map chosen as the attribute of ``layer`` 99 % limits; those of a signed one (`_signed`) as far each side
+    of 0, blue toward us or where the blue wing is brighter, and those of bursts' labels and quality flags from 0 to 1,
+    any but 0 white; those then changed stay, as glue keeps each attribute's, and those of the maps ``seen``.
+    """
+    seen = set(seen)
+
+    def dress(cid):
+        signed = _signed(cid.label)
+        if cid not in seen:
+            seen.add(cid)
+            layer.percentile = 99
+            if signed:
+                furthest = max(-layer.v_min, layer.v_max)
+                layer.v_min, layer.v_max = -furthest, furthest
+            elif layer.layer.get_component(cid).data.dtype.kind in "iu":  # nearly all 0, so 99 % of them are
+                layer.v_min, layer.v_max = 0, 1
+        if signed:
+            layer.cmap = RdBu_r
+        elif layer.cmap == RdBu_r:  # a session's is another object
+            layer.cmap = layer.layer.style.preferred_cmap or colormaps.members[0][1]  # as glue
+
+    dress(layer.attribute)
+    layer.add_callback("attribute", dress)
+
+
+def _open(app, data, tab):
+    """glue's ``new_data_viewer`` of ``data`` in ``tab``, but that the tab shown stays."""
+    if tab is app.current_tab:
+        return app.new_data_viewer(QuicklookImageViewer, data=data)
+    viewer = QuicklookImageViewer(app.session)
+    viewer.register_to_hub(app.session.hub)
+    viewer.add_data(data)
+    sub = viewer.mdi_wrap()  # and on as glue-qt's ``add_widget``, which then turns to the tab
+    sub.closed.connect(app._update_viewer_in_focus)
+    tab.addSubWindow(sub)
+    tab.setActiveSubWindow(sub)
+    viewer.show()
+    return viewer
+
+
+def view(data_collection, result, tab=None):
+    """
+    Open each map of ``result``, a dataset or a list, in a `QuicklookImageViewer` in ``tab``, which it was started from,
+    or, closed since or not given, in the current tab, at its first component, and line moments at their velocity beside
+    it, below a quicklook's panels (`add_result`): readable (`readable`), at the scan or frame the data it is made from
+    are at, with a color bar and its subsets, of the quicklooks' Points the tab's or the followed one alone and no row or
+    column at one, longitude along x and the image filling the axes as on a quicklook's map; a table, such as the burst
+    events, opens none. Its pixels are linked to those of the dataset it is made from: through the helioprojective links
+    alone, glue inverts the WCS for the Point, 5 exposures off and 0.2 s more a step on 4000255147's sit-and-stare.
+    Return the last viewer opened, or None.
     """
     app, viewer = _application(data_collection), None
     if app is None:  # a script's, without a window
         return
     coord = coordinator(data_collection)
+    point = coord.group
+    if tab is app.current_tab or all(tab is not app.tab(i) for i in range(app.tab_count)):
+        tab = app.current_tab
+    elif hasattr(tab, "_solar_quicklook"):
+        point = tab._solar_quicklook.group
     for data in result if isinstance(result, list) else [result]:
         if data.ndim < 2:
             continue
@@ -235,23 +291,43 @@ def view(data_collection, result):
         if source is not None:  # its leading axes are the map's
             pairs = zip(source.pixel_component_ids, data.pixel_component_ids)
             data_collection.add_link([LinkSame(*pair) for pair in pairs])
-        viewer = app.new_data_viewer(ImageViewer, data=data)
-        # glue-qt's default mouse mode empties the edit subset, the Point, at a click with no tool on (#244)
-        viewer.toolbar._default_mouse_mode.deactivate()
-        viewer.toolbar._default_mouse_mode = None
-        viewer._edit_point = partial(edit_point, viewer)  # as a quicklook's panel's, which Follow/lock calls
-        viewer.figure.canvas.mpl_connect("button_press_event", viewer._edit_point)
-        for group in coord._owners:  # the followed Point alone, as on the quicklook's panels
-            if group is not coord.group:
-                _show(viewer, group, False)
-        state = viewer.state
-        for cid in data.world_component_ids:
-            if cid.label == _AXIS_NAMES[_HPC[0]]:  # glue puts a raster's slit along x
-                state.x_att_world = cid
+        cids = [data.main_components[0], *(cid for cid in data.main_components[1:] if cid.label == "velocity")]
+        opened = []
+        for cid in cids:
+            viewer = _open(app, data, tab)
+            for group in data_collection.subset_groups:  # one Point alone, as on the quicklook's panels, and no cut
+                if group is not point and (group in coord._owners or hasattr(group, "_solar_cut")):
+                    _show(viewer, group, False)
+            state = viewer.state
+            for world in data.world_component_ids:
+                if world.label == _AXIS_NAMES[_HPC[0]]:  # glue puts a raster's slit along x
+                    state.x_att_world = world
+            if source is not None:
+                shown = (state.x_att.axis, state.y_att.axis)  # and the others where the data's are, such as its scan
+                state.slices = tuple(0 if a in shown else coord._index(source, a) for a in range(data.ndim))
+                # a raster's: its few steps are a sliver at square pixels
+                state.aspect = "auto"
+                state.reset_limits()
+            else:  # a DKIST mosaic, whole at its square pixels
+                ends = (np.array([-0.5, data.shape[att.axis] - 0.5]) for att in (state.x_att, state.y_att))
+                zoom_to(viewer, *ends, 0)
+            state.layers[0].attribute = cid
+            readable(state.layers[0])
+            viewer.toolbar.tools["solar:color_bar"].activate()
+            opened.append(viewer)
+            if len(cids) > 1:  # beside each other, in a tab without a quicklook too
+                # glue's side panel widens for the layer options of the map just opened: the room is what it leaves
+                QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.LayoutRequest)
+                room = viewer.parent().mdiArea().viewport().size()
+                width = min(room.width() // 2, 600)
+                for n, beside in enumerate(opened):
+                    beside.viewer_size = (width, 400)
+                    beside.move(n * width, max(room.height() - 400, 0))
+            add_result(viewer)
     return viewer
 
 
-def _add(data_collection, app, said, add, to_view, result):
+def _add(data_collection, app, said, add, to_view, tab, result):
     if result is None or _application(data_collection) is not app:  # a run canceled, or its window closed meanwhile
         return
     if add is None:
@@ -262,7 +338,7 @@ def _add(data_collection, app, said, add, to_view, result):
     else:
         add(result)
     if to_view:
-        view(data_collection, result)
+        view(data_collection, result, tab)
     message = said(result) if said else None
     status = status_bar(data_collection)
     if message and status is not None:  # in place of what it says while it is computed
@@ -290,13 +366,13 @@ def start(data_collection, text, title, function, *args, said=None, add=None, vi
     """
     Compute ``function(*args)`` on glue-qt's `Worker`, while glue's status bar says ``text``, and add it, a dataset or
     a list, to ``data_collection``, or give it to ``add``, on the main thread, with ``view``, an analysis's, opening its
-    maps (`view`), the status bar then saying ``said(result)``, if anything; or show its error in glue-qt's error box
-    ``title``; then refresh the right-click entries (`refresh_layer_actions`). A run that outlives its glue window,
-    closed or replaced by another session's, adds and shows nothing.
+    maps in the tab now shown (`view`), the status bar then saying ``said(result)``, if anything; or show its error in
+    glue-qt's error box ``title``; then refresh the right-click entries (`refresh_layer_actions`). A run that outlives
+    its glue window, closed or replaced by another session's, adds and shows nothing.
     """
     worker = Worker(function, *args)
     app, status = _application(data_collection), status_bar(data_collection)
-    worker.result.connect(partial(_add, data_collection, app, said, add, view))
+    worker.result.connect(partial(_add, data_collection, app, said, add, view, getattr(app, "current_tab", None)))
     # glue-qt's decorator, as its GLUE_TESTING bypass is in it alone
     worker.error.connect(messagebox_on_error(title)(partial(reraise, data_collection, app)))
     if status is not None:  # until the dataset is added or the error shown

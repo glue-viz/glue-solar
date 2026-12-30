@@ -39,7 +39,7 @@ from glue_solar.sources.moments import line_moments
 from glue_solar.sources.sst import sst_data
 from glue_solar.tests.helpers import press, refused
 from glue_solar.tests.test_lazy import RASTER, SJI, zero_exposure
-from glue_solar.tests.test_quicklook import LEAD, SNS, expected_nearest, menu_action, readout, repointed
+from glue_solar.tests.test_quicklook import SNS, expected_nearest, lead, readout, repointed
 from glue_solar.tests.test_sst import write_sst_cube
 from glue_solar.tools import _exposure_label
 
@@ -263,11 +263,11 @@ def test_the_quicklook_shows_a_regridded_raster(app, qtbot, tmp_path, irispy_tes
     spectrogram = viewers["spectrogram"]
     frame = sji_viewer.state.slices[0]
     spectrogram.state.slices = (GAP + 5, *spectrogram.state.slices[1:])
-    qtbot.waitUntil(lambda: readout(sji_viewer).endswith(" · NO MATCH"))
+    qtbot.waitUntil(lambda: " · NO MATCH · exp " in readout(sji_viewer))
     assert readout(spectrogram) == ""
     assert sji_viewer.state.slices[0] == frame
     # a slit-jaw master moves the raster to the pixel nearest each frame's time, never into the gap
-    menu_action(sji_viewer, LEAD).trigger()
+    lead(sji_viewer)
     [group] = app.session.edit_subset_mode.edit_subset
     for frame in (2, 3):
         sji_viewer.state.slices = (frame, 0, 0)

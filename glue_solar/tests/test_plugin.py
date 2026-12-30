@@ -71,6 +71,7 @@ from qtpy.QtWidgets import (
     QListWidget,
     QMessageBox,
     QPushButton,
+    QStatusBar,
     QToolBar,
     QWidget,
 )
@@ -192,8 +193,8 @@ def test_setup_registers_hooks():
         assert iris.priority > (other.priority or 0)
 
 
-def test_glue_shows_glue_solars_icon(app, tmp_path):
-    # the macOS app's icon on the application, its window, its viewers and a quicklook panel's title bar
+def test_glue_shows_glue_solars_icon(app, first_window, tmp_path):
+    # the macOS app's icon on the application, its windows, its viewers and a quicklook panel's title bar
     ours = QIcon(os.path.join(os.path.dirname(glue_solar.__file__), "icons", "glue_solar.png")).pixmap(32).toImage()
     viewer = app.new_data_viewer(ImageViewer)
     cube, _ = spectral_cube(tmp_path / "cube.fits", (7, 12, 16))
@@ -202,18 +203,38 @@ def test_glue_shows_glue_solars_icon(app, tmp_path):
     # each window in its tab, panels, Point window and Panels list, whose title bar draws Qt's logo unless given one
     windows = app.current_tab.subWindowList()
     assert all(window.testAttribute(Qt.WA_SetWindowIcon) for window in windows)
-    for icon in (app.app.windowIcon(), app.windowIcon(), viewer.windowIcon(), *(w.windowIcon() for w in windows)):
-        assert icon.pixmap(32).toImage() == ours
+    for shown in (app.app, app, first_window, viewer, *windows):
+        assert shown.windowIcon().pixmap(32).toImage() == ours
 
 
-def test_reset_session_asks_before_it_closes_everything(app, qtbot, monkeypatch):
-    # qglue's window, its process's first, loads glue-solar within glue-qt's own ``__init__``
-    monkeypatch.setattr(GlueApplication, "__init__", glue_solar._glue_init)
-    qtbot.addWidget(first := GlueApplication())
+@pytest.fixture
+def first_window(app, qtbot, monkeypatch):
+    """A window as ``qglue`` opens its process's first: its own ``__init__`` loads glue-solar."""
+    monkeypatch.setattr(GlueApplication, "_create_menu", glue_solar._glue_create_menu)
+    monkeypatch.setattr("glue_qt.app.application.load_plugins", lambda **_: glue_solar.setup())
+    qtbot.addWidget(window := GlueApplication())
+    return window
+
+
+def test_the_observation_browser_opens_from_the_first_button_of_glue_s_toolbar(app, first_window):
+    # it was in the Plugins menu alone, beside an Import Data button that opens a file at a time
+    for window in (app, first_window):
+        toolbar = window._data_toolbar
+        first = toolbar.actions()[0]
+        [menu] = [each.menu() for each in window.menuBar().actions() if each.text() == "&Plugins"]
+        assert first in menu.actions()
+        assert first.text() == "Browse observations…"
+        assert not first.icon().isNull()
+        assert toolbar.widgetForAction(first).toolButtonStyle() == Qt.ToolButtonTextBesideIcon
+        # Qt adds the status bar at its first message, which moved the panels once laid out
+        assert window.findChildren(QStatusBar, options=Qt.FindDirectChildrenOnly)
+
+
+def test_reset_session_asks_before_it_closes_everything(app, first_window, monkeypatch):
     monkeypatch.delenv("GLUE_TESTING")  # glue-qt asks nothing while testing
     asked = []
     monkeypatch.setattr(QMessageBox, "warning", lambda *args, **kwargs: asked.append(args[0]) or QMessageBox.Cancel)
-    for window in (app, first):
+    for window in (app, first_window):
         collection, data = window.data_collection, Data(label="kept", x=[1])
         collection.append(data)
         region = collection.new_subset_group()
@@ -223,7 +244,7 @@ def test_reset_session_asks_before_it_closes_everything(app, qtbot, monkeypatch)
         collection.remove(data)
         window._actions["session_reset"].trigger()  # as the region is left
         assert not hasattr(window, "_new_application")
-    assert asked == [app, app, first, first]
+    assert asked == [app, app, first_window, first_window]
 
 
 def opened(app, viewer_class, data, direct):
@@ -975,7 +996,7 @@ def margins(viewer):
     viewer.figure.canvas.draw()
     rgba = np.asarray(viewer.figure.canvas.buffer_rgba())
     box = viewer.axes.get_window_extent()
-    left, below = rgba[:, : int(box.x0) - 2], rgba[rgba.shape[0] - int(box.y0) + 2 :]
+    left, below = rgba[:, : max(int(box.x0) - 2, 0)], rgba[rgba.shape[0] - int(box.y0) + 2 :]
     return {tuple(color) for part in (left, below) for color in part.reshape(-1, 4)}
 
 
@@ -1006,7 +1027,7 @@ def test_hide_axes(app, qtbot, monkeypatch, irispy_test_files):
             viewer.figure.canvas.draw()
             assert (placed[viewer.axes] > 0) == viewer.state.show_axes  # no tick placement in a draw without axes
         assert len(margins(shown)) > 1  # ticks and labels
-        assert len(margins(hidden)) == 1  # the background only
+        assert margins(hidden) == set()  # the image fills the viewer
         # the mouse-over readout stays in world coordinates, placing no ticks, which froze a DKIST map at every step
         placed.clear()
         assert hidden.axes.format_coord(10, 20) == shown.axes.format_coord(10, 20)
@@ -1114,7 +1135,12 @@ def test_color_bar_draws_glues_colors_and_is_saved(app, monkeypatch, tmp_path):
     button.trigger()
     assert viewer.toolbar.active_tool is pixel
     beside = viewer.axes.get_window_extent().width
-    assert beside < width  # the bar's room
+    assert beside < width  # the bar's room, which stays while the axes' own goes to the image and comes back
+    viewer.state.show_axes = False
+    hidden = viewer.axes.get_window_extent()
+    assert beside < hidden.width < viewer.figure.canvas.get_width_height()[0] - 50
+    viewer.state.show_axes = True
+    assert viewer.axes.get_window_extent().width == pytest.approx(beside)
 
     def drawn():
         """The bar's colors, glue's colors of a row of the image, and the bar's value limits."""
@@ -1555,6 +1581,17 @@ def test_path_diagrams_of_a_slit_jaw_image_and_a_raster_on_it(app, irispy_test_f
     assert np.datetime_as_string(when, unit="ms") in diagrams.axes.format_coord(10, 40)
 
 
+def test_a_path_s_diagram_on_data_its_viewer_does_not_show_has_their_band_s_stretch(app, irispy_test_files):
+    # as "Path on other data…" opens it: linear, a slit-jaw 1330's was all but black
+    sji = image_data(find_irispy_test_file(irispy_test_files, SIT_AND_STARE.format("SJI_1400_t000")))
+    raster_file = find_irispy_test_file(irispy_test_files, SIT_AND_STARE.format("raster_t000_r00000"))
+    [raster] = raster_data([raster_file], ["Mg II k 2796"])
+    app.data_collection.extend([sji, raster])
+    [path] = _draw_path(app.new_data_viewer(ImageViewer, data=sji), [5, 30], [3, 35])
+    diagram = tools._open_diagram(app.new_data_viewer(ImageViewer, data=raster), path)
+    assert diagram.state.layers[0].stretch == "log"
+
+
 def test_path_diagram_of_a_stack_on_a_slit_jaw_image(app, tmp_path, irispy_test_files):
     sji = image_data(find_irispy_test_file(irispy_test_files, SIT_AND_STARE.format("SJI_1400_t000")))
     stack, alone = drifting_stack(tmp_path, irispy_test_files)
@@ -1587,6 +1624,8 @@ def test_path_diagram_of_a_stack(app, irispy_test_files):
     viewer.state.x_att, viewer.state.y_att = stack.pixel_component_ids[1], stack.pixel_component_ids[2]  # step, slit
     viewer.state.slices = (1, 0, 0, 12)
     assert viewer.toolbar.tools["solar:path"].enabled  # 4D, which glue-core's is not
+    image = viewer.state.layers[0]
+    image.stretch = "sqrt"
     [path] = _draw_path(viewer, [0.5, 3, 6.5], [10, 60, 100])
     # scans and wavelength against the path, with the stack's own wavelengths and scans
     assert path.shape == (stack.shape[0], stack.shape[3], len(path.x))
@@ -1600,6 +1639,9 @@ def test_path_diagram_of_a_stack(app, irispy_test_files):
     # the crosshair moves every slider to the index the diagram's y axis shows, as glue-core's does: the scan with the
     # wavelength, up to the last scan
     diagrams = viewer.toolbar.tools["solar:path"]._slice_viewer
+    look = diagrams.state.layers[0]  # titled by its dataset and as its image: "2D Image" was black for a few hot pixels
+    assert (diagrams.parent().windowTitle(), look.percentile, look.stretch) == (path.label, 99.5, "sqrt")
+    assert look.cmap is image.cmap is not colormaps.members[0][1]
     assert not diagrams.toolbar.tools["solar:path"].enabled  # a diagram, 3D too, is not a dataset to draw on
     diagrams.toolbar.active_tool = "solar:path_crosshair"
     scan, _, _, wavelength = viewer.options_widget().slice_helper._sliders
@@ -2050,6 +2092,7 @@ def test_every_sunpy_colormap_is_listed(qtbot, monkeypatch, irispy_test_files):
     glue_solar.setup()
     glue_solar.setup()
     listed = colormaps.default_members() + [[cmlist[name].name, cmlist[name]] for name in sorted(cmlist)]
+    listed.append(["Blue-Red", matplotlib.colormaps["RdBu_r"]])  # the line maps' velocities
     assert colormaps.members == listed
     sji = load_data(str(find_irispy_test_file(irispy_test_files, SIT_AND_STARE.format("SJI_1400_t000"))))
     rhessi = read_sunpy_map(sunpy.data.test.get_test_filepath("hsi_image_20101016_191218.fits"))
@@ -2157,6 +2200,7 @@ def test_iris_image_layers_render_nan_transparent(app, irispy_test_files):
 
     viewer = app.new_data_viewer(ImageViewer, data=sji)
     assert viewer.layers[0].state.cmap_bad == (0, 0, 0, 0)
+    assert viewer.layers[0].state.percentile == 99.5  # not glue's Min/Max, of a few hot pixels
     frame = sji[viewer.layers[0].state.attribute][0]
     iy, ix = np.argwhere(np.isnan(frame))[0]
     image = viewer.axes._composite(bounds=[(-0.5, frame.shape[0] - 0.5, frame.shape[0]), (-0.5, frame.shape[1] - 0.5, frame.shape[1])])

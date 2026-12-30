@@ -59,6 +59,7 @@ from glue.viewers.matplotlib.toolbar_mode import PathMode, ToolbarModeBase
 from glue_qt.utils.decorators import messagebox_on_error
 from glue_qt.viewers.histogram import HistogramViewer
 from glue_qt.viewers.image import ImageViewer
+from glue_qt.viewers.image.profile_viewer_tool import ProfileViewerTool
 from glue_qt.viewers.profile import ProfileViewer
 from glue_qt.viewers.table import TableViewer
 from matplotlib import animation, cm, rc_context, rcParams
@@ -82,9 +83,10 @@ from astropy.wcs.wcsapi import HighLevelWCSWrapper
 from sunpy.coordinates import get_earth
 
 from glue_solar import describe
-from glue_solar.glue_patches import _takes
+from glue_solar.glue_patches import _takes, actions_on
 from glue_solar.lines import KM_S, _icon, rest_wavelength
 from glue_solar.quicklook import (
+    PERCENTILE,
     QuicklookImageViewer,
     _across,
     _check_cut,
@@ -102,6 +104,8 @@ from glue_solar.quicklook import (
     _value_text,
     _wing,
     _world_text,
+    add_result,
+    band_stretch,
     coordinator,
 )
 from glue_solar.sources import analysis
@@ -119,12 +123,24 @@ _PIXEL_COORDS = {"type": ("scalar", "scalar"), "wrap": (None, None), "unit": (u.
 _SLIDER_REBUILDS = ("reference_data", "x_att", "y_att")
 # Beside another coordinate, an angle changing by less than this fraction of the other across a panel has no tick labels
 _FLAT = 0.05
+_original_open_profile = ProfileViewerTool.activate
 
 
-def _throttle_slice_sliders(viewer):
+def open_profile(self):
+    """glue-qt's Profile viewer button, whose viewer is laid out in the tab of a quicklook as its other results are."""
+    tab = self.viewer.parent().mdiArea()
+    before = tab.subWindowList()
+    _original_open_profile(self)  # which opens none if its note is canceled, or closes one without data
+    for sub in tab.subWindowList():
+        if sub not in before and hasattr(tab, "_solar_quicklook") and not sub.widget()._closed:
+            add_result(sub.widget())
+
+
+def _throttle_slice_sliders(viewer, lead):
     """
     Make a slider drag apply its latest position once Qt is idle: glue-qt redraws at every value a slider passes, so a
-    drag on a large cube lags. The sliders are glue-qt's ``value_slice_center``, as a test pins.
+    drag on a large cube lags. The sliders are glue-qt's ``value_slice_center``, as a test pins. Name the keys that
+    step it (`KEYS`) in its buttons' tool tips. And call ``lead`` as a person, not the time sync, moves that of time.
     """
     for slider in viewer.options_widget().findChildren(QtWidgets.QSlider, "value_slice_center"):
         if not slider.hasTracking():
@@ -135,6 +151,25 @@ def _throttle_slice_sliders(viewer):
         timer.setInterval(0)
         timer.timeout.connect(lambda slider=slider: slider.setValue(slider.sliderPosition()))
         slider.sliderMoved.connect(lambda _position, timer=timer: timer.isActive() or timer.start())
+        widget, data = slider.parent(), viewer.state.reference_data
+        sliders = viewer.options_widget().slice_helper._sliders
+        if any(sliders[axis] is widget for axis in describe.spectral_axes(data)):
+            keys = {"prev": "A", "next": "S"}
+        elif widget is _first_slider(viewer) and describe.timed(data):  # they move the one that leads the time
+            keys = {"prev": "D steps the time", "next": "F steps the time", "forw": "Space plays the time"}
+        elif widget is _first_slider(viewer):
+            keys = {"prev": "D", "next": "F", "forw": "Space"}
+        else:
+            keys = {}
+        for name, key in keys.items():
+            button = getattr(widget, f"button_{name}")
+            button.setToolTip(f"{button.toolTip()} (key {key})")
+        if widget is _first_slider(viewer):
+            buttons = [getattr(widget, f"button_{name}") for name in ("first", "prev", "back", "forw", "next", "last")]
+            moved = [slider.sliderMoved, slider.actionTriggered, widget.text_slider_label.textEdited]
+            moved += [button.pressed for button in buttons]
+            for signal in moved:
+                signal.connect(lead)
 
 
 def _keep_mouse_mode(viewer):
@@ -383,6 +418,7 @@ class FrameTimeTool(Tool, HubListener):
         self._gray = viewer.axes.add_patch(
             Rectangle((0, 0), 1, 1, transform=viewer.axes.transAxes, color="0.6", alpha=0.6, zorder=1000, visible=False)
         )
+        self._waves = (None, None)  # the dataset shown, and its wavelengths once shown at one
         self.coordinator = coordinator(viewer._data)
         self.coordinator.add_listener(self._synced)
         # a viewer torn down without closing its tools must not be called back
@@ -390,7 +426,7 @@ class FrameTimeTool(Tool, HubListener):
         for prop in _WATCHED:
             viewer.state.add_callback(prop, self._refresh)
         self._refresh()
-        _throttle_slice_sliders(viewer)
+        _throttle_slice_sliders(viewer, self._lead)
         for prop in _SLIDER_REBUILDS:
             viewer.state.add_callback(prop, self._throttle_sliders)
         self._exposure_ticks = (None, None)  # the WCSAxes coordinates they were added to, and their helper
@@ -513,8 +549,27 @@ class FrameTimeTool(Tool, HubListener):
             ticks.set_axislabel(label, color=color, size=size, weight=weight)
             self.viewer.figure.canvas.draw_idle()
 
+    def _wavelength(self):
+        """The wavelength, or band, at which the viewer shows a cube, or None, as where it varies along two axes."""
+        state, data = self.viewer.state, self.viewer.state.reference_data
+        if self._waves[0] is not data:  # nor holds one no longer shown, which may be removed
+            self._waves = data, None
+        spectral = set() if data is None else describe.spectral_axes(data)
+        if len(spectral) != 1 or spectral & _shown(state) or len(state.slices) != data.ndim:
+            return None
+        if self._waves[1] is None:
+            self._waves = data, describe.wavelengths(data)[0]
+        [axis], waves = spectral, self._waves[1]
+        at = state.slices[axis]
+        if isinstance(at, AggregateSlice):
+            return f"{waves[at.slice][0]:.2f}–{waves[at.slice][-1]:.2f} Å"
+        return f"{waves[at]:.2f} Å"
+
     def _throttle_sliders(self, *_):
-        _throttle_slice_sliders(self.viewer)
+        _throttle_slice_sliders(self.viewer, self._lead)
+
+    def _lead(self, *_):
+        self.coordinator.lead(self.viewer.state.reference_data)
 
     def _synced(self, key, time, exposure):
         if not _off(self.viewer):  # a quicklook panel turned off, refreshed once on
@@ -527,7 +582,8 @@ class FrameTimeTool(Tool, HubListener):
     def _refresh(self, *_):
         state = self.viewer.state
         data = state.reference_data
-        self.enabled = data is not None and _time_component(data) is not None
+        wavelength = self._wavelength()
+        self.enabled = wavelength is not None or data is not None and _time_component(data) is not None
         status = self.coordinator.time_status(self.viewer)
         unmatched = status is not None and status[0] == "no match"
         # but one the user clicked and looks at, or one being saved, whose series follows nothing
@@ -539,7 +595,8 @@ class FrameTimeTool(Tool, HubListener):
         view = _shown_slice(state)
         text = _frame_time(data, view, clock=True)  # short, as a narrow quicklook panel shows it
         if not text:
-            self.label.setText("")
+            self.label.setText(wavelength or "")
+            self.label.setToolTip("")
             return
         if isinstance(data, DKISTData):  # its frames of no file, which read as NaN, so draw nothing
             missing, files = data._missing(view)
@@ -547,11 +604,6 @@ class FrameTimeTool(Tool, HubListener):
                 text += " · file missing" if files == 1 else f" · {missing} of {files} files missing"
         elif _blank(data, view):
             text += " · no data"
-        exposure = data.find_component_id("Exposure time")
-        if exposure is not None:
-            seconds = unbroadcast(data[exposure, view])  # one per frame, as the time
-            shortest, longest = f"{np.nanmin(seconds):.4g}", f"{np.nanmax(seconds):.4g}"
-            text += f" · exp {shortest} s" if shortest == longest else f" · exp {shortest}–{longest} s"
         where = self.coordinator.point_on(self.viewer)
         if where is not None and not self.coordinator.on_frame(self.viewer, where):
             text += " · outside SJI FOV"
@@ -559,7 +611,12 @@ class FrameTimeTool(Tool, HubListener):
             text += " · outside raster FOV"
         if status is not None:
             text += f" · {_sync_text(status)}"
-        self.label.setText(text)
+        exposure = data.find_component_id("Exposure time")
+        if exposure is not None:  # last, as a narrow panel cuts the end
+            seconds = unbroadcast(data[exposure, view])  # one per frame, as the time
+            shortest, longest = f"{np.nanmin(seconds):.4g}", f"{np.nanmax(seconds):.4g}"
+            text += f" · exp {shortest} s" if shortest == longest else f" · exp {shortest}–{longest} s"
+        self.label.setText(" · ".join(filter(None, (wavelength, text))))
         self.label.setToolTip("\n".join(filter(None, (_frame_time(data, view), _pointing(data.meta, view[0])))))
 
 
@@ -711,7 +768,10 @@ class HideAxesTool(Tool):
         axes, shown = self.viewer.axes, self.viewer.state.show_axes
         if axes.axison != shown:
             axes.set_axis_on() if shown else axes.set_axis_off()
-            self.viewer.figure.canvas.draw_idle()
+            # the room of the ticks and labels, which glue keeps, goes to the image; a color bar's stays
+            axes.resizer.margins = [at + (room if shown else -room) for at, room in zip(axes.resizer.margins, _ROOM)]
+            canvas = self.viewer.figure.canvas  # as `ColorBarTool`
+            canvas.callbacks.process("resize_event", ResizeEvent("resize_event", canvas))
 
 
 @viewer_tool
@@ -960,6 +1020,8 @@ class PhysicalAspectTool(Tool):
         state.reset_limits() if whole else state._adjust_limits_aspect()
 
 
+# glue's margins of a viewer's axes, in inches: left, right, bottom and top (`glue.viewers.matplotlib.mpl_axes`)
+_ROOM = (1, 0.25, 0.5, 0.25)
 # A color bar's gap from the Image viewer's axes and width, and the room it takes with its ticks, in inches
 _BAR = (0.1, 0.15)
 _BAR_ROOM = 0.9
@@ -1592,12 +1654,26 @@ def _diagrams(collection, placed, made=()):
     for data, ((cid_x, x), (cid_y, y)) in placed:
         count = sum(path.original_data is data for path in {*made, *(d for d in collection if isinstance(d, PathData))})
         path = PathData(data, cid_x, x, cid_y, y, label=f"{data.label} [slice {count + 1}]")
+        path.style.preferred_cmap = data.style.preferred_cmap
         collection.append(path)
         link_path_sliced_to_parent(collection, path)
         for other in trace:  # sample by sample
             link_path_sliced_pair_paths(collection, path, other)
         trace.append(path)
     return trace
+
+
+def _open_diagram(viewer, path):
+    """
+    Open the diagram ``path`` in a new viewer (`add_result`), and return it: at 99.5 % limits and with the stretch
+    ``viewer`` shows its data with, else a quicklook's, as at glue's Min/Max, of a few hot pixels, it was all but black.
+    """
+    opened, data = open_slice_viewer_for(viewer, ImageViewer, [path]), path.original_data
+    look = opened.state.layers[0]
+    look.percentile = PERCENTILE
+    look.stretch = next((s.stretch for s in viewer.state.layers if s.layer is data), band_stretch(data))
+    add_result(opened)
+    return opened
 
 
 def _drawn(state, collection):
@@ -1688,7 +1764,7 @@ class PathTool(BasePathSlicerMode, HubListener):
         self._traces.append(trace)
         # the reference data's only: glue cannot show the others on its axes, such as a raster window's wavelength
         # on a slit-jaw image's frames, and lists them disabled
-        self._slice_viewer = open_slice_viewer_for(self.viewer, self.slice_viewer_cls, trace[:1])
+        self._slice_viewer = _open_diagram(self.viewer, trace[0])
         self._slice_viewers.append(self._slice_viewer)
 
     def _close_slice_viewers(self):
@@ -1873,7 +1949,7 @@ def _reuse_path(viewer):
     ticked = [placed for placed, tick in zip(offered, ticks, strict=True) if tick.isChecked()]
     for diagram in _diagrams(collection, ticked):
         link_path_sliced_pair_paths(collection, diagram, path)
-        open_slice_viewer_for(viewer, ImageViewer, [diagram])
+        _open_diagram(viewer, diagram)
 
 
 def _track(viewer, x, y):
@@ -1996,7 +2072,7 @@ class SlopeTool(PathMode):
             rows.add_component(np.atleast_1d(values), name)
         if new:
             app.data_collection.append(rows)
-            app.new_data_viewer(TableViewer, data=rows)
+            add_result(app.new_data_viewer(TableViewer, data=rows))
             self.viewer.toolbar.active_tool = self  # glue-qt ends it as the new viewer takes the focus
             return
         table.update_values_from_data(rows)
@@ -2101,6 +2177,8 @@ class FollowLockTool(PixelSelectionTool):
         if state is not None and not mode.edit_subset and hasattr(self.viewer, "_edit_point"):
             self.viewer._edit_point(None)  # a quicklook's point, as at a press (#288)
         if state is not None and all(_follows_mouse(group) for group in mode.edit_subset):
+            if not describe.is_context_image(state.reference_data):  # as a click on it
+                coordinator(self.viewer._data).lead(state.reference_data)
             mode.update(self.viewer._data, state, override_mode=ReplaceMode)
 
 
@@ -2122,19 +2200,6 @@ class _CoordinateEntry(Tool):
     def offered(self):
         """Whether the entry can act on the viewer as it is now, which the menu checks as it opens."""
         return True
-
-
-class _TimeMasterEntry(_CoordinateEntry):
-    tool_id = "solar:time_master"
-    action_text = "Lead the time"
-    tool_tip = "Make the other datasets of this observation follow this one's time"
-
-    def run(self, coordinator):
-        coordinator.set_master(self.viewer.state.reference_data)
-
-    def offered(self):
-        data = self.viewer.state.reference_data
-        return describe.timed(data) and describe.observation_key(data) is not None
 
 
 class _ClearPointEntry(_CoordinateEntry):
@@ -2210,7 +2275,50 @@ def _first_slider(viewer):
     return sliders[axis] if axis < len(sliders) else None
 
 
-class _GoToUTCEntry(_CoordinateEntry):
+def _time_slider(viewer):
+    """
+    The viewer's `_first_slider`, or None where it is not of time, as a DKIST dataset's without its pair may be of its
+    Stokes parameters, which the menu Time is not for.
+    """
+    data = viewer.state.reference_data
+    timeless = isinstance(data, DKISTData) and (describe.time_axis(data) or 0) not in _time_axes(data)
+    return None if timeless else _first_slider(viewer)
+
+
+class _PlayEntry(_CoordinateEntry):
+    """A key of `KEYS` as an entry, for the observation's time master, or without one the viewer's `_first_slider`."""
+
+    tool_id = "solar:play"
+    action_text = "Play or stop\tSpace"
+    tool_tip = "Play the dataset that leads the time, and the others with it, or stop it"
+    key = QtCore.Qt.Key_Space
+
+    def _master(self):
+        data = self.viewer.state.reference_data
+        return self.menu.coordinator._master(describe.observation_key(data)) if describe.timed(data) else None
+
+    def offered(self):
+        return self._master() is not None or _time_slider(self.viewer) is not None
+
+    def run(self, coordinator):
+        KEYS[self.key](self.viewer.session)
+
+
+class _StepBackEntry(_PlayEntry):
+    tool_id = "solar:step_back"
+    action_text = "Step back\tD"
+    tool_tip = "Move the dataset that leads the time one frame, exposure, step or scan back, and the others with it"
+    key = QtCore.Qt.Key_D
+
+
+class _StepOnEntry(_PlayEntry):
+    tool_id = "solar:step_on"
+    action_text = "Step on\tF"
+    tool_tip = "Move the dataset that leads the time one frame, exposure, step or scan on, and the others with it"
+    key = QtCore.Qt.Key_F
+
+
+class _GoToUTCEntry(_PlayEntry):
     """
     Move the observation's time master, or without one the viewer's slider of time (`_first_slider`), to its index
     nearest a typed UTC time; nothing past half its cadence.
@@ -2220,13 +2328,8 @@ class _GoToUTCEntry(_CoordinateEntry):
     action_text = "Go to UTC…"
     tool_tip = "Move the dataset that leads the time to its frame, exposure, step or scan nearest a UTC time"
 
-    def _master(self):
-        data = self.viewer.state.reference_data
-        return self.menu.coordinator._master(describe.observation_key(data)) if describe.timed(data) else None
-
     def offered(self):
-        timed = describe.timed(self.viewer.state.reference_data)
-        return self._master() is not None or (timed and _first_slider(self.viewer) is not None)
+        return super().offered() and describe.timed(self.viewer.state.reference_data)
 
     @messagebox_on_error("Could not go to UTC")
     def run(self, coordinator):
@@ -2246,13 +2349,15 @@ class _GoToUTCEntry(_CoordinateEntry):
         text, ok = QtWidgets.QInputDialog.getText(viewer, "Go to UTC", "UTC time:", text=shown)
         if not ok:
             return
+        # a time alone is that of the day, of those the dataset spans, on which it is nearest one of its own
+        days = [""] if "-" in text else [f"{day}T" for day in np.unique(times[~np.isnat(times)].astype("M8[D]"))]
         try:
-            when = np.datetime64(text.strip(), "ns")
+            whens = np.array([f"{day}{text.strip()}" for day in days], "M8[ns]")
         except ValueError:
-            when = np.datetime64("NaT", "ns")
-        if np.isnat(when):
-            raise ValueError(f"'{text}' is not a UTC time, such as 2013-09-02T17:00:00.")
-        [index], [offset] = describe.nearest([when], times)
+            whens = np.array(["NaT"], "M8[ns]")
+        if np.isnat(whens).any():
+            raise ValueError(f"'{text}' is not a UTC time, such as 2013-09-02T17:00:00 or 17:00:00.")
+        index, offset = min(zip(*describe.nearest(whens, times)), key=lambda each: abs(each[1]))
         if abs(offset) > describe.half_cadence(times):
             seconds = offset / np.timedelta64(1, "s")
             raise ValueError(
@@ -2260,6 +2365,7 @@ class _GoToUTCEntry(_CoordinateEntry):
                 f"{seconds:+.1f} s off."
             )
         if master is None:
+            coordinator.lead(data)
             slices = list(state.slices)
             slices[axis] = int(index)
             state.slices = tuple(slices)
@@ -2299,7 +2405,7 @@ class _LoopEntry(_CoordinateEntry):
     tool_tip = "Make the frame, exposure, step or scan slider's playback loop over a range"
 
     def offered(self):
-        return _first_slider(self.viewer) is not None
+        return _time_slider(self.viewer) is not None
 
     @messagebox_on_error("Could not loop")
     def run(self, coordinator):
@@ -2511,6 +2617,8 @@ class SaveSequenceTool(Tool):
         data = state.reference_data
         # playback, of the slider or of the time master it follows, would move the frame between a move and its save
         sync = coordinator(viewer._data)
+        if slider is _first_slider(viewer):
+            sync.lead(data)  # as playing it does, or the time sync would put it back at each frame
         master = sync._master(describe.observation_key(data)) if describe.timed(data) else None
         masters = [] if master is None else sync._viewers_of(master)
         for each in [s for _, s in sliders] + [_first_slider(v) for v in masters if isinstance(v, ImageViewer)]:
@@ -2582,10 +2690,8 @@ class SaveSequenceTool(Tool):
                     return
                 shown = getattr(state.slices[axis], "center", state.slices[axis])  # of a wavelength band
                 if shown != index:
-                    leader = "Another dataset" if master is None else master.label
                     raise ValueError(
-                        f"The viewer went back from {index} to {shown}: {leader} leads the time. Choose "
-                        f"'{_TimeMasterEntry.action_text}' in this viewer's Coordinate menu to save its own frames."
+                        f"The viewer went back from {index} to {shown}, where another dataset of its observation puts it."
                     )
                 if movie is not None and writer is None:  # with a frame to write, as a movie of none is no movie
                     started = movie(fps=_MOVIE_FPS)
@@ -2859,15 +2965,17 @@ def _step(slider, delta):
 def _frame_key(delta, session):
     """
     D and F: move the time master of the active viewer's observation a frame, exposure, step or scan back or on, round
-    from either end, as Go to UTC moves it, and the others follow; without one, the viewer's own first slider.
+    from either end, as Go to UTC moves it, and the others follow; without one, the viewer's own first slider, whose
+    data then leads, as from its buttons.
     """
     viewer, sync, master = _pressed(session)
     if master is not None:
         index, _ = sync._timing(master)
         # a DKIST pair's
         sync.move_master(master, (index + delta) % master.shape[describe.time_axis(master) or 0])
-    elif isinstance(viewer, ImageViewer):
-        _step(_first_slider(viewer), delta)
+    elif isinstance(viewer, ImageViewer) and (slider := _first_slider(viewer)) is not None:
+        sync.lead(viewer.state.reference_data)
+        _step(slider, delta)
 
 
 def _wavelength_key(delta, session):
@@ -2922,7 +3030,7 @@ class _ToolMenu(SimpleToolMenu):
     tool itself, where glue-qt's toolbar would first end the mouse mode, and an unfinished path with it.
     """
 
-    def __init__(self, viewer, subtools=None):
+    def __init__(self, viewer, subtools=()):
         super().__init__(viewer, subtools=subtools)
         viewer.toolbar_added.connect(self._add_entries)
 
@@ -2978,10 +3086,10 @@ class CoordinateTool(_ToolMenu):
     # no action_text, which glue-qt would show beside the icon, to keep the toolbar short
     tool_tip = "Coordinate this viewer with the others of its observation"
     # the entries of the menu, then of each submenu, by its title, with its tooltip
-    ENTRIES = (_TimeMasterEntry, _GoToUTCEntry, _LoopEntry)
+    ENTRIES = (_PlayEntry, _StepBackEntry, _StepOnEntry, _GoToUTCEntry, _LoopEntry)
     SUBMENUS = {
         "Point": (
-            "The point: clear it, link it across cubes, its light curves, or the map's row and column through it",
+            "Clear the point, link it across cubes or plot the data through it",
             (_ClearPointEntry, _LinkPointsEntry, _PointCurvesEntry, _RowEntry, _ColumnEntry),
         ),
         "Blink": ("Alternate the viewer between its position and a partner", (_PartnerEntry, _BlinkEntry)),
@@ -3039,10 +3147,12 @@ class CoordinateTool(_ToolMenu):
         submenus = {}
         for title, (tool_tip, entries) in self.SUBMENUS.items():
             submenus[title] = _submenu(menu, title, tool_tip)
+            submenus[title].aboutToShow.connect(self._check)  # a quicklook panel has it in another menu
             for entry in entries:
                 action = self.toolbar.actions[entry.tool_id]
                 menu.removeAction(action)
-                submenus[title].addAction(action)
+                if AnalyzeTool.tool_id not in self.toolbar.tools or entry not in AnalyzeTool.AT_POINT:
+                    submenus[title].addAction(action)
         self._action = self.toolbar.actions[_BlinkEntry.tool_id]
         intervals = _submenu(submenus["Blink"], "Blink interval", "How often the viewer alternates")
         group = QtWidgets.QActionGroup(intervals)
@@ -3134,6 +3244,58 @@ class CoordinateTool(_ToolMenu):
         )
         if any([_place(artist, xy) for artist, xy in drawn]):  # each sync calls this: redraw only for a move
             viewer.figure.canvas.draw_idle()
+
+
+@viewer_tool
+class AnalyzeTool(_ToolMenu):
+    """
+    A quicklook panel's Analyze menu, filled as it opens: the light curves, row and column at the point, then those of
+    glue-solar's right-click entries that take the panel's data.
+    """
+
+    tool_id = "solar:analyze"
+    tool_tip = "Light curves and cuts at the point, and the analyses that take this panel's data"
+    AT_POINT = (_PointCurvesEntry, _RowEntry, _ColumnEntry)
+    # the right-click entries of its submenu
+    CORRECTIONS = (
+        "Set rest wavelength…",
+        "IRIS: radiometric calibration",
+        "IRIS: subtract mean spectrum",
+        "IRIS: remove dust",
+        "IRIS: north up",
+        "IRIS: regrid on time",
+        "IRIS: rebin…",
+        "IRIS: shift pointing…",
+    )
+
+    def _add_entries(self):
+        button = self.viewer.toolbar.widgetForAction(self.viewer.toolbar.actions[self.tool_id])
+        self._menu = QtWidgets.QMenu(button)
+        self._menu.setToolTipsVisible(True)
+        self._corrections = _submenu(self._menu, "Correct or resample", "Calibrate, clean, shift, regrid or bin the data")
+        self._menu.aboutToShow.connect(self._offer)
+        button.setMenu(self._menu)
+
+    def _offer(self):
+        """Fill the menu for the data and the point there are now."""
+        toolbar, data = self.viewer.toolbar, self.viewer.state.reference_data
+        toolbar.tools[CoordinateTool.tool_id]._check()
+        self._menu.clear()
+        self._corrections.clear()
+        self._menu.addActions([toolbar.actions[entry.tool_id] for entry in self.AT_POINT])
+        self._menu.addSeparator()
+        for item in [] if data is None else actions_on(data):
+            if item.label == "Quicklook…":  # which opened the panel
+                continue
+            label = item.label.removeprefix("IRIS: ")
+            menu = self._corrections if item.label in self.CORRECTIONS else self._menu
+            action = menu.addAction(label[0].upper() + label[1:])
+            action.setToolTip(item.tooltip)
+            action.triggered.connect(lambda _checked, run=item.callback: run(data, self.viewer._data))
+        if not self._corrections.isEmpty():
+            self._menu.addMenu(self._corrections)
+        if self._menu.isEmpty():
+            self._menu.addAction("No analysis takes this panel's data").setEnabled(False)
 
 
 @viewer_tool

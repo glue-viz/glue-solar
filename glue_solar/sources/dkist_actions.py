@@ -20,7 +20,7 @@ from astropy.coordinates import StokesCoord
 
 from glue_solar import describe
 from glue_solar.glue_patches import _application, layer_action
-from glue_solar.quicklook import PERCENTILE, coordinator
+from glue_solar.quicklook import PERCENTILE, add_result, coordinator
 from glue_solar.sources import analysis
 from glue_solar.sources.dkist import (
     _ARRIVING,
@@ -58,16 +58,16 @@ def _slice_shown(tiles, data_collection):
     return (0,) * (tiles[0].ndim - 2)
 
 
-def _add_mosaic(data_collection, tiles, at, image):
+def _add_mosaic(data_collection, tiles, at, tab, image):
     """
     Add ``image``, the mosaic of ``tiles`` at ``at``, linked to them and to other data by 'Link helioprojective
-    coordinates', and to each tile's time there (`_mosaic_links`), and open it in an Image viewer at 99.5 %
+    coordinates', and to each tile's time there (`_mosaic_links`), and open it in an Image viewer in ``tab`` at 99.5 %
     limits, as a quicklook's panels, where glue's Min/Max, of a few hot pixels, showed it flat.
     """
     data_collection.append(image)
     data_collection.add_link(_mosaic_links(image, tiles, at))
     keep_hpc_linked(data_collection, others=[*tiles, image])
-    viewer = analysis.view(data_collection, image)
+    viewer = analysis.view(data_collection, image, tab)
     if viewer is not None:  # its window open still
         viewer.state.layers[0].percentile = PERCENTILE
 
@@ -90,7 +90,8 @@ def mosaic_dkist(data, data_collection):
     tiles = [tile for tile in data._mosaic if tile in data_collection]
     at = _slice_shown(tiles, data_collection)
     text = f"Reprojecting the tiles of {data.label.rsplit(' (', 1)[0]}…"
-    add = partial(_add_mosaic, data_collection, tiles, at)
+    tab = getattr(_application(data_collection), "current_tab", None)
+    add = partial(_add_mosaic, data_collection, tiles, at, tab)
     analysis.start(data_collection, text, "Could not make the mosaic", _mosaic_image, tiles, at, add=add)
 
 
@@ -257,6 +258,7 @@ def frame_quality_dkist(data, data_collection):
             data_collection.add_link(LinkSame(frames.id["Time"], time))
     profile = _application(data_collection).new_data_viewer(ProfileViewer, data=frames)
     _FrameCurves(profile, frames, data)
+    add_result(profile)
 
 
 # How often, in ms, 'Download these frames…' looks for its files (`_watch_download`)

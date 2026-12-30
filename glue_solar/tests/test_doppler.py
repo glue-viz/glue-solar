@@ -8,6 +8,7 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 from glue.core import Data
+from glue.core.roi import RectangularROI
 from qtpy import QtWidgets
 
 import astropy.units as u
@@ -93,26 +94,30 @@ def test_the_action_adds_one_linked_dataset_in_a_viewer_with_the_quicklooks_poin
         "doppler_velocities": (10, 20, 30, 40, 50),
         "doppler_sign": "red - blue",
     }
-    # glue's Image viewer of its first map in the quicklook's tab, the point's crosshair at its step and slit
+    # an Image viewer of its first map in the quicklook's tab, the point's crosshair at its step and slit
     [viewer] = [viewer for viewer in app.viewers[-1] if viewer.state.reference_data is maps]
     assert viewer.state.layers[0].attribute is maps.main_components[0]
     assert crosshair(viewer) == (raster.shape[0] // 2, raster.shape[1] // 2)
-    # Follow/lock and a Pixel click on it move the point, though the raster is selected, and a plain click leaves the
-    # point the edit subset, so a click on the map moves it (#244)
+    # Follow/lock and a click on it move the point, though the raster is selected or a region picked to edit, and a
+    # region drawn on it is a new subset, as on a quicklook's panel
     app.show()
     qtbot.waitUntil(app.isActiveWindow)
     viewer.toolbar.active_tool = "solar:follow_lock"
     mouse(viewer, "motion_notify_event", 3, 40, button=None)
     qtbot.waitUntil(lambda: [index.start for index in point.subset_state.slices[:2]] == [3, 40])
     app._layer_widget.ui.layerTree.set_selected_layers([raster])
-    viewer.toolbar.active_tool = "image:point_selection"
+    viewer.toolbar.active_tool = None  # ends Follow/lock: Pixel comes back
     mouse_click(viewer, 2, 30)
     assert [index.start for index in point.subset_state.slices[:2]] == [2, 30]
-    viewer.toolbar.active_tool = None
+    viewer.apply_roi(RectangularROI(0.5, 2.5, 10.5, 20.5))
+    [_, region] = collection.subset_groups
+    drawn = region.subset_state
+    app.session.edit_subset_mode.edit_subset = [region]
     mouse_click(viewer, 4, 50)
-    assert app.session.edit_subset_mode.edit_subset == [point]
+    assert [index.start for index in point.subset_state.slices[:2]] == [4, 50]
     mouse_click(viewers["map"], 2, 3)
-    assert collection.subset_groups == (point,)
+    assert (region.label, region.subset_state) == ("Region 1", drawn)
+    assert app.session.edit_subset_mode.edit_subset == [point]
     assert [index.start for index in point.subset_state.slices[:2]] == [2, 3]
     # on the raster's steps and slit pixels, its helioprojective coordinates linked with the others'
     assert maps.coords.world_axis_units == ("arcsec", "arcsec")

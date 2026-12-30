@@ -121,6 +121,29 @@ def test_ticking_the_observation_ticks_its_files(dialog):
     assert len(dialog.selected()) == 4
 
 
+def test_a_row_clicked_beside_its_box_loads_with_none_ticked(dialog, qtbot):
+    # the click only highlighted it, and "Load selected" said that nothing was loaded
+    dialog.show()
+    row, tree = _row(dialog, OBS_A[2]), dialog.obs_tree
+    row.setExpanded(True)
+
+    def click(item):
+        shown = tree.visualItemRect(item).intersected(tree.viewport().rect())  # a wide font's text runs out of sight
+        QTest.mouseClick(tree.viewport(), Qt.LeftButton, pos=shown.center())
+        assert item.checkState(0) == Qt.Unchecked
+        return [name for _, _, name in dialog.selected()]
+
+    [mg] = [child for child in map(row.child, range(row.childCount())) if child.text(0).startswith("Mg II k")]
+    assert click(mg) == ["Mg II k 2796"]
+    assert len(click(row)) == 4  # all the observation has, as its box ticks
+    tick(dialog, "C II")
+    assert [name for _, _, name in dialog.selected()] == ["C II 1336"]  # a tick rules
+    row.setCheckState(0, Qt.Unchecked)
+    assert click(_row(dialog, OBS_B[2])) == ["SJI_2832"]
+    assert _filtered(dialog, qtbot, "mg II") == [OBS_A[2]]  # no longer in sight, so not loaded
+    assert dialog.selected() == []
+
+
 def test_load_selected_real_sji(qtbot, tmp_path, irispy_test_files):
     source = find_irispy_test_file(irispy_test_files, "iris_l2_20210905_001833_3620258102_SJI_1400_t000.fits")
     shutil.copy2(source, tmp_path / source.name)
@@ -288,7 +311,7 @@ def test_a_load_that_reads_nothing_keeps_the_browser_open_with_its_ticks(dialog,
     dialog.show()
     load_selected(qtbot, dialog)  # with nothing ticked
     assert dialog.isVisible()
-    assert dialog.status.text() == "Nothing was loaded"
+    assert dialog.status.text() == "Nothing was loaded: tick or click what to load"
     tick(dialog, "Mg II k")
     reads = counted_reads(monkeypatch, lambda n: from_the_worker(dialog.cancel, "click"))  # Stop, in its first file
     load_selected(qtbot, dialog)
@@ -526,6 +549,13 @@ def test_ticks_the_filter_hides_still_load(dialog, qtbot):
     _row(dialog, OBS_B[2]).setCheckState(0, Qt.Checked)
     assert _filtered(dialog, qtbot, "2832") == [OBS_B[2]]
     assert len(dialog.selected()) == 5
+
+
+def test_a_clicked_entry_of_an_observation_the_filter_hides_does_not_load(dialog, qtbot):
+    _row(dialog, OBS_A[2]).child(0).setSelected(True)  # Qt leaves out a hidden row itself, not a hidden row's entry
+    assert len(dialog.selected()) == 1
+    assert _filtered(dialog, qtbot, "2832") == [OBS_B[2]]
+    assert dialog.selected() == []
 
 
 def test_return_in_a_field_loads_nothing(dialog):

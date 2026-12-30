@@ -10,7 +10,7 @@ from functools import partialmethod
 
 import glue.config
 import qtpy
-from glue.config import fit_plugin, menubar_plugin, stretches, unit_converter
+from glue.config import colormaps, fit_plugin, menubar_plugin, stretches, unit_converter
 from glue.core import Data, HubListener
 from glue.core.message import Message
 from glue.core.state import GlueSerializer
@@ -22,7 +22,8 @@ from glue_qt.utils.decorators import messagebox_on_error
 from glue_qt.viewers.image import ImageViewer
 from glue_qt.viewers.image.profile_viewer_tool import ProfileViewerTool
 from glue_qt.viewers.profile import ProfileViewer
-from qtpy import QtGui, QtWidgets
+from matplotlib.cm import RdBu_r
+from qtpy import QtCore, QtGui, QtWidgets
 
 from astropy.visualization import PowerStretch
 
@@ -140,19 +141,28 @@ def _save_last_session(app):
 
 
 _glue_close_event = None  # glue-qt's ``GlueApplication.closeEvent``, once `setup` wraps it
-_glue_init = None  # glue-qt's ``GlueApplication.__init__``, once `setup` wraps it
+_glue_create_menu = None  # glue-qt's ``GlueApplication._create_menu``, once `setup` wraps it
 _glue_session_changed = None  # glue-qt's ``GlueApplication._on_session_changed``, once `setup` wraps it
 
 
-def _init(self, *args, **kwargs):
+def _create_menu(self):
     """
-    glue-qt's ``GlueApplication.__init__``, then glue-solar's icon, the macOS app's, on the application and its
-    window, where glue-qt puts glue's after loading plugins; glue-qt puts the one before back as it closes.
+    glue-qt's ``GlueApplication._create_menu``, then glue-solar's icon, the macOS app's, on the application and its
+    window, where glue-qt has just put glue's; glue-qt puts the one before back as it closes. And 'Browse
+    observations…' first in the toolbar. Its ``__init__`` would be too late for ``qglue``'s first window, whose own
+    loads glue-solar.
     """
-    _glue_init(self, *args, **kwargs)
+    _glue_create_menu(self)
     icon = QtGui.QIcon(os.path.join(os.path.dirname(__file__), "icons", "glue_solar.png"))
     self.app.setWindowIcon(icon)  # also the viewers' and, on macOS, the Dock's
     self.setWindowIcon(icon)
+    # the Plugins menu's entry before glue's own buttons too, whose Import Data opens a file at a time
+    [browse] = [action for action in self._actions["plugins"] if action.text() == "Browse observations…"]
+    browse.setIcon(icon)
+    browse.setToolTip("Find IRIS and SST observations in a folder and open them")
+    self._data_toolbar.insertAction(self._data_toolbar.actions()[0], browse)
+    self._data_toolbar.widgetForAction(browse).setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
+    self.statusBar()  # there from the start: Qt adds it at the first message, which moved the panels laid out
 
 
 def _session_changed(self, name):
@@ -226,10 +236,13 @@ def _setup_in_glue():
 
 
 def _setup():
-    global _glue_close_event, _glue_init, _glue_session_changed
+    global _glue_close_event, _glue_create_menu, _glue_session_changed
     # Every sunpy colormap, under its own name; glue-qt draws each one's icon once (`glue_patches.update_icons`)
     for name in sorted(cmlist):
         _add_colormap(name)
+    # The line maps' velocities, blue toward us (`analysis.view`), where glue's own 'Red-Blue' has them red
+    if all(cmap is not RdBu_r for _, cmap in colormaps.members):
+        colormaps.add("Blue-Red", RdBu_r)
     # Gamma stretches, value ** gamma between the limits; glue creates a stretch from its class with no arguments
     for gamma in (0.4, 0.75, 1.5, 2.2):
         if f"gamma_{gamma}" not in stretches.members:
@@ -260,9 +273,11 @@ def _setup():
     pv_slicer_plugin.setup = lambda: None
     ours = [tool.tool_id for tool in (tools.FollowLockTool, tools.ModesTool, tools.CoordinateTool, tools.ViewTool)]
     ImageViewer.tools[:] = ours + [tool for tool in ImageViewer.tools if tool not in [*ours, "slice"]]
-    # glue-qt 0.4.2's Profile viewer button has neither text nor tooltip
+    # glue-qt 0.4.2's Profile viewer button has neither text nor tooltip; a quicklook panel has it in a menu
     if ProfileViewerTool.tool_tip is None:
+        ProfileViewerTool.action_text = "Profile viewer"
         ProfileViewerTool.tool_tip = "Open a Profile viewer of this viewer's data along a slider's axis"
+    ProfileViewerTool.activate = tools.open_profile
     for viewer, tool in ((ImageViewer, tools.SaveSequenceTool), (ProfileViewer, tools.SaveProfileTool)):
         if tool.tool_id not in viewer.subtools["save"]:
             # a copy, as glue makes for its own entry: the Matplotlib viewers share the list
@@ -297,8 +312,8 @@ def _setup():
 
     if GlueApplication.closeEvent is not _close_event:
         _glue_close_event, GlueApplication.closeEvent = GlueApplication.closeEvent, _close_event
-    if GlueApplication.__init__ is not _init:
-        _glue_init, GlueApplication.__init__ = GlueApplication.__init__, _init
+    if GlueApplication._create_menu is not _create_menu:
+        _glue_create_menu, GlueApplication._create_menu = GlueApplication._create_menu, _create_menu
     if GlueApplication._on_session_changed is not _session_changed:
         _glue_session_changed = GlueApplication._on_session_changed
         GlueApplication._on_session_changed = _session_changed

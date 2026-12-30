@@ -5,15 +5,34 @@ Viewer tools
 ============
 
 glue's `getting started guide <http://docs.glueviz.org/en/stable/getting_started/index.html>`__
-describes its own viewers and tools. A button's tooltip gives its key.
+describes its own viewers and tools. A button's tooltip gives its key, such as R for "Region": it works
+while the toolbar has the keyboard, as after a click on one of its buttons, not on the image.
 
-glue-solar adds a button and three menus to each Image viewer's toolbar, after "Zoom": "Follow/lock",
-the pencil (mouse modes), the link icon (the Coordinate menu) and the gear (the View menu). A menu
-shows only the entries that can act on the viewer's data, with a check by those that are on. A narrow
-viewer moves the last buttons behind the toolbar's » button.
+An image panel of a quicklook, and an analysis's map, has four tools, "Point", "Region", "Zoom" and
+"Home", and five menus:
+
+- **Time** plays and steps the time, goes to a time and loops a range.
+- **Analyze** has the light curves, row and column at the point, and the analyses and data actions
+  of the right-click menu that take the panel's data.
+- **View** has the display tools.
+- **Tools** has every other tool. Its button stays pressed while one of them is on. A menu that another
+  plugin adds has a button of its own, after "Save".
+- **Save** saves the plot, frames or a movie.
+
+Any other Image viewer has glue's toolbar, with a button and three menus of glue-solar's after
+"Zoom": "Follow/lock", the pencil (mouse modes), the link icon (the Coordinate menu) and the gear
+(the View menu).
+
+A menu shows only the entries that can act on the viewer's data, with a check by those that are on.
+A narrow viewer moves the last buttons behind the toolbar's » button. In a quicklook, the status bar
+of glue's window says how to use the tool chosen.
 
 Image viewer
 ------------
+
+The table names the menus of glue's toolbar. On a quicklook's panel, "Follow/lock" and the entries
+of the pencil and of Coordinate → Point and → Blink are in "Tools", the time entries of Coordinate
+in "Time", and those at the point in "Analyze".
 
 .. list-table::
    :header-rows: 1
@@ -22,7 +41,7 @@ Image viewer
    * - Entry
      - What it does
      - Key
-   * - "Pixel", glue's
+   * - "Pixel", glue's, or a panel's "Point"
      - Click or drag to move the point (see :ref:`Quicklook <glue_solar_users_guide_iris_quicklook>`).
      -
    * - "Follow/lock"
@@ -50,11 +69,11 @@ Image viewer
    * - Pencil → "Save path as ECSV…", "Open path from ECSV…", "Path from points…", "Path on other data…"
      - Save, reopen, type and reuse a path (see `Path diagrams`_).
      -
-   * - Coordinate → "Lead the time"
-     - Make this dataset's time the one the others follow.
-     -
+   * - Coordinate → "Play or stop", "Step back", "Step on"
+     - Play or step the time, as the keys do (see `Windows and keys`_).
+     - Space, D, F
    * - Coordinate → "Go to UTC…"
-     - Move the dataset that leads the time to its frame nearest a typed time.
+     - Move the dataset that leads the time to its frame nearest a typed time, with or without its date.
      -
    * - Coordinate → "Loop…"
      - Play a range of the first slider, every Nth index, or back and forth.
@@ -73,11 +92,11 @@ Image viewer
      - Alternate the viewer between two positions.
      -
    * - View → "Frame time"
-     - Show the time of day of the frame shown under the image, and its offset from the leading
-       dataset's time.
+     - Show under the image the wavelength and the time of day of the frame shown, and its offset from
+       the leading dataset's time.
      -
    * - View → "Hide axes"
-     - Hide or show the axes; on a quicklook panel, on all its panels.
+     - Hide or show the axes, whose room goes to the image; on a quicklook panel, on all its panels.
      -
    * - View → "Per-frame limits"
      - Take the color limits from each slice shown rather than the whole cube.
@@ -152,10 +171,10 @@ Profile viewer
 Path diagrams
 -------------
 
-Choose "Path diagram" (:kbd:`L`), which takes the place of glue's "Slice Extraction". Click the
+Choose "Path diagram", which takes the place of glue's "Slice Extraction". Click the
 path's vertices on the image and press :kbd:`Enter`; :kbd:`Esc` clears the path. Each dataset shown
 gets a new dataset of its values along the path, each sample the value of the nearest pixel. The
-image's opens in a new viewer with the path along x:
+image's opens in a new viewer, in the image's colors and at 99.5 % limits, with the path along x:
 
 - a slit-jaw image gives its frames against the path, a distance-time diagram;
 - a raster window gives its wavelengths against the path;
@@ -176,12 +195,14 @@ closes its diagrams.
 Windows and keys
 ----------------
 
-Backspace closes the active Image, Scatter or Histogram viewer after asking. In the data collection,
-Backspace deletes the selected datasets and subsets at once, without undo. There, Ctrl+I (Cmd+I on
-macOS) shows the selected dataset's FITS header (see :ref:`glue_solar_users_guide_iris_fits_header`).
+Backspace closes the active Image, Scatter or Histogram viewer after asking; a quicklook's panel it
+unticks in the Panels list, as the panel's close box does. In the data collection, Backspace deletes
+the selected datasets and subsets at once, without undo. There, Ctrl+I (Cmd+I on macOS) shows the
+selected dataset's FITS header (see :ref:`glue_solar_users_guide_iris_fits_header`).
 
 D, F, A, S and Space act on the viewer last clicked, unless you are typing in a box or the data
-collection has the keyboard. The others act in the image, toolbar or browser last clicked.
+collection has the keyboard; the tooltips of the sliders' buttons name them. The others act in the
+image, toolbar or browser last clicked.
 
 .. list-table:: Keys
    :header-rows: 1
@@ -200,14 +221,14 @@ collection has the keyboard. The others act in the image, toolbar or browser las
        Pressed again, it pauses. With no dataset leading, it plays the viewer's slider of the data's
        first axis.
    * - :kbd:`U`, :kbd:`L`
-     - "Measure" and "Path diagram", while the toolbar has the keyboard: click the toolbar first,
-       such as its handle at the left end.
+     - "Measure" and "Path diagram", while the toolbar has the keyboard, as every tool's key: click the
+       toolbar first, such as its handle at the left end.
    * - :kbd:`Enter`, :kbd:`Return`
      - In "Path diagram", makes the diagrams of the path drawn; in "Slope", adds the speed to the
        diagram's table. In the observation browser, presses "Load selected", except in a text field.
    * - :kbd:`Esc`
      - In "Path diagram", clears the path; in "Slope", the points; in "Follow/lock", unlocks the
-       point.
+       point. In a quicklook, ends any other tool: a click moves the point again.
    * - :kbd:`W`
      - With the mouse over the image, switches the cursor readout between world and pixel positions.
 

@@ -136,6 +136,8 @@ def test_the_radiance_is_irispys_radiometric_calibration(app, request, which, wi
     tree.ui.layerTree.set_selected_layers([raster])
     tree._actions[RADIANCE].trigger()
     cid = raster.main_components[0]
+    said = f"{raster.label}: pick '{cid.label} radiance' as a layer's attribute to see it"  # no viewer shows it by itself
+    assert app.statusBar().currentMessage() == said
     radiance, factor = raster.id[f"{cid.label} radiance"], raster.id[f"{cid.label} radiance per DN / s"]
     assert raster.get_component(radiance).units == "erg / (Angstrom s sr cm2)"
     assert raster.get_component(factor).units == "erg / (Angstrom DN sr cm2)"

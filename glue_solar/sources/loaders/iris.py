@@ -1677,15 +1677,18 @@ class QtIRISImporter(QtWidgets.QDialog):
             widget.setVisible(len(names) > 1)
 
     def selected(self):
-        """``(observation index, kind, name)`` for every ticked loadable entry."""
-        picks = []
+        """
+        ``(observation index, kind, name)`` for every ticked loadable entry, or with none ticked for the row clicked, an
+        observation's for all it has, as a tick of it.
+        """
         root = self.obs_tree.invisibleRootItem()
         items = [root.child(i) for i in range(root.childCount())]
         items += [top.child(j) for top in items for j in range(top.childCount())]
-        for item in items:
-            if item.data(0, Qt.UserRole) is not None and item.checkState(0) == Qt.Checked:
-                picks.append(self._payloads[item.data(0, Qt.UserRole)])
-        return picks
+        picked = [item for item in items if item.checkState(0) == Qt.Checked]
+        if not picked:
+            clicked = [item for item in self.obs_tree.selectedItems() if not (item.parent() or item).isHidden()]
+            picked = [item for item in items if item in clicked or item.parent() in clicked]
+        return [self._payloads[i] for item in picked if (i := item.data(0, Qt.UserRole)) is not None]
 
     def _double_clicked(self, item):
         if item.data(0, Qt.UserRole) is None:  # an observation's row of several entries
@@ -1761,7 +1764,8 @@ class QtIRISImporter(QtWidgets.QDialog):
             return
         self._busy(False)
         if error or not loaded:  # nothing ticked, or stopped before an entry was read: the list and its ticks stay
-            self.status.setText(error or "Nothing was loaded")
+            nothing = "Nothing was loaded" + ("" if self.selected() else ": tick or click what to load")
+            self.status.setText(error or nothing)
             return
         self.loaded = loaded
         self.datasets = [data for *_, datasets in loaded for data in datasets]

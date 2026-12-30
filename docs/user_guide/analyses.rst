@@ -5,14 +5,23 @@ Analyses
 ========
 
 Each analysis is in the right-click menu of a dataset in the data collection, but for the line fit
-maps, which start on a Profile viewer's "Fit" tab. It runs in the background while glue's status bar
-says so. Its result is a new dataset, linked with the other IRIS data, which opens in an Image
-viewer in the current tab, with the quicklook's point, which a Pixel click on it moves. A stack's
-result has a scan slider, each scan's as that scan alone gives it, and a click takes the scan shown.
-Its ``Time`` is that of each raster step. The result's ``meta`` holds the observation's ``OBSID`` and
-``STARTOBS`` and the settings used, which tell a repeated analysis's results apart, named ``…_01``
-and on. To save a map of one scan with its coordinates, see :ref:`Exporting derived data
+maps, which start on a Profile viewer's "Fit" tab. The Analyze menu of a quicklook's panel has those
+of the panel's dataset too, without "IRIS: ", but for "Line ratio diagnostic…", which takes two. An
+analysis runs in the background while glue's status bar says so. Its result is a new dataset, linked
+with the other IRIS data, which opens in an Image viewer in the tab the analysis was started from,
+below a quicklook's panels, with its point, which a click on it moves. glue stays at the tab you
+turned to meanwhile; if you closed the first, the result opens there. A stack's result has a scan slider, each scan's as
+that scan alone gives it, and opens at the scan shown; a click takes the scan it shows. Its ``Time``
+is that of each raster step. The result's ``meta`` holds the observation's ``OBSID`` and ``STARTOBS``
+and the settings used, which tell a repeated analysis's results apart, named ``…_01`` and on. To save
+a map of one scan with its coordinates, see :ref:`Exporting derived data
 <glue_solar_users_guide_exporting_derived_data>`.
+
+The title of the viewer names the map it shows; pick another as the layer's "attribute". The maps
+fill the viewer, at 99 % limits and with a color bar. Velocities are blue toward us and red away, in
+the color map "Blue-Red", with limits as far each side of 0. So are Doppler images and red-blue
+asymmetries, blue or red where that wing of the line is the brighter. Bursts, and a map of flags
+such as ``quality``, are white wherever they are not 0.
 
 Should an analysis refuse its data, glue says why and adds nothing. A setting it refuses is said over
 its dialog, which stays open with everything typed.
@@ -30,7 +39,7 @@ Line maps
    -107 to 107 km / s unless changed, ±0.5 Å at Si IV 1402.77. Optionally, type continuum windows,
    line-free ranges outside the velocities such as ``1401.6-1402.1, 1403.5-1404.3``, and tick
    "Error maps".
-5. Press OK.
+5. Press OK. The line moments open twice, side by side: ``intensity`` and ``velocity``.
 
 To take the velocities from a spectrum, drag a range over the line on the "Collapse" or "Fit" tab
 of a Profile viewer of the window, such as a quicklook's spectrum panel (see :ref:`The spectrum
@@ -67,7 +76,8 @@ They are statistical only and unreliable below a signal-to-noise ratio of about 
 for a rebinned window, whose bins would each get the noise of one sample.
 
 **Doppler images**, as CRISPEX makes them, are the red wing less the blue wing, each interpolated at
-rest × (1 ± v / c): positive where the red wing is brighter, as for a redshift.
+rest × (1 ± v / c): positive where the red wing is brighter, as for a redshift of an emission line. In
+an absorption line, that is a blueshift.
 
 **Red-blue asymmetry** is irispy's red-blue asymmetry of the wavelengths within 1 Å of the rest
 wavelength. It is the mean of the red wing, 30 to 55 km / s above the peak, less that of the blue

@@ -4,9 +4,10 @@
 Data actions
 ============
 
-These actions are in a dataset's right-click menu in the data collection. Regridding, rebinning,
-north up and dust removal add a new dataset, linked as the original is, named ``…_01`` and on where
-another has its name; only north up opens a viewer, so drag the others onto one.
+These actions are in a dataset's right-click menu in the data collection, and in the submenu
+"Correct or resample" of the Analyze menu of its quicklook panels. Regridding, rebinning, north up
+and dust removal add a new dataset, linked as the original is, named ``…_01`` and on where another
+has its name; only north up opens a viewer, so drag the others onto one.
 
 .. _glue_solar_users_guide_iris_regrid:
 
@@ -68,8 +69,9 @@ A rolled observation (``SAT_ROT``) shows solar north at its roll angle. "IRIS: n
 image, AIA cutout or SOT cube, adds ``<label> north up``, a grid with latitude up, fixed on the sky.
 It opens an Image viewer of the image on that grid. Each frame is drawn on the grid from its nearest
 sample. The image moves across the grid as IRIS follows the solar rotation. The time sync and the
-point leave the viewer alone. "Per-frame limits" and "Color bar" act on the hidden grid: set the
-image's limits in its layer's options. "IRIS: shift pointing…" shifts the image, not the grid.
+point leave the viewer alone, and a click on it does not move a quicklook's panels: click the place on
+the image's own panel. "Per-frame limits" and "Color bar" act on the hidden grid: set the image's
+limits in its layer's options. "IRIS: shift pointing…" shifts the image, not the grid.
 
 .. _glue_solar_users_guide_iris_calibration:
 
