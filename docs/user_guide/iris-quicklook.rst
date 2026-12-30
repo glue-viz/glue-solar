@@ -105,7 +105,8 @@ The panels follow one time. The raster leads the time: each slit-jaw viewer show
 the time of the point's exposure or step. Choose "Lead the time" in a slit-jaw viewer's Coordinate
 menu to make it lead; the raster then follows, moving to the exposure or scan nearest each of its
 frames. An Image viewer of an aligned AIA cutout or SOT cube of the observation follows the time too,
-and can lead it.
+and can lead it. Every Image viewer of the leading dataset moves with the one whose slider moves, and
+one opened later shows the same frame.
 
 The "Frame time" line under each panel gives the time of day of the frame shown, such as
 ``17:19:13``; its tooltip gives the date and milliseconds. It also says "leads time", or gives the

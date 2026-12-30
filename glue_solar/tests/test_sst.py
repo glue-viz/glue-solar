@@ -1086,9 +1086,13 @@ def test_what_moves_on_an_sst_cube(sst_app, qtbot, tmp_path):
         "wavelength": (None, 3, None, 9, 10),
     }
     check_sst_panels(viewers, values, group)
-    # after Clear point the panels stay, but for the time
+    # after Clear point the panels stay, but for the scan
     assert event(lambda: menu_action(viewers["map"], "Clear point").trigger()) == {"point": None}
-    assert event(lambda: slide(viewers["map"], 0, 2)) == {"map": (2, 3, 3, None, None)}
+    assert event(lambda: slide(viewers["map"], 0, 2)) == {
+        "map": (2, 3, 3, None, None),
+        "wing": (2, 3, 3, None, None),
+        "slit": (2, 3, None, None, 10),
+    }
     assert leads() in viewers["map"].toolbar.tools["solar:frame_time"].label.text()
 
 

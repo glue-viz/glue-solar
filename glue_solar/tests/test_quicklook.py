@@ -1929,6 +1929,50 @@ def test_a_slit_jaw_master_over_a_scanning_raster(bare_app, qtbot, scans):
 
 # glue collapses the NaN fill too, which numpy warns about
 @pytest.mark.filterwarnings("ignore:Mean of empty slice:RuntimeWarning")
+def test_every_viewer_of_the_time_master_moves_with_the_one_moved(bare_app, qtbot, irispy_test_files):
+    raster, sji = sit_and_stare(irispy_test_files)
+    viewers = quicklook(bare_app, [raster, sji])
+    [sji_viewer] = viewers["sji"]
+    menu_action(sji_viewer, LEAD).trigger()
+    other = bare_app.new_data_viewer(ImageViewer, data=sji)
+    qtbot.waitUntil(lambda: leads() in readout(other))
+    for moved, beside, frame in ((other, sji_viewer, 5), (sji_viewer, other, 40)):
+        slide(moved, 0, frame)
+        exposure = expected_nearest(sji[sji.id["Time"]][frame, 0, 0], raster[raster.id["Time"]][:, 0, 0])
+        qtbot.waitUntil(lambda exposure=exposure: viewers["spectrogram"].state.slices[0] == exposure)
+        assert beside.state.slices[0] == moved.state.slices[0] == frame
+    # a range averaged over is left in place, as it is on the point's viewers
+    other.state.slices = (AggregateSlice(slice(10, 21), 15, np.mean), 0, 0)
+    qtbot.wait(20)
+    assert sji_viewer.state.slices[0] == 40
+
+
+def test_a_viewer_opened_on_the_time_master_shows_its_time(bare_app, qtbot, irispy_test_files):
+    raster, sji = sit_and_stare(irispy_test_files)
+    viewers = quicklook(bare_app, [raster, sji])
+    [sji_viewer], frames, exposures = viewers["sji"], sji[sji.id["Time"]][:, 0, 0], raster[raster.id["Time"]][:, 0, 0]
+
+    def followed(frame):
+        return viewers["spectrogram"].state.slices[0] == expected_nearest(frames[frame], exposures)
+
+    menu_action(sji_viewer, LEAD).trigger()
+    slide(sji_viewer, 0, 40)
+    qtbot.waitUntil(lambda: followed(40))
+    other = bare_app.new_data_viewer(ImageViewer, data=sji)
+    qtbot.waitUntil(lambda: other.state.slices[0] == 40)
+    # a range averaged over stays in place, and its center leads only while no other viewer shows one frame
+    collapse = AggregateSlice(slice(10, 21), 15, np.mean)
+    sji_viewer.state.slices = (collapse, 0, 0)
+    slide(other, 0, 45)
+    qtbot.waitUntil(lambda: followed(45))
+    assert sji_viewer.state.slices[0] is collapse
+    other.close(warn=False)
+    qtbot.waitUntil(lambda: followed(15))
+    other = bare_app.new_data_viewer(ImageViewer, data=sji)
+    qtbot.waitUntil(lambda: other.state.slices[0] == 15)
+    assert followed(15)
+
+
 def test_a_collapse_on_the_master_and_a_follower(bare_app, qtbot, irispy_test_files):
     [raster] = raster_data([find_irispy_test_file(irispy_test_files, SNS.format("raster_t000_r00000"))], ["Si IV 1403"])
     sji = image_data(find_irispy_test_file(irispy_test_files, SNS.format("SJI_1400_t000")))
@@ -3633,12 +3677,17 @@ def test_what_moves_on_a_stack(bare_app, qtbot, scans):
     assert event(lambda: slide(viewers["map"], 0, 0)) == {}
     assert shown == [0, scan]
     assert event(lambda: menu_action(viewers["map"], LEAD).trigger()) == {"sji0": (frame(scan, 6), None, None)}
-    # after Clear point the time follows the map's scan slider at the last point's step, and nothing else
+    # after Clear point the raster's panels keep one scan, whose time at the last point's step the others follow
     assert event(lambda: menu_action(viewers["map"], "Clear point").trigger()) == {"point": None}
-    assert event(lambda: slide(viewers["spectrogram"], 0, 0)) == {"spectrogram": (0, 6, None, None)}
+    assert event(lambda: slide(viewers["spectrogram"], 0, 0)) == {
+        "map": (0, None, None, 14),
+        "spectrogram": (0, 6, None, None),
+        "sji0": (frame(0, 6), None, None),
+    }
     assert event(lambda: type_index(viewers["spectrogram"], 1, 0)) == {"spectrogram": (0, 0, None, None)}
     assert event(lambda: slide(viewers["map"], 0, 2)) == {
         "map": (2, None, None, 14),
+        "spectrogram": (2, 0, None, None),
         "sji0": (frame(2, 6), None, None),
     }
     assert leads(6) in readout(viewers["map"])

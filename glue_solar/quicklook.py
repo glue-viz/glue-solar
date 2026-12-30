@@ -166,6 +166,7 @@ class Coordinator(HubListener):
         self._pairs = {}  # (master, follower, raster step) -> nearest() of every master time
         self._viewers = {}  # registered viewer -> its callbacks
         self._shows = {}  # registered viewer -> the reference data its sliders were last set for
+        self._joining = set()  # the viewers whose sliders glue reset for new data, until it leads the time
         self._owners = {}  # a quicklook's point group -> the viewers it drives
         self.placings = 0  # the pointings changed so far (`place_again`), after which `_PointCurves` reads again
         self._placed = (None, None)  # point_on's last (raster, pixel, slit-jaw, frame) and answer
@@ -291,6 +292,7 @@ class Coordinator(HubListener):
             if data is not self._shows.get(viewer):
                 # glue reset the sliders for new data: join the point rather than move it
                 self._shows[viewer] = data
+                self._joining.add(viewer)
                 self._apply_point(viewer)
                 self._timer.start()  # and the time master
                 return
@@ -298,9 +300,13 @@ class Coordinator(HubListener):
             # a master's time is along its first axis, a DKIST pair's along its time axes, its repeat's or measurement's
             # too, or at the point, which _move_point follows
             axes = _time_axes(data) if describe.dkist(data) else {describe.time_axis(data) or 0}
-            moved = any((old or ())[axis : axis + 1] != (new or ())[axis : axis + 1] for axis in axes)
+            moved = [axis for axis in axes if (old or ())[axis : axis + 1] != (new or ())[axis : axis + 1]]
             if moved and not self._busy and self._master(observation_key(data)) is data:
-                self._timer.start()  # the time master moved
+                with self._writing():  # the time master moved, on each of its viewers
+                    for axis in moved if len(new or ()) == data.ndim else ():
+                        if axis not in _shown(viewer.state) and not isinstance(new[axis], AggregateSlice):
+                            self._move_in_time(data, axis, new[axis])
+                self._timer.start()
 
         def mouse_button(event):
             self._drag = False if event.name == "button_press_event" else None
@@ -329,6 +335,7 @@ class Coordinator(HubListener):
             for connection in buttons:
                 viewer.figure.canvas.mpl_disconnect(connection)
             self._shows.pop(viewer, None)
+            self._joining.discard(viewer)
             self._timer.start()  # the time master may have gone with it
 
     def own(self, group, viewers):
@@ -876,12 +883,19 @@ class Coordinator(HubListener):
         return (scan if data.ndim == 4 else step), step
 
     def _slider(self, data, axis, default=0):
-        """The slider of a viewer of ``data`` that does not show ``axis``, at the center of a collapse."""
-        for viewer in self._master_viewers(data):
-            if axis not in _shown(viewer.state) and len(viewer.state.slices) == data.ndim:
-                index = viewer.state.slices[axis]
-                return int(getattr(index, "center", index))
-        return default
+        """
+        The slider of a viewer of ``data`` that does not show ``axis``, at the center of a collapse: that of one just
+        opened, or collapsed, only where no other tells.
+        """
+        indices = {
+            viewer: viewer.state.slices[axis]
+            for viewer in self._master_viewers(data)
+            if axis not in _shown(viewer.state) and len(viewer.state.slices) == data.ndim
+        }
+        if not indices:
+            return default
+        index = indices[min(indices, key=lambda v: (v in self._joining, isinstance(indices[v], AggregateSlice)))]
+        return int(getattr(index, "center", index))
 
     def _band(self, data, axis, default):
         """The pixels along ``axis`` a viewer of ``data`` not showing it averages (a band or Collapse) or shows, a slice."""
@@ -950,6 +964,13 @@ class Coordinator(HubListener):
         times = describe.times(master, step)
         index = min(max(index, 0), len(times) - 1)
         self._master_times[key] = (master, times[index], step)
+        joining = self._joining.intersection(self._viewers_of(master))
+        if describe.time_axis(master) is not None:
+            at = {describe.time_axis(master): index, **dict(step if describe.dkist(master) else ())}
+            with self._writing():
+                for viewer in joining:
+                    self._set_slices(viewer, at)
+        self._joining -= joining
         moved = {}
         for data in self._datasets(key):
             if data is master:
