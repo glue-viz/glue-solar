@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 from glue.core import Data
 from glue.core.component import Component
+from glue.core.data_factories import load_data
 from irispy.utils.density import density_diagnostic
 from qtpy import QtWidgets
 
@@ -23,6 +24,7 @@ from glue_solar.sources.loaders import iris
 from glue_solar.sources.loaders.iris import keep_hpc_linked, link_hpc, raster_data
 from glue_solar.sources.moments import line_moments
 from glue_solar.tests.helpers import press_ok, refused
+from glue_solar.tests.test_dkist import small_visp, small_visp_dated_2044
 
 ACTION = "Line ratio diagnostic…"
 # A synthetic theoretical ratio, increasing with log10 n_e in cm^-3
@@ -256,6 +258,21 @@ def test_maps_a_little_apart_or_in_other_units_are_not_on_the_same_grid():
     for other in (map_at(start=359.9005), map_at(step=0.00100001), map_at(unit="s")):
         with pytest.raises(ValueError, match="^map and map are not on the same grid.$"):
             mapped(other)
+
+
+@small_visp_dated_2044
+def test_a_dkist_dataset_is_not_offered_and_one_dataset_s_grid_is_not_computed(app, monkeypatch):
+    # a VBI tile's values and exposure times passed for two maps of a stack, and its 47 frames' coordinates were
+    # computed twice, to compare the tile with itself: 32 GB, glue frozen for minutes
+    tile = load_data(str(small_visp()))
+    app.data_collection.append(tile)
+    app._layer_widget.ui.layerTree.set_selected_layers([tile])
+    assert not app._layer_widget._actions[ACTION].isVisible()
+    maps = Data(label="maps", over=np.full((2, 3), 0.3), under=np.ones((2, 3)), coords=WCS(naxis=2))
+    computed = []
+    monkeypatch.setattr(WCS, "pixel_to_world_values", lambda *args: computed.append(args))
+    assert line_ratio(maps.id["over"], maps.id["under"], LOG_NE, CURVE).shape == (2, 3)
+    assert computed == []
 
 
 @pytest.mark.filterwarnings("ignore::astropy.wcs.FITSFixedWarning")  # MJD-OBS from DATE-OBS

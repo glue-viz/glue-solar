@@ -15,6 +15,7 @@ from astropy.io import ascii
 from glue_solar import describe
 from glue_solar.glue_patches import layer_action
 from glue_solar.sources import analysis
+from glue_solar.sources.dkist import DKISTData
 from glue_solar.sources.loaders.iris import one_observer
 
 __all__ = ["line_ratio", "line_ratio_iris", "o_iv_density"]
@@ -35,8 +36,10 @@ def _same_grid(a, b):
     """Whether datasets ``a`` and ``b`` have one shape, and at every pixel the same world coordinates from one observer."""
     if a.shape != b.shape:
         return False
+    if a.coords is b.coords:  # the same dataset, or maps made from it
+        return True
     if a.coords is None or b.coords is None:
-        return a.coords is b.coords
+        return False
     for name in ("world_axis_units", "world_axis_physical_types"):
         if list(getattr(a.coords, name)) != list(getattr(b.coords, name)):
             return False
@@ -293,13 +296,15 @@ def _ask(datasets):
 
 def _maps(layers):
     """
-    The maps of ``layers``, 2-D or a stack's (scan, step, slit), not loaded data; raise why they do not hold two
-    components between them.
+    The maps of ``layers``, 2-D or a stack's (scan, step, slit), not loaded cubes, such as DKIST images, whose two
+    components are their values and exposure times; raise why they do not hold two components between them.
     """
     datasets = [
         layer
         for layer in layers
-        if isinstance(layer, Data) and (layer.ndim == 2 or (layer.ndim == 3 and describe.role(layer) is None))
+        if isinstance(layer, Data)
+        and not isinstance(layer, DKISTData)
+        and (layer.ndim == 2 or (layer.ndim == 3 and describe.role(layer) is None))
     ]
     if len(_numbers(datasets)) < 2:
         raise ValueError("Select two maps on the same grid, such as the line moments of two lines.")
