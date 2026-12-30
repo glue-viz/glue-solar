@@ -61,13 +61,12 @@ Movies play at 10 frames per second. A GIF is held in memory until written: save
 MP4 or PNG. A movie replaces one of the same name only once written: after an error, the one there
 stays.
 
-Each frame is what "Save plot to file" saves at that index, and the other viewers follow, as when the
-slider plays. Where another dataset leads the time and puts the viewer back, a message ends the save:
-choose "Lead the time" in the viewer's Coordinate menu first. Every frame has the same color limits,
-the whole cube's with "Per-frame limits" on.
-glue stays usable while the viewer saves, grayed. "Cancel", closing the viewer or resizing it keeps
-the frames saved so far, as does quitting glue, even if you then press "Cancel" to
-keep glue open.
+Each frame is what "Save plot to file" saves at that index, at the screen's own resolution, and the
+other viewers follow, as when the slider plays. Where another dataset leads the time and puts the
+viewer back, a message ends the save: choose "Lead the time" in the viewer's Coordinate menu first.
+Every frame has the same color limits, the whole cube's with "Per-frame limits" on. glue stays usable
+while the viewer saves, grayed. "Cancel", closing the viewer or resizing it keeps the frames saved so
+far, as does quitting glue, even if you then press "Cancel" to keep glue open.
 
 .. _glue_solar_users_guide_iris_save_profiles:
 

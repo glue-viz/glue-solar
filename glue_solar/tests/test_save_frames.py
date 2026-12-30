@@ -29,6 +29,7 @@ from glue_solar.tests.test_quicklook import (
     saved,
     sit_and_stare,
     type_in_dialog,
+    utc,
 )
 from glue_solar.tools import _SAVING
 
@@ -47,9 +48,12 @@ def viewer(app, qtbot, monkeypatch, tmp_path, irispy_test_files):
     return viewer
 
 
-def save(monkeypatch, viewer, path, typed="0 4"):
-    """Save the indices ``typed`` to ``path``, as typed in the dialogs; the entry returns once the first is saved."""
-    type_in_dialog(monkeypatch, typed)
+def save(monkeypatch, viewer, path, typed="0 4", tick=False):
+    """
+    Save the indices ``typed`` to ``path``, as typed in the dialogs, with every stamp if ``tick``; the entry returns once
+    the first is saved.
+    """
+    type_in_dialog(monkeypatch, typed, tick)
     monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", lambda *args: (str(path), ""))
     button = viewer.toolbar.widgetForAction(viewer.toolbar.actions["save"])
     next(action for action in button.menu().actions() if action.text() == "Save frames or movie…").trigger()
@@ -96,6 +100,34 @@ def test_cancel_between_frames_keeps_those_saved(viewer, qtbot, monkeypatch, tmp
     qtbot.waitUntil(saved)
     assert [path.name for path in tmp_path.glob("sji_*.png")] == ["sji_0000.png"]
     assert viewer.state.slices == (20, 0, 0)
+
+
+def test_a_png_has_the_movies_pixels_and_a_rasters_times_on_two_lines(qtbot, monkeypatch, tmp_path, irispy_test_files):
+    raster, sji = sit_and_stare(irispy_test_files)
+    viewer = quicklook(bare_app_for(qtbot, monkeypatch), [raster, sji])["map"]  # its times those of every exposure
+    figure = viewer.figure
+    figure.canvas._set_device_pixel_ratio(2)  # a high-resolution screen's
+    stamps, savefig = [], figure.savefig
+
+    def record(*args, **kwargs):
+        stamps.extend(text.get_text() for text in figure.texts)
+        savefig(*args, **kwargs)
+
+    monkeypatch.setattr(figure, "savefig", record)
+    save(monkeypatch, viewer, tmp_path / "map.png", "16 16", tick=True)
+    qtbot.waitUntil(saved)
+    times = raster[raster.id["Time"]][:, 0, 0]
+    assert stamps[0] == f"{utc(times.min())[:-1]} –\n{utc(times.max())[:-1]} UTC"
+    save(monkeypatch, viewer, tmp_path / "map.gif", "16 16")
+    qtbot.waitUntil(saved)
+    with Image.open(tmp_path / "map_0016.png") as png, Image.open(tmp_path / "map.gif") as gif:
+        assert png.size == gif.size == figure.canvas.get_width_height(physical=True)
+    monkeypatch.setitem(rcParams, "savefig.dpi", 50)  # a user's own, as 'Save plot to file' has it
+    save(monkeypatch, viewer, tmp_path / "own.png", "16 16")
+    qtbot.waitUntil(saved)
+    figure.savefig(tmp_path / "plot.png")
+    with Image.open(tmp_path / "own_0016.png") as png, Image.open(tmp_path / "plot.png") as plot:
+        assert png.size == plot.size != figure.canvas.get_width_height(physical=True)
 
 
 def test_a_panel_led_in_time_says_so_and_saves_no_frame_under_anothers_index(

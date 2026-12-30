@@ -2430,7 +2430,8 @@ class SaveSequenceTool(Tool):
                     started.setup(figure, os.path.join(os.path.dirname(path), f"saving_{uuid4().hex}{suffix}"))
                     writer = started  # finished once set up
                 if stamp is not None:
-                    stamp.set_text(_frame_time(data, _shown_slice(state), 2))
+                    # a raster's first and last on two lines, as one runs off a narrow map
+                    stamp.set_text(_frame_time(data, _shown_slice(state), 2).replace(" – ", " –\n"))
                 if number is not None:
                     number.set_text(f"frame {index}/{top}")
                 if bar is not None:
@@ -2439,7 +2440,9 @@ class SaveSequenceTool(Tool):
                     if isinstance(image, BaseImageArtist):  # glue's image or density map, held 0.5 s after a resize
                         image.on_release()
                 if writer is None:
-                    figure.savefig(f"{stem}_{index:04d}.png")  # as 'Save plot to file' does
+                    # as 'Save plot to file' does, but with a high-resolution screen's own pixels, as a movie
+                    dpi = figure.dpi if rcParams["savefig.dpi"] == "figure" else None  # None: the user's own setting
+                    figure.savefig(f"{stem}_{index:04d}.png", dpi=dpi)
                 else:
                     with rc_context({"savefig.bbox": None}):  # as the writer's saving() keeps it
                         writer.grab_frame()

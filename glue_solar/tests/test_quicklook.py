@@ -4047,12 +4047,12 @@ def test_frames_and_movies_save_what_save_plot_saves(bare_app, qtbot, monkeypatc
     figure, axes, drawn = sji_viewer.figure, sji_viewer.axes, []
     savefig, lines, texts = figure.savefig, list(axes.lines), list(axes.texts)
 
-    def record(*args):
+    def record(*args, **kwargs):
         [bar], [label] = [line for line in axes.lines if line not in lines], [t for t in axes.texts if t not in texts]
         ends = axes.transData.inverted().transform(bar.get_transform().transform(np.column_stack(bar.get_data())))
         arcsec = sky_length(sji_viewer, *ends.T)[1]
         drawn.append(([text.get_text() for text in figure.texts], label.get_text(), arcsec))
-        savefig(*args)
+        savefig(*args, **kwargs)
 
     monkeypatch.setattr(figure, "savefig", record)
     save("Save frames or movie…", "utc.png", tick=True)
