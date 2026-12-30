@@ -83,7 +83,7 @@ from astropy.wcs.wcsapi import HighLevelWCSWrapper
 from sunpy.coordinates import get_earth
 
 from glue_solar import describe
-from glue_solar.glue_patches import _takes, actions_on
+from glue_solar.glue_patches import _takes, actions_on, stop_playing
 from glue_solar.lines import KM_S, _icon, rest_wavelength
 from glue_solar.quicklook import (
     PERCENTILE,
@@ -570,6 +570,8 @@ class FrameTimeTool(Tool, HubListener):
 
     def _lead(self, *_):
         self.coordinator.lead(self.viewer.state.reference_data)
+        for other in self.coordinator.beside(self.viewer):  # or two that play would each move both
+            stop_playing(other, 0)
 
     def _synced(self, key, time, exposure):
         if not _off(self.viewer):  # a quicklook panel turned off, refreshed once on
@@ -2643,7 +2645,7 @@ class SaveSequenceTool(_SaveEntry, Tool):
         if slider is _first_slider(viewer):
             sync.lead(data)  # as playing it does, or the time sync would put it back at each frame
         master = sync._master(describe.observation_key(data)) if describe.timed(data) else None
-        masters = [] if master is None else sync._viewers_of(master)
+        masters = sync.beside(viewer) if master is None else sync._viewers_of(master)
         for each in [s for _, s in sliders] + [_first_slider(v) for v in masters if isinstance(v, ImageViewer)]:
             if each is not None and each._play_timer.isActive():
                 each.button_stop.click()
@@ -3024,7 +3026,7 @@ def _play_key(session):
     viewer's, or pause any of these playing.
     """
     viewer, sync, master = _pressed(session)
-    viewers = dict.fromkeys([viewer, *([] if master is None else sync._viewers_of(master))])
+    viewers = dict.fromkeys([viewer, *(sync.beside(viewer) if master is None else sync._viewers_of(master))])
     sliders = {each: _first_slider(each) for each in viewers if isinstance(each, ImageViewer)}
     sliders = {each: slider for each, slider in sliders.items() if slider is not None}
     playing = [slider for slider in sliders.values() if slider._play_timer.isActive()]

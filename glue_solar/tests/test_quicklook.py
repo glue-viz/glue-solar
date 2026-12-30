@@ -6606,6 +6606,91 @@ def test_a_stacks_line_maps_open_at_the_scan_shown(bare_app, scans):
     assert [[layer.layer.label for layer in viewer.state.layers[1:]] for viewer in maps] == [["Point"]] * 2
 
 
+def test_the_maps_of_an_analysis_of_a_stack_change_scan_together(bare_app, qtbot, monkeypatch, tmp_path, scans):
+    from matplotlib import rcParams
+
+    # each kept to its own scan slider, so the velocity beside an intensity was of another scan
+    _, stack = scans
+    panels, collection = quicklook(bare_app, [stack]), bare_app.data_collection
+
+    def opened(names):
+        before = list(bare_app.viewers[-1])
+        collection.append(moments := line_moments(stack, 1334.53))
+        analysis.view(collection, moments, names=names)
+        return [viewer for viewer in bare_app.viewers[-1] if viewer not in before]
+
+    def shown(viewers):
+        return [viewer.state.slices[0] for viewer in viewers]
+
+    def slider(viewer):
+        return viewer.options_widget().slice_helper._sliders[0]
+
+    maps, others = opened(["intensity", "velocity", "width"]), opened(None)  # and a second run's, of the same data
+    slide(others[0], 0, 1)
+    assert (shown(maps), shown(others)) == ([0, 0, 0], [1, 1])
+    maps[1].state.layers[0].attribute = maps[1].state.reference_data.id["centroid"]
+    for viewer, scan in zip(maps, (2, 1, 2), strict=True):  # whichever is moved
+        slide(viewer, 0, scan)
+        assert shown(maps) == [scan] * 3
+    assert (shown(others), panels["map"].state.slices[0]) == ([1, 1], 0)  # not the raster
+    slide(panels["map"], 0, 1)
+    qtbot.wait(20)
+    assert shown(maps) == [2, 2, 2]  # nor they it
+    # one played, then another played in its place, which would move them twice as fast
+    for viewer in maps[:2]:
+        slider(viewer).button_forw.click()
+    assert [slider(viewer)._play_timer.isActive() for viewer in maps] == [False, True, False]
+    seen = play(qtbot, maps[2], "button_forw", 4)
+    assert (seen[:4], len(set(shown(maps)))) == ([0, 1, 2, 0], 1)
+    # Space on one, or saving its frames, stops the other that plays
+    slider(maps[1]).button_forw.click()
+    press(maps[0], Qt.Key_Space)
+    assert not any(slider(viewer)._play_timer.isActive() for viewer in maps)
+    slider(maps[1]).button_forw.click()
+    type_in_dialog(monkeypatch, "0 2")
+    monkeypatch.setitem(rcParams, "savefig.directory", str(tmp_path))
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", lambda *args: (str(tmp_path / "map.png"), ""))
+    save = maps[0].toolbar.widgetForAction(maps[0].toolbar.actions["save"]).menu()
+    next(entry for entry in save.actions() if entry.text() == "Save frames or movie…").trigger()
+    assert not slider(maps[1])._play_timer.isActive()
+    qtbot.waitUntil(saved)
+    assert len(list(tmp_path.glob("map_*.png"))) == 3
+    # one opened by hand compares two scans, and one that shows the scans along x or is closed is left alone
+    own = image(bare_app, maps[0].state.reference_data, 1, 2)
+    maps[1].state.x_att = maps[1].state.reference_data.pixel_component_ids[0]
+    slide(maps[1], 1, 3)
+    maps[2].close(warn=False)
+    left = shown(maps)[2]
+    slide(maps[0], 0, 0)
+    slide(maps[0], 0, 1)
+    assert (shown(maps)[2], shown([own])) == (left, [0])
+    assert maps[0].state.slices[1:] == (0, 0)
+
+    # restored, the second run's too
+    bare_app.save_session(str(tmp_path / "maps.glu"))
+    restored = restore(qtbot, monkeypatch, tmp_path / "maps.glu")
+    second = restored.data_collection[-1]
+    others = [viewer for viewer in restored.viewers[-1] if viewer.state.reference_data is second]
+    assert shown(others) == [1, 1]
+    slide(others[1], 0, 2)
+    assert shown(others) == [2, 2]
+
+
+def test_a_step_of_a_stacks_line_map_leaves_the_slit_jaw_image_leading_the_time(bare_app, qtbot, scans):
+    # its slider gave the lead back to the raster, at whose time the slit-jaw image then was again
+    _, stack = scans
+    times = stack[stack.id["Time"]][:, 2, 0, 0]
+    viewers = quicklook(bare_app, [stack, slit_jaw(times, stack)])
+    collection, [sji_viewer] = bare_app.data_collection, viewers["sji"]
+    collection.append(moments := line_moments(stack, 1334.53))
+    velocity = analysis.view(collection, moments)
+    for viewer, button in ((sji_viewer, "button_last"), (velocity, "button_next")):
+        getattr(viewer.options_widget().slice_helper._sliders[0], button).click()
+        qtbot.waitUntil(lambda: not coordinator(collection)._timer.isActive())
+    assert [viewer.state.slices[0] for viewer in (velocity, sji_viewer)] == [1, 2]
+    assert coordinator(collection)._master(describe.observation_key(stack)) is sji_viewer.state.reference_data
+
+
 def test_other_windows_open_once_ticked_below_rows_that_keep_the_strip_in_sight(bare_app, qtbot, irispy_test_files):
     c2, si4, mg = windows_of(irispy_test_files, "sit-and-stare")
     sji = image_data(find_irispy_test_file(irispy_test_files, SNS.format("SJI_1400_t000")))

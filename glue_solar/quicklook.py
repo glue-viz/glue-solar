@@ -297,6 +297,10 @@ class Coordinator(HubListener):
             # too, or at the point, which _move_point follows
             axes = _time_axes(data) if describe.dkist(data) else {describe.time_axis(data) or 0}
             moved = [axis for axis in axes if (old or ())[axis : axis + 1] != (new or ())[axis : axis + 1]]
+            if 0 in moved and not self._busy and not isinstance(new[0], AggregateSlice):
+                with self._writing():
+                    for other in self.beside(viewer):
+                        self._set_slices(other, {0: new[0]})
             if moved and not self._busy and self._master(observation_key(data)) is data:
                 with self._writing():  # the time master moved, on each of its viewers
                     for axis in moved if len(new or ()) == data.ndim else ():
@@ -400,8 +404,11 @@ class Coordinator(HubListener):
         """
         Have ``data`` lead the time of its observation, as its slider of time is moved by hand: chosen only where it is
         not the time master by itself, so that the point's raster, or the cube of another tab shown, can be it again.
-        Another that led stops playing, or it would play on, put back at each step.
+        Another that led stops playing, or it would play on, put back at each step. Data out of the time sync, as an
+        analysis's maps of the observation, lead none.
         """
+        if not describe.timed(data):
+            return
         key = observation_key(data)
         led = self._master(key)
         self.masters.pop(key, None)
@@ -570,6 +577,15 @@ class Coordinator(HubListener):
             self._owners.pop(group, None)  # its panels follow the next point
         if group is self.group:
             self._timer.start()  # the point's group went: readouts follow
+
+    def beside(self, viewer):
+        """
+        The other maps opened beside ``viewer``, a map of an analysis (`~glue_solar.sources.analysis.view`), of the same
+        dataset, a stack's changing scan together; none for a viewer the user opened, which glue makes one of its own.
+        """
+        data = viewer.state.reference_data
+        maps = [v for v in self._viewers if isinstance(v, QuicklookImageViewer) and not hasattr(v, "_solar_key")]
+        return [v for v in maps if v is not viewer and v.state.reference_data is data] if viewer in maps else []
 
     def _viewers_of(self, data):
         """The registered viewers of ``data`` that follow the point."""

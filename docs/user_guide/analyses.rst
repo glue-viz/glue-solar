@@ -39,7 +39,8 @@ Line maps
    -107 to 107 km / s unless changed, ±0.5 Å at Si IV 1402.77. Optionally, type continuum windows,
    line-free ranges outside the velocities such as ``1401.6-1402.1, 1403.5-1404.3``, and tick
    "Error maps".
-5. Press OK. The line moments open twice, side by side: ``intensity`` and ``velocity``.
+5. Press OK. The line moments open twice, side by side: ``intensity`` and ``velocity``. On a stack, the
+   two change scan together, but not with the raster.
 
 To take the velocities from a spectrum, drag a range over the line on the "Collapse" or "Fit" tab
 of a Profile viewer of the window, such as a quicklook's spectrum panel (see :ref:`The spectrum
@@ -147,8 +148,8 @@ has samples left out, missing or saturated. Then comes each parameter of the mod
 Three of its maps open side by side, those of the model's first line: ``integrated_intensity_i``,
 ``velocity_i`` and ``fwhm_velocity_i``. For another line's or a parameter's, pick it as the layer's
 "attribute". Their limits are at 95 %, but a velocity's at 99 %, as some fits of noise are far wider
-and brighter than any line. On a stack, each map keeps to its own scan slider, not to the raster's or
-another map's.
+and brighter than any line. On a stack, the three change scan together, whichever you move, but not
+with the raster.
 
 To judge the fits, click any pixel of a panel or a map: a spectrum panel of the window then draws the
 fit of that pixel over its spectrum, each line dashed, as "Fit" does, and its report area lists the
