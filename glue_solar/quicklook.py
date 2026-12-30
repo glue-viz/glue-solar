@@ -963,6 +963,8 @@ class Coordinator(HubListener):
             view[describe.time_axis(master) or 0] = index
             if master.ndim == 4 and describe.role(master) == "raster":
                 view[1] = step
+            for axis, at in step if describe.dkist(master) else ():  # its repeat and measurement (`_timing`)
+                view[axis] = at
             seconds = float(master[exposure, tuple(view)])
         self._mark(key, times[index], seconds)
         for listener in list(self._listeners):
@@ -970,8 +972,8 @@ class Coordinator(HubListener):
 
     def _mark(self, key, time, seconds):
         """
-        Select the time master's exposure, ``time`` for ``seconds``, as glue's own range subset `MARK` on the
-        first open datetime Scatter plot of observation ``key`` (#207), found by its label; deleted, not remade.
+        Select the time master's exposure, of ``seconds`` about its middle, ``time``, as glue's own range subset `MARK`
+        on the first open datetime Scatter plot of observation ``key`` (#207), found by its label; deleted, not remade.
         """
         groups = self.data_collection.subset_groups
         if self.marker is not None and self.marker not in groups:
@@ -985,8 +987,8 @@ class Coordinator(HubListener):
         x = next((att for att in times if observation_key(att.parent) is not None), None)
         if x is None or observation_key(x.parent) != key:
             return
-        end = time + np.timedelta64(int(np.nan_to_num((seconds or 0) * 1e9)), "ns")
-        state = RangeSubsetState(time, end, x)
+        half = np.timedelta64(int(np.nan_to_num((seconds or 0) * 1e9)) // 2, "ns")
+        state = RangeSubsetState(time - half, time + half, x)
         if self.marker is None:
             self.marker = next((group for group in groups if group.label == MARK), None)
         if self.marker is None:
@@ -997,7 +999,7 @@ class Coordinator(HubListener):
             if not isinstance(viewer.state, ScatterViewerState):
                 _show(viewer, self.marker, False)
         old = self.marker.subset_state
-        if not (isinstance(old, RangeSubsetState) and old.att is x and old.lo == time and old.hi == end):
+        if not (isinstance(old, RangeSubsetState) and old.att is x and old.lo == state.lo and old.hi == state.hi):
             self.marker.subset_state = state
 
     def time_status(self, viewer):

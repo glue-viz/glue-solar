@@ -1409,9 +1409,12 @@ def test_a_dkist_raster_s_steps_follow_its_context_imager_s_frames_in_time_at_it
     app = bare_app_for(qtbot, monkeypatch)
     # 2 repeats 30 s apart of 3 steps 10 s apart, and 8 VBI frames 9 s apart
     raster, imager = visp_like(repeats=2), vbi_like("VBI", frames=8)
+    raster._frames[1][:, 1] = 0.02  # repeat 1's exposures twice as long
     app.data_collection.extend([raster, imager])
     viewers = quicklook(app, [raster])
     panel, coord = viewers["imager"], coordinator(app.data_collection)
+    synced = []
+    coord.add_listener(lambda *args: synced.append(args))
 
     def point(repeat, step):  # at slit pixel 5
         pixel = [slice(0, 1), slice(repeat, repeat + 1), slice(step, step + 1), slice(5, 6), slice(None)]
@@ -1437,6 +1440,7 @@ def test_a_dkist_raster_s_steps_follow_its_context_imager_s_frames_in_time_at_it
     qtbot.waitUntil(lambda: panel.state.slices[0] == 6, timeout=60_000)
     assert readout(panel).endswith("Δt +4.0 s")
     assert readout(viewers["map"]).endswith(leads())
+    assert synced[-1][2] == 0.02  # which marks the exposure on a time plot, repeat 0's before
     # and after Clear point its repeat slider, to repeat 0's step 2, 20 s, frame 2, where no time sync ran
     menu_action(viewers["map"], "Clear point").trigger()
     qtbot.wait(100)

@@ -874,8 +874,7 @@ def test_a_restored_quicklook_keeps_its_light_curves_where_they_were(
     raster = spectrogram.state.reference_data
     spectrogram.state.slices = (7, *spectrogram.state.slices[1:])
     [marker] = [group for group in opened.data_collection.subset_groups if group.label == MARK]
-    start = raster[raster.id["Time"]][7, 0, 0]
-    qtbot.waitUntil(lambda: getattr(marker.subset_state, "lo", None) == start)
+    qtbot.waitUntil(lambda: marks(opened, raster, 7))
     assert coordinator(opened.data_collection).marker is marker
     assert [group for group in opened.data_collection.subset_groups if group.label == MARK] == [marker]  # no second one
     assert marker.subset_state.att.parent.label in saved

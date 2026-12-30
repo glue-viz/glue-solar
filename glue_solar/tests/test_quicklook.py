@@ -2072,9 +2072,9 @@ def markers(app):
 def marks(app, data, index):
     """Whether ``app``'s one `MARK` selects the exposure of ``data`` at ``index`` along its first axis."""
     view = (index, *[0] * (data.ndim - 1))
-    start = data[data.id["Time"]][view]
-    end = start + np.timedelta64(int(data[data.id["Exposure time"]][view] * 1e9), "ns")
-    return [(group.subset_state.lo, group.subset_state.hi) for group in markers(app)] == [(start, end)]
+    middle = data[data.id["Time"]][view]
+    half = np.timedelta64(int(data[data.id["Exposure time"]][view] * 1e9) // 2, "ns")
+    return [(group.subset_state.lo, group.subset_state.hi) for group in markers(app)] == [(middle - half, middle + half)]
 
 
 def test_the_master_exposure_shows_on_a_datetime_scatter_plot(bare_app, qtbot, irispy_test_files):
