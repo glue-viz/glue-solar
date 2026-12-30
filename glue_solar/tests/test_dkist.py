@@ -408,8 +408,11 @@ def test_the_time_menu_does_not_step_a_dkist_cube_s_stokes_parameters(qtbot, mon
     with pytest.warns(UserWarning, match="VBI AJQWW: 0 of 27 files"):
         tile = load_data(str(asdf_alone(tmp_path, "large_vbi")))[4]
     app.data_collection.extend([visp, tile])
-    stepped = {data: "Step on\tF" in offered(app.new_data_viewer(ImageViewer, data=data)) for data in (visp, tile)}
-    assert stepped == {visp: False, tile: True}  # its first axis, the Stokes parameters, and a tile's frames
+    stepped = {}
+    for data in (visp, tile):
+        entries = offered(app.new_data_viewer(ImageViewer, data=data))
+        stepped[data] = [text in entries for text in ("Step on\tF", "Loop…")]
+    assert stepped == {visp: [False, False], tile: [True, True]}  # its first axis, the Stokes parameters, and a tile's frames
 
 
 @small_visp_dated_2044

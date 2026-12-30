@@ -2275,6 +2275,16 @@ def _first_slider(viewer):
     return sliders[axis] if axis < len(sliders) else None
 
 
+def _time_slider(viewer):
+    """
+    The viewer's `_first_slider`, or None where it is not of time, as a DKIST dataset's without its pair may be of its
+    Stokes parameters, which the menu Time is not for.
+    """
+    data = viewer.state.reference_data
+    timeless = isinstance(data, DKISTData) and (describe.time_axis(data) or 0) not in _time_axes(data)
+    return None if timeless else _first_slider(viewer)
+
+
 class _PlayEntry(_CoordinateEntry):
     """A key of `KEYS` as an entry, for the observation's time master, or without one the viewer's `_first_slider`."""
 
@@ -2288,10 +2298,7 @@ class _PlayEntry(_CoordinateEntry):
         return self.menu.coordinator._master(describe.observation_key(data)) if describe.timed(data) else None
 
     def offered(self):
-        data = self.viewer.state.reference_data
-        # the slider of a DKIST dataset without its pair may be of its Stokes parameters, which the menu Time is not for
-        timeless = isinstance(data, DKISTData) and (describe.time_axis(data) or 0) not in _time_axes(data)
-        return self._master() is not None or (not timeless and _first_slider(self.viewer) is not None)
+        return self._master() is not None or _time_slider(self.viewer) is not None
 
     def run(self, coordinator):
         KEYS[self.key](self.viewer.session)
@@ -2398,7 +2405,7 @@ class _LoopEntry(_CoordinateEntry):
     tool_tip = "Make the frame, exposure, step or scan slider's playback loop over a range"
 
     def offered(self):
-        return _first_slider(self.viewer) is not None
+        return _time_slider(self.viewer) is not None
 
     @messagebox_on_error("Could not loop")
     def run(self, coordinator):
