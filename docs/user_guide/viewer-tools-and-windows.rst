@@ -30,7 +30,8 @@ Image viewer
      - Esc
    * - Pencil → "Measure"
      - Drag a line: the status bar gives its length in pixels, arcsec and km, in the plane of the sky.
-       Data without ``DSUN_OBS``, such as SST cubes, take Earth's distance from the Sun.
+       Data without ``DSUN_OBS``, such as SST cubes, take Earth's distance from the Sun. On a
+       heliographic map, such as a synoptic one, it gives degrees and km on the Sun's surface.
      - U
    * - Pencil → "Path diagram"
      - Click a path and press Enter for the data along it (see `Path diagrams`_).

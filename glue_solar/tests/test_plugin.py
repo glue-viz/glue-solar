@@ -56,6 +56,7 @@ from irispy.io import read_sji
 from matplotlib.backend_bases import KeyEvent, MouseButton, MouseEvent, key_press_handler
 from matplotlib.backends.backend_qt import NavigationToolbar2QT
 from matplotlib.colors import to_hex, to_rgb
+from matplotlib.lines import Line2D
 from matplotlib.text import Text
 from qtpy.QtCore import QCoreApplication, QEvent, Qt
 from qtpy.QtGui import QCursor, QDesktopServices, QIcon, QKeySequence
@@ -1351,6 +1352,33 @@ def test_sky_length_of_a_map_in_degrees_without_an_observer_distance(app):
     lon, lat = data.coords.pixel_to_world_values(x, y)
     expected = sum(_separation(lon[i : i + 2], lat[i : i + 2], u.deg) for i in (0, 1))
     assert (pixels, arcsec, km) == (pytest.approx(np.hypot(23, 270) + 180), pytest.approx(expected), None)
+
+
+def test_measure_gives_degrees_and_km_on_the_sun_on_a_heliographic_map(app):
+    # as GONG's synoptic maps: 1° of longitude a column, and sines of latitude; 10° of the equator were 26.8 million km,
+    # as seen from the Earth
+    wcs = WCS(naxis=2)
+    wcs.wcs.ctype, wcs.wcs.cunit = ("CRLN-CEA", "CRLT-CEA"), ("deg", "deg")
+    wcs.wcs.crpix, wcs.wcs.crval, wcs.wcs.cdelt = (180.5, 90.5), (180, 0), (-1, np.degrees(2 / 180))
+    data = Data(label="synoptic", field=np.zeros((180, 360)), coords=wcs)
+    data.meta["DATE-OBS"] = "2019-10-04"
+    app.data_collection.append(data)
+    viewer = app.new_data_viewer(ImageViewer, data=data)
+    assert sky_length(viewer, [100, 110], [89.5, 89.5]) == pytest.approx((10, 36000, np.radians(10) * 695700))
+    viewer.toolbar.active_tool = "solar:measure"
+    tool = viewer.toolbar.tools["solar:measure"]
+    mouse(viewer, "button_press_event", 100, 89.5)
+    mouse(viewer, "button_release_event", 110, 89.5)
+    lon, lat = wcs.pixel_to_world_values(*tool._line.get_data())
+    degrees = _separation(lon, lat, u.deg) / 3600
+    assert tool.label.text().endswith(f"px · {degrees:.2f}° · {np.radians(degrees) * 695700:,.0f} km")
+    # along the line drawn, as its path diagram's table: not the short way round the Sun, nor over the pole
+    for y, columns, degrees in ((89.5, 340, 340), (134.5, 120, 120 * np.cos(np.radians(30)))):
+        length = sky_length(viewer, [10, 10 + columns], [y, y])
+        assert length == pytest.approx((columns, degrees * 3600, np.radians(degrees) * 695700), rel=1e-4)
+    bar, label = Line2D([], []), Text()  # as 'Save frames or movie…' draws on a cube of such maps
+    tools._place_scale_bar(viewer, bar, label)
+    assert (label.get_text(), np.ptp(bar.get_xdata())) == ("50°", pytest.approx(50))
 
 
 def test_sky_length_on_a_raster_map(app, irispy_test_files):

@@ -73,6 +73,7 @@ from mpl_scatter_density.base_image_artist import BaseImageArtist
 from qtpy import QtCore, QtWidgets
 
 import astropy.units as u
+from astropy.constants import R_sun
 from astropy.coordinates import Angle, SkyCoord, angular_separation
 from astropy.table import Column, Table, hstack
 from astropy.time import Time
@@ -1262,11 +1263,19 @@ class DKISTFootprintsTool(Tool, HubListener):
         viewer.figure.canvas.draw_idle()
 
 
+def _heliographic(data):
+    """Whether the longitude and latitude of ``data`` are angles at the Sun's center, as a synoptic map's."""
+    return any("heliographic" in str(kind) for kind in getattr(data.coords, "world_axis_physical_types", None) or ())
+
+
 def _observer_distance(data):
     """
     The observer's distance from the Sun of ``data``, in m: its ``DSUN_OBS``, else Earth's at its ``DATE-OBS``, as
-    SSTRED files have no ``DSUN_OBS``, or ``STARTOBS``, the only time IRIS analyses' maps keep; None without any.
+    SSTRED files have no ``DSUN_OBS``, or ``STARTOBS``, the only time IRIS analyses' maps keep; None without any. That of
+    heliographic angles, seen from the Sun's center, is its radius.
     """
+    if _heliographic(data):
+        return R_sun.to_value(u.m)
     meta = data.meta
     if distance := meta.get("DSUN_OBS"):
         return distance
@@ -1277,14 +1286,16 @@ def _observer_distance(data):
 def sky_length(viewer, x, y):
     """
     The length of the line through ``x``, ``y`` on the viewer's axes as ``(pixels, arcsec, km)``: great-circle arcsec,
-    and km at `_observer_distance` in the plane of the sky, without foreshortening (#147); None off the sky
-    (`_sky_coords`).
+    and km at `_observer_distance`, in the plane of the sky, without foreshortening (#147), or on the Sun's surface on a
+    heliographic map, along the line as drawn; None off the sky (`_sky_coords`).
     """
     x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
     pixels = float(np.hypot(np.diff(x), np.diff(y)).sum())
     angles = _sky_coords(viewer)
     if angles is None:
         return pixels, None, None
+    if _heliographic(viewer.state.reference_data):  # else the short way round the Sun from one point to the next
+        x, y = (np.linspace(each[:-1], each[1:], 361).ravel("F") for each in (x, y))
     world = angles[0].transform.transform(np.column_stack([x, y]))
     lon, lat = (u.Quantity(world[:, coord.coord_index], coord.coord_unit) for coord in angles)
     arcsec = angular_separation(lon[:-1], lat[:-1], lon[1:], lat[1:]).sum().to_value(u.arcsec)
@@ -1360,7 +1371,8 @@ class MeasureTool(ToolbarModeBase):
         if arcsec is None:
             text += " (no sky length here)"
         else:
-            text += f" · {_world_text(arcsec * u.arcsec)}" + ("" if km is None else f" · {km:,.0f} km")
+            angle = f"{arcsec / 3600:.2f}°" if _heliographic(self.viewer.state.reference_data) else _world_text(arcsec * u.arcsec)
+            text += f" · {angle}" + ("" if km is None else f" · {km:,.0f} km")
         self.label.setText(text)
         self.viewer.figure.canvas.draw_idle()
 
@@ -2312,7 +2324,7 @@ _SEQUENCE_FILTERS = {".png": "PNG frames (*.png)", ".mp4": "MP4 movie (*.mp4)", 
 _MOVIE_FPS = 10
 _SAVING = {}  # the viewer whose frames `SaveSequenceTool` is drawing, one at a time: what ends it
 _WRITING = Lock()  # held to write a movie: in turn, so that of two saved under one name the later stays
-# The lengths a scale bar takes, in arcsec
+# The lengths a scale bar takes, in arcsec, or in degrees on a heliographic map
 _SCALE_BARS = (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000)
 
 
@@ -2355,7 +2367,8 @@ def _place_scale_bar(viewer, line, label):
     state, axes = viewer.state, viewer.axes
     nx, ny = (state.reference_data.shape[att.axis] - 1 for att in (state.x_att, state.y_att))
     y = np.clip((state.y_min + state.y_max) / 2, 0, ny)
-    per_pixel = (sky_length(viewer, [0, nx], [y, y])[1] or 0) / max(nx, 1)
+    unit, sign = (3600, "°") if _heliographic(state.reference_data) else (1, '"')
+    per_pixel = (sky_length(viewer, [0, nx], [y, y])[1] or 0) / unit / max(nx, 1)
     (x0, _), (x1, _) = (axes.transAxes + axes.transData.inverted()).transform([(0.7, 0), (0.95, 0)])
     length = max((n for n in _SCALE_BARS if n <= abs(x1 - x0) * per_pixel), default=None)
     line.set_visible(length is not None)
@@ -2364,7 +2377,7 @@ def _place_scale_bar(viewer, line, label):
         x0 = x1 - np.sign(x1 - x0) * length / per_pixel
         line.set_data([x0, x1], [0.05, 0.05])
         label.set_position(((x0 + x1) / 2, 0.065))
-        label.set_text(f'{length}"')
+        label.set_text(f"{length}{sign}")
 
 
 class _ScriptTool(PythonExportTool):
