@@ -3310,6 +3310,59 @@ def test_a_region_on_a_map_with_its_axes_swapped(bare_app, monkeypatch, irispy_t
     check_outline(monkeypatch, raster, sji, region, pixels)
 
 
+def test_a_slit_jaw_region_s_spectrum_places_it_once(bare_app, monkeypatch, irispy_test_files):
+    # glue computes a long stack's spectrum by chunks of wavelengths: placing the region for each took it 16 s
+    raster, sji = sit_and_stare(irispy_test_files)
+    viewers = quicklook(bare_app, [raster, sji])
+    region = draw_region(bare_app, viewers["sji"][0], RectangularROI(10.2, 25.6, 8.3, 30.7))
+    placed = []
+    monkeypatch.setattr(region.world, "to_mask", lambda data, view=None: placed.append(view) or real(data, view))
+    real = type(region.world).to_mask.__get__(region.world)
+    value = raster.main_components[0]
+    expected = np.nansum(np.where(region.copy().to_mask(raster), raster[value], np.nan), axis=(0, 1))
+    assert expected.any()
+    placed.clear()
+    spectrum = raster.compute_statistic("sum", value, region, axis=(0, 1), n_chunk_max=raster.size // 5)
+    np.testing.assert_allclose(np.nan_to_num(spectrum), expected, rtol=1e-5)
+    assert len(placed) == 1
+    # and again once its pointing is shifted, or its link is gone, or another
+    before = raster.get_mask(region)
+    raster.coords.pointing_offset = (3.0, 0.0)
+    assert (raster.get_mask(region) != before).any()
+    raster.coords.pointing_offset = (0.0, 0.0)
+    np.testing.assert_array_equal(raster.get_mask(region), before)
+    collection = bare_app.data_collection
+    collection.remove_link(list(collection.external_links))
+    with pytest.raises(IncompatibleAttribute):
+        raster.get_mask(region)
+    lon, lat = (cid for name in ("Longitude", "Latitude") for cid in raster.world_component_ids if name in cid.label)
+    raster.add_component_link(lat + 5, "north")
+    collection.add_link([LinkSame(a, b) for a, b in zip((lon, raster.id["north"]), region.world.attributes)])
+    moved = raster.get_mask(region)
+    assert (moved != before).any()
+    np.testing.assert_array_equal(moved, raster.get_mask(region.copy()))
+
+
+def test_a_slit_jaw_region_s_spectra_of_two_windows_place_it_once_each(bare_app, monkeypatch, irispy_test_files):
+    # their workers ask in turn: with one plane remembered, three windows' spectra placed the region 30 times
+    raster, sji = sit_and_stare(irispy_test_files)
+    other, _ = sit_and_stare(irispy_test_files)
+    other.coords.pointing_offset = (3.0, 0.0)
+    viewers = quicklook(bare_app, [raster, sji])
+    bare_app.data_collection.append(other)
+    keep_hpc_linked(bare_app.data_collection)
+    region = draw_region(bare_app, viewers["sji"][0], RectangularROI(10.2, 25.6, 8.3, 30.7)).copy()
+    expected = [data.get_mask(region.copy()) for data in (raster, other)]
+    assert (expected[0] != expected[1]).any()
+    placed = []
+    monkeypatch.setattr(region.world, "to_mask", lambda data, view=None: placed.append(data) or real(data, view))
+    real = type(region.world).to_mask.__get__(region.world)
+    for _ in range(3):
+        for data, mask in zip((raster, other), expected):
+            np.testing.assert_array_equal(data.get_mask(region), mask)
+    assert placed == [raster, other]
+
+
 def test_a_region_over_missing_exposures_is_outlined_by_the_others():
     """
     irispy's data_gap 3620104038 r00049, whose steps 7 to 15 have no pointing: a NaN corner would select nothing. The
@@ -3458,7 +3511,7 @@ def test_a_slit_jaw_region_is_a_new_subset(bare_app, monkeypatch, tmp_path, iris
     assert expected.sum() >= 20 * raster.shape[2]
     placed, contains = [], PolygonalROI.contains
     monkeypatch.setattr(PolygonalROI, "contains", lambda self, x, y: placed.append(np.size(x)) or contains(self, x, y))
-    np.testing.assert_array_equal(raster.get_mask(region.subset_state), expected)
+    np.testing.assert_array_equal(raster.get_mask(region.subset_state.copy()), expected)  # the viewers' is placed
     assert placed == [raster.shape[0] * raster.shape[1]]
     # a Pixel click on the slit-jaw image still moves the point to the raster there, and leaves the region
     drawn = region.subset_state

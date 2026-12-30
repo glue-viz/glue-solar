@@ -1379,6 +1379,7 @@ class _RasterRoiSubsetState(RoiSubsetState):
     def __init__(self, xatt, yatt, roi, world):
         super().__init__(xatt, yatt, roi)
         self.world = world
+        self._planes = {}  # by dataset, the last plane placed on it (`to_mask`), after what it was placed by
 
     def to_mask(self, data, view=None):
         if any(is_equivalent_cid(data, self.xatt, cid) for cid in data.pixel_component_ids):
@@ -1391,9 +1392,17 @@ class _RasterRoiSubsetState(RoiSubsetState):
         # as glue does for a region of pixels, place one plane along the axes on which longitude and latitude do not
         # depend, such as a raster's wavelength, and spread it along them: a spectrum over every pixel takes seconds
         flat = ~data.coords.axis_correlation_matrix[angles].any(axis=0)[::-1]
-        ranges = [range(*s.indices(n)) for s, n in zip(view, data.shape)]
-        plane = tuple(slice(r.start, r.start + 1) if f else s for f, r, s in zip(flat, ranges, view))
-        return np.broadcast_to(self.world.to_mask(data, plane), [len(r) for r in ranges])
+        if not flat.any():
+            return self.world.to_mask(data, view)
+        plane = tuple(slice(0, 1) if f else s for f, s in zip(flat, view))
+        # remembered, as glue asks for the same plane for each of a spectrum's chunks of wavelengths, 30 of a long stack,
+        # while the angles at its corners stay: a pointing shifted or a link edited moves them, a link gone raises here
+        corners = tuple(slice(0, 1) if f else slice(None, None, max(n - 1, 1)) for f, n in zip(flat, data.shape))
+        key = str((plane, [np.asarray(data[angle, corners]).tolist() for angle in self.world.attributes]))
+        placed = self._planes.get(data.uuid)
+        if placed is None or placed[0] != key:
+            placed = self._planes[data.uuid] = key, self.world.to_mask(data, plane)
+        return np.broadcast_to(placed[1], [len(range(*s.indices(n))) for s, n in zip(view, data.shape)])
 
     def copy(self):  # glue applies a copy
         return _RasterRoiSubsetState(self.xatt, self.yatt, self.roi, self.world)
