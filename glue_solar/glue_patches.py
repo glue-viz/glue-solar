@@ -220,8 +220,11 @@ def export_fits(filename, data, components=None, data_header=None, extensions=()
     """
     glue-core's "FITS (1 component/HDU)" exporter, writing each component a section at a time, as astropy writes dask
     to a file, so that a lazy window is never in memory whole (a subset's mask is): glue-core masks a subset in
-    place, which a dask array refuses; a subset's unsigned components, such as the mask, go unmasked (#96). Also for
-    `glue_solar.sources.iris.export_iris_fits`, with ``data_header`` for the WCS header and ``extensions`` appended.
+    place, which a dask array refuses. A subset's unsigned components, which glue-core leaves whole, are blanked as
+    floats, but for those of 8 bits, such as the mask, and of 64, as a float would round them: its ``SUBSET`` image, 1
+    inside it, says where each holds (#96).
+    Also for `glue_solar.sources.iris.export_iris_fits`, with ``data_header`` for the WCS header and ``extensions``
+    appended.
     """
     mask = None
     if isinstance(data, Subset):
@@ -234,12 +237,16 @@ def export_fits(filename, data, components=None, data_header=None, extensions=()
         if (components is not None and cid not in components) or data.get_kind(cid) != "numerical":
             continue
         sections = _Sections(data, cid)
-        if sections.dtype.kind == "u" and sections.dtype.itemsize > 1:  # astropy writes these from NumPy only
+        unsigned = sections.dtype.kind == "u" and sections.dtype.itemsize > 1
+        whole = unsigned and (mask is None or sections.dtype.itemsize == 8)
+        if whole:  # astropy writes these from NumPy only
             values = np.asarray(data[cid])
         else:
             values = da.from_array(sections, name=False, meta=np.empty((0,) * data.ndim, sections.dtype))
         blank = None
         if mask is not None:
+            if unsigned and not whole:
+                values = values.astype(np.result_type(values.dtype, np.float32))
             if values.dtype.kind == "f":
                 values = da.where(mask, values, values.dtype.type(np.nan))
             elif values.dtype.kind == "i":
@@ -253,6 +260,8 @@ def export_fits(filename, data, components=None, data_header=None, extensions=()
         if blank is not None:
             header["BLANK"] = blank
         hdus.append(fits.ImageHDU(values, name=cid.label, header=header))
+    if mask is not None:
+        hdus.append(fits.ImageHDU(mask.astype(np.uint8), name="SUBSET", header=data_header.copy()))
     for hdu in extensions:
         hdus.append(hdu)
     with dask.config.set(scheduler="synchronous"):  # glue's reads on this thread, one section in memory at a time

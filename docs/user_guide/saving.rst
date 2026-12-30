@@ -104,6 +104,10 @@ right-click menu, then the file type:
 - **"ECSV (with Time)"**, for 1-D data such as the light curves at the point: a column per
   attribute, with its unit, and times in UTC.
 
+A subset's FITS file holds NaN, or the header's ``BLANK``, outside it, and a ``SUBSET`` image, 1 inside
+it. An attribute of unsigned 8-bit integers, such as ``<window> mask``, or 64-bit ones is written whole:
+the ``SUBSET`` image says where the subset is.
+
 Both hold the observation's ``OBSID`` and ``STARTOBS``. Raster windows and slit-jaw images export
 with glue's own types, without their IRIS coordinates. astropy reads the files back; for positions in
 the helioprojective frame, import sunpy too::

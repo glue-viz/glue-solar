@@ -769,7 +769,8 @@ def test_subset_exports_of_lazy_data(tmp_path, int16_raster):
     values = np.full(oracle.shape, np.nan, np.float32)
     values[2, 5] = oracle[2, 5]
     np.testing.assert_array_equal(fits.getdata(tmp_path / "point.fits", lazy_result.main_components[0].label), values)
-    # and its mask, unsigned, whole
+    # and its mask, of 8 bits, whole, beside an image of the subset
+    np.testing.assert_array_equal(fits.getdata(tmp_path / "point.fits", "SUBSET"), point.to_mask())
     mask = fits.getdata(tmp_path / "point.fits", lazy_result.derived_components[0].label)
     assert mask.dtype == np.uint8
     np.testing.assert_array_equal(mask, np.isnan(oracle))
@@ -797,11 +798,25 @@ def test_a_lazy_window_exports_a_section_at_a_time_as_glue_exports_it(monkeypatc
     assert (tmp_path / "sections.fits").read_bytes() == (tmp_path / "glue.fits").read_bytes()
 
 
-def test_a_subset_export_gives_each_integer_component_its_own_blank(tmp_path):
+def test_a_subset_export_blanks_each_integer_component_and_marks_the_subset(tmp_path):
     from glue_solar import glue_patches
 
     data = Data(a=np.arange(6, dtype=np.int16).reshape(2, 3), b=np.arange(6, dtype=np.int32).reshape(2, 3), label="d")
     data.add_component(np.ones((2, 3)), "c")
+    for name, dtype in (("d", np.uint16), ("e", np.uint32), ("f", np.uint8)):  # whole outside the subset, all three
+        data.add_component(np.arange(6, dtype=dtype).reshape(2, 3), name)
+    identifiers = 2**63 + np.arange(6, dtype=np.uint64).reshape(2, 3)
+    data.add_component(identifiers, "g")
     glue_patches.export_fits(str(tmp_path / "subset.fits"), data.new_subset(data.id["a"] > 2))
     with fits.open(tmp_path / "subset.fits") as hdus:
-        assert [hdu.header.get("BLANK") for hdu in hdus] == [-32768, -(2**31), None]  # a, b and c
+        assert [hdu.header.get("BLANK") for hdu in hdus][:3] == [-32768, -(2**31), None]  # a, b and c
+        for name, kind in (("D", "f4"), ("E", "f8")):
+            assert hdus[name].data.dtype.str[1:] == kind
+            np.testing.assert_array_equal(hdus[name].data, [[np.nan] * 3, [3, 4, 5]])
+        np.testing.assert_array_equal(hdus["F"].data, data["f"])  # 8 bits hold no blank to spare
+        np.testing.assert_array_equal(hdus["G"].data, identifiers)  # nor does a float hold 64
+        np.testing.assert_array_equal(hdus["SUBSET"].data, [[0] * 3, [1] * 3])
+    glue_patches.export_fits(str(tmp_path / "data.fits"), data)
+    with fits.open(tmp_path / "data.fits") as hdus:
+        assert [hdu.name for hdu in hdus] == list("ABCDEFG")
+        assert hdus["D"].data.dtype == np.uint16
