@@ -129,6 +129,7 @@ def test_the_line_moments_of_a_stack_give_irispys_map_of_each_scan(app, monkeypa
     np.testing.assert_array_equal(result["ratio"], ratio)
     np.testing.assert_array_equal(result["log n_e"], log_ne)
     assert np.isfinite(log_ne).any()
+    assert run(app, lines).label == f"{result.label}_01"
 
 
 def test_a_synthetic_ratio_gives_irispys_quantity(app, monkeypatch, tmp_path):

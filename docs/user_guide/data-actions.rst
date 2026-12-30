@@ -5,8 +5,8 @@ Data actions
 ============
 
 These actions are in a dataset's right-click menu in the data collection. Regridding, rebinning,
-north up and dust removal add a new dataset, linked as the original is; only north up opens a
-viewer, so drag the others onto one.
+north up and dust removal add a new dataset, linked as the original is, named ``…_01`` and on where
+another has its name; only north up opens a viewer, so drag the others onto one.
 
 .. _glue_solar_users_guide_iris_regrid:
 

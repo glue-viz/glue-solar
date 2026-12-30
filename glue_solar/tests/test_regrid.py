@@ -333,6 +333,8 @@ def test_north_up_shows_a_rolled_slit_jaw_image_north_up(app, tmp_path):
     corners = np.meshgrid([-0.5, nx - 0.5], [-0.5, ny - 0.5], np.arange(nt))
     x, y, t = grid.coords.world_to_pixel_values(*sji.coords.pixel_to_world_values(*corners))
     assert np.all((x >= -0.5) & (x <= grid.shape[2] - 0.5) & (y >= -0.5) & (y <= grid.shape[1] - 0.5))
+    north_up_iris(sji, collection)
+    assert collection[-1].label == f"{grid.label}_01"
     np.testing.assert_allclose(t, corners[2], atol=1e-9)
     cid = sji.main_components[0]
     for frame in range(nt):

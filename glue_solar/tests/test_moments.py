@@ -134,12 +134,15 @@ def test_the_typed_velocity_range_and_cancel(app, qtbot, monkeypatch, scan_path)
     maps = run(app, qtbot, raster)
     assert (maps.meta["moments_center"], maps.meta["moments_velocity_range"]) == (1402.77, (-40, 200))
     np.testing.assert_array_equal(np.isnan(maps["intensity"]), missing(raster, *ends(1402.77, -40, 200)))
+    answer(monkeypatch, "1402.77", velocities=(-40, 100))  # again, for other velocities: another name
+    again = run(app, qtbot, raster)
+    assert [data.label for data in (maps, again)] == [f"{raster.label} moments 1402.77{end}" for end in ("", "_01")]
     tree = app._layer_widget
     tree.ui.layerTree.set_selected_layers([raster])  # glue selects the dataset added
     answer(monkeypatch, "1402.77", accept=False)
     tree._actions[ACTION].trigger()
     assert not iris._RUNNING  # no thread started
-    assert len(collection) == 2
+    assert len(collection) == 3
 
 
 def test_a_wrong_value_is_said_over_the_dialog_which_stays_open_as_typed(app, monkeypatch, scan_path):

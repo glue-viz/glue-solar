@@ -34,9 +34,12 @@ SJI_1400 = "iris_l2_20130902_163935_4000255147_SJI_1400_t000.fits"
 POSITION = ["time", "coordinate.Tx", "coordinate.Ty", "intensity"]
 
 
-def run(app, qtbot, data, count):
-    """Trigger the action on ``data``; returns the two datasets it adds, the status bar then saying ``count`` bursts."""
-    status, said = f"Detecting UV bursts in {data.label}…", f"{data.label} bursts: {count} bursts"
+def run(app, qtbot, data, count, repeat=""):
+    """
+    Trigger the action on ``data``; returns the two datasets it adds, the status bar then saying ``count`` bursts, of
+    the ``repeat``, as '_01', of a run before.
+    """
+    status, said = f"Detecting UV bursts in {data.label}…", f"{data.label} bursts{repeat}: {count} bursts"
     return run_action(app, qtbot, data, ACTION, status, said, added=2)
 
 
@@ -88,7 +91,7 @@ def test_a_raster_window_gives_irispys_labels_and_events_linked_and_the_labels_i
     assert link_hpc(collection) == []
     # the typed velocities and the median test off
     answer(monkeypatch, threshold="80", velocity_range=30.0, median_factor=0.0)
-    labels, table = run(app, qtbot, raster, 6)
+    labels, table = run(app, qtbot, raster, 6, "_01")
     assert (labels.meta["bursts_velocity_range"], labels.meta["bursts_median_factor"]) == (30.0, None)
     speeds = [-30, 30] * u.km / u.s
     direct, events = find_si_iv_bursts(
@@ -103,7 +106,7 @@ def test_a_raster_window_gives_irispys_labels_and_events_linked_and_the_labels_i
     raster.coords.pointing_offset = (0.0, 0.0)
     # irispy's threshold, left blank, which finds none here
     answer(monkeypatch)
-    labels, table = run(app, qtbot, raster, 0)
+    labels, table = run(app, qtbot, raster, 0, "_02")
     direct, events = find_si_iv_bursts(cube)
     assert_irispys(labels, table, direct, events)
     assert labels.meta["bursts_threshold"] == events.meta["threshold"].value
@@ -236,7 +239,7 @@ def test_a_slit_jaw_image_gives_irispys_labels_and_events_on_its_coordinates(
     assert set(labels.world_component_ids[1:]) <= linked
     # the typed threshold and fewest pixels
     answer(monkeypatch, sigma_factor=12.5, min_pixels=1)
-    labels, table = run(app, qtbot, sji, 20)
+    labels, table = run(app, qtbot, sji, 20, "_01")
     cube = read_sji(path)
     assert_irispys(labels, table, *find_bright_image_events(cube, sigma_factor=12.5, min_pixels=1))
     # a dust-removed one, whose meta is no longer irispy's

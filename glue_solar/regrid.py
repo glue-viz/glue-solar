@@ -10,6 +10,7 @@ import math
 import numpy as np
 from glue.core import Data
 from glue.core.link_helpers import LinkSame
+from glue.core.util import disambiguate
 from glue.utils import unbroadcast
 from glue_qt.utils.decorators import messagebox_on_error
 from glue_qt.viewers.image import ImageViewer
@@ -179,7 +180,9 @@ def regrid_on_time(data):
 @messagebox_on_error("Could not regrid on time")
 def regrid_iris(data, data_collection):
     """Add ``data`` regridded on time (`regrid_on_time`), its helioprojective coordinates linked."""
-    data_collection.append(regrid_on_time(data))
+    regridded = regrid_on_time(data)
+    regridded.label = disambiguate(regridded.label, [other.label for other in data_collection])  # as `analysis._add`
+    data_collection.append(regridded)
     keep_hpc_linked(data_collection)
 
 
@@ -265,6 +268,7 @@ def north_up(data):
 def north_up_iris(data, data_collection):
     """Add the `north_up` grid of ``data``, linked to it, and open an Image viewer of the grid showing ``data``."""
     grid = north_up(data)
+    grid.label = disambiguate(grid.label, [other.label for other in data_collection])  # as `analysis._add`
     data_collection.append(grid)
     keep_hpc_linked(data_collection, others=[data])
     # glue places each frame with its own pointing at its time; the frames save it inverting data's at each step

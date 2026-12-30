@@ -6,11 +6,12 @@ Analyses
 
 Each analysis is in the right-click menu of a dataset in the data collection, but for the line fit
 maps, which start on a Profile viewer's "Fit" tab. It runs in the background while glue's status bar
-says so. Its result is a new dataset, linked with the other IRIS data, which opens in an Image viewer
-in the current tab, with the quicklook's point. A stack's result has a scan slider, each scan's as
-that scan alone gives it. The result's ``meta`` holds the observation's ``OBSID`` and ``STARTOBS``
-and the settings used. To save a map of one scan with its coordinates, see :ref:`Exporting derived
-data <glue_solar_users_guide_exporting_derived_data>`.
+says so. Its result is a new dataset, linked with the other IRIS data, which opens in an Image
+viewer in the current tab, with the quicklook's point. A stack's result has a scan slider, each
+scan's as that scan alone gives it. The result's ``meta`` holds the observation's ``OBSID`` and
+``STARTOBS`` and the settings used, which tell a repeated analysis's results apart, named ``…_01``
+and on. To save a map of one scan with its coordinates, see :ref:`Exporting derived data
+<glue_solar_users_guide_exporting_derived_data>`.
 
 Should an analysis refuse its data, glue says why and adds nothing. A setting it refuses is said over
 its dialog, which stays open with everything typed.

@@ -435,7 +435,8 @@ def test_copies_of_data_linked_on_request_are_linked_as_it_is(app, qtbot, monkey
         tree.ui.layerTree.set_selected_layers([data])
         tree._actions["IRIS: regrid on time"].trigger()
     copies = collection[4:]
-    assert [data.label.removeprefix(sot.label) for data in copies] == [" rebinned 1x2x2", " regridded"] * 2
+    ends = [" rebinned 1x2x2", " regridded", " rebinned 1x2x2_01", " regridded_01"]  # sot and other share their label
+    assert [data.label.removeprefix(sot.label) for data in copies] == ends
     assert linked_data(collection) == {*sns, sot, *copies[:2]}
 
 

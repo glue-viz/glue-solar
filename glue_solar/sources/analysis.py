@@ -12,6 +12,7 @@ from functools import partial
 import numpy as np
 from glue.core.data import Data
 from glue.core.link_helpers import LinkSame
+from glue.core.util import disambiguate
 from glue_qt.utils.decorators import messagebox_on_error
 from glue_qt.utils.threading import Worker
 from glue_qt.viewers.image import ImageViewer
@@ -242,6 +243,8 @@ def _add(data_collection, said, add, to_view, result):
     if result is None:  # a run canceled
         return
     if add is None:
+        for data in result if isinstance(result, list) else [result]:  # each run of an analysis its own name
+            data.label = disambiguate(data.label, [other.label for other in data_collection])
         data_collection.append(result)  # a list too
         keep_hpc_linked(data_collection)
     else:
