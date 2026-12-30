@@ -69,8 +69,9 @@ A rolled observation (``SAT_ROT``) shows solar north at its roll angle. "IRIS: n
 image, AIA cutout or SOT cube, adds ``<label> north up``, a grid with latitude up, fixed on the sky.
 It opens an Image viewer of the image on that grid. Each frame is drawn on the grid from its nearest
 sample. The image moves across the grid as IRIS follows the solar rotation. The time sync and the
-point leave the viewer alone. "Per-frame limits" and "Color bar" act on the hidden grid: set the
-image's limits in its layer's options. "IRIS: shift pointing…" shifts the image, not the grid.
+point leave the viewer alone, and a click on it does not move a quicklook's panels: click the place on
+the image's own panel. "Per-frame limits" and "Color bar" act on the hidden grid: set the image's
+limits in its layer's options. "IRIS: shift pointing…" shifts the image, not the grid.
 
 .. _glue_solar_users_guide_iris_calibration:
 
