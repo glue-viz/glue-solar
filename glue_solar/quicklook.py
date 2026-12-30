@@ -8,6 +8,7 @@ from contextlib import contextmanager, suppress
 from functools import partial
 from itertools import count, groupby, pairwise
 from typing import NamedTuple
+from weakref import WeakKeyDictionary
 
 import numpy as np
 from echo import delay_callback
@@ -64,7 +65,7 @@ import astropy.units as u
 
 from glue_solar import describe
 from glue_solar.describe import nearest, observation_key, sji_to_raster
-from glue_solar.glue_patches import busy, stop_playing
+from glue_solar.glue_patches import COLLECT, busy, stop_playing
 from glue_solar.lines import ClockTicks
 from glue_solar.sources.dkist import (
     DKISTData,
@@ -155,7 +156,9 @@ class Coordinator(HubListener):
         self.group = None
         self.masters = {}  # observation key -> the dataset chosen as its time master
         self._master_times = {}  # observation key -> (master, its time, timing step) at the last sync
-        self._steps = {}  # raster -> its timing step when the point last was on it
+        # raster -> its timing step when the point last was on it; weakly, as a removed raster's lines (`_SpectralLines`)
+        # may set it once more
+        self._steps = WeakKeyDictionary()
         self._listeners = []  # called with (observation key, master time, exposure) after each sync
         self._watchers = []  # called with each viewer registered (`watch_viewers`)
         self._pairs = {}  # (master, follower, raster step) -> nearest() of every master time
@@ -220,10 +223,15 @@ class Coordinator(HubListener):
         for group in self._owners:
             if names(group.subset_state):
                 group.subset_state = SubsetState()
-        if self.marker in self.data_collection.subset_groups and names(self.marker.subset_state):
+        # or glue-qt's window was told first, and emptied it (`~glue_solar.glue_patches.data_collection_change`)
+        if self.marker in self.data_collection.subset_groups and (
+            names(self.marker.subset_state) or not self.marker.subset_state.attributes
+        ):
             self.data_collection.remove_subset_group(self.marker)
             self.marker = None  # made again (`_mark`) for a light curve left
-        if names(self._kept) or names(self._outside):
+        if deleted := self.group not in self.data_collection.subset_groups:  # which keeps its subset of the dataset
+            self.group = None
+        if deleted or names(self._kept) or names(self._outside):
             self._kept, self._outside = (None, None, None, None), (None, None)
         self._placed = self._footprint = self._field = self._tiles = (None, None)
         shown = self.overlays | self.fields
@@ -574,7 +582,7 @@ class Coordinator(HubListener):
 
     def _subset_deleted(self, message):
         group = getattr(message.subset, "group", None)
-        self._before.pop(group, None)  # not to hold a deleted group; glue-qt 0.4.2's style editors still keep a cut's
+        self._before.pop(group, None)  # not to hold a deleted group
         if group not in self.data_collection.subset_groups:  # deleted, not a removed dataset's subset freed
             self._owners.pop(group, None)  # its panels follow the next point
         if group is self.group:
@@ -2382,8 +2390,9 @@ def _fill(app, tab, datasets, window=None, main=None, group=None, shown=()):
 
 class _TabWatch(QObject, HubListener):
     """
-    A quicklook's ``tab``, which keeps this: its point and its cuts go as it closes, and it closes once its datasets are
-    all removed, unless a viewer is left in it; until then a removed dataset's rows of its Panels list turn gray.
+    A quicklook's ``tab``, which keeps this: once its datasets are all removed it closes, and the quicklook ends (`_end`),
+    also in a tab that stays for a viewer left in it, or it would keep the datasets; until then a removed dataset's rows
+    of its Panels list turn gray.
     """
 
     def __init__(self, app, tab):
@@ -2397,29 +2406,38 @@ class _TabWatch(QObject, HubListener):
 
     def _left(self):
         app, index = self.app, self.app.tab_widget.indexOf(self.tab)
-        if index < 0:  # closed since
+        if index < 0 or not hasattr(self.tab, "_solar_quicklook"):  # gone since
             return
-        for panels in self.tab.findChildren(_Panels):
-            panels.apply()
-        loaded = any(data in app.data_collection for data in self.tab._solar_quicklook.datasets)
-        if not loaded and all(viewer._closed for viewer in app.viewers[index]):
+        if any(data in app.data_collection for data in self.tab._solar_quicklook.datasets):
+            for panels in self.tab.findChildren(_Panels):
+                panels.apply()
+        elif all(viewer._closed for viewer in app.viewers[index]):
             if app.tab_count == 1:
                 app.new_tab()  # as glue closes no last tab
             app.close_tab(index, warn=False)
+        else:
+            self._end()
 
     def eventFilter(self, tab, event):
-        if event.type() == QEvent.Type.Close:  # by glue's ``close_tab``: Qt frees the tab, its ``destroyed``, only later
-            collection, mode = self.app.data_collection, self.app.session.edit_subset_mode
-            collection.hub.unsubscribe_all(self)
-            point, edit = tab._solar_quicklook.group, mode.edit_subset or []
-            cuts = {group: vars(group).get("_solar_cut") for group in collection.subset_groups}
-            gone = [group for group, cut in cuts.items() if group is point or cut is not None and cut.point is point]
-            for group in gone:
-                collection.remove_subset_group(group)
-            # with no dataset left, glue does not tell its data list of a group removed
-            self.app._layer_widget.ui.layerTree.model().invalidate()
-            mode.edit_subset = [group for group in edit if group not in gone]  # which that empties
+        # by glue's ``close_tab``: Qt frees the tab, its ``destroyed``, only later
+        if event.type() == QEvent.Type.Close and hasattr(tab, "_solar_quicklook"):
+            self._end()
         return False
+
+    def _end(self):
+        """Take the quicklook off its tab: its windows, its lines and its record, and its point and its cuts."""
+        collection, mode = self.app.data_collection, self.app.session.edit_subset_mode
+        collection.hub.unsubscribe_all(self)
+        point, edit = self.tab._solar_quicklook.group, mode.edit_subset or []
+        _clear(self.tab)
+        del self.tab._solar_quicklook
+        cuts = {group: vars(group).get("_solar_cut") for group in collection.subset_groups}
+        gone = [group for group, cut in cuts.items() if group is point or cut is not None and cut.point is point]
+        for group in gone:
+            collection.remove_subset_group(group)
+        # with no dataset left, glue does not tell its data list of a group removed
+        self.app._layer_widget.ui.layerTree.model().invalidate()
+        mode.edit_subset = [group for group in edit if group not in gone]  # which that empties
 
 
 def _stokes_limit(cube, stokes):
@@ -2477,10 +2495,7 @@ def _switch(viewer):
     axes = lists[-1].axes if lists else tab._solar_quicklook.viewers["map"].state.show_axes
     for panel in _viewers(tab._solar_quicklook.viewers):
         panel.close(warn=False)
-    for widget in tab.findChildren((_PointWindow, _Panels)):
-        widget.parentWidget().close()
-    for lines in tab.findChildren(_SpectralLines):
-        lines.deleteLater()  # its ``destroyed`` removes its listener
+    _clear(tab)
     _reopen(app, tab, recipe)
     if isinstance(point, PixelSubsetState) and describe.same_file(point.reference_data, raster):  # wavelength is last
         point = PixelSubsetState(raster, [*point.slices[:-1], slice(None)])
@@ -2489,6 +2504,15 @@ def _switch(viewer):
     now = coord._master(observation_key(raster))
     if describe.same_file(now, master):  # the same, or another window of its file
         coord.move_master(now, index)
+    COLLECT.start()  # it ran as the panels opened, while this still held those closed
+
+
+def _clear(tab):
+    """Take what the quicklook of ``tab`` made beside its panels off it: its own windows and its lines."""
+    for widget in tab.findChildren((_PointWindow, _Panels)):
+        widget.parentWidget().close()
+    for lines in tab.findChildren(_SpectralLines):
+        lines.deleteLater()  # its ``destroyed`` removes its listener
 
 
 def _recipe(app, tab, context=None):
@@ -2620,8 +2644,7 @@ class _ArrangeShown(QObject):
     def eventFilter(self, tab, event):
         if event.type() == QEvent.Type.Resize:
             tab.removeEventFilter(self)
-            arrange = partial(_arrange, tab, tab._solar_quicklook.viewers)
-            QTimer(self, singleShot=True, interval=0, timeout=arrange).start()
+            _arrange_soon(tab)
         return False
 
 
@@ -2911,10 +2934,7 @@ class _Cut(HubListener):
         return getattr(message.subset, "group", None) is self.point and message.subset.data is self.data
 
     def _deleted(self, message):
-        """
-        Stop once the group is deleted, which the band and the point would go on setting: glue-qt 0.4.2's style editors
-        keep its subsets' layer states, so the group and this `_Cut` are not freed.
-        """
+        """Stop once the group is deleted, which the band and the point would go on setting until it is freed."""
         if getattr(message.subset, "group", None) is self.group:
             if self.band is not None:
                 self.band.state.remove_callback("slices", self.refresh)
@@ -3056,6 +3076,8 @@ class _PointCurves(QObject):
         self.curves = [entry for entry in self.curves if entry[0] in collection and entry[1] in collection]
         if not self.curves or self.raster not in collection:
             self.coordinator.remove_listener(self._synced)
+            self._timer.stop()
+            self.raster, self.curves = None, []  # which the plot, left open, would keep
         elif self.point() not in (None, self.shown):
             self._timer.start()
 
@@ -3462,9 +3484,12 @@ def _keep_result(tab, viewer):
 
 
 def _arrange_soon(tab, wait=0):
-    """`_arrange` ``tab`` once Qt is idle, or in ``wait`` ms, but not once it closed, which deletes the timer."""
+    """
+    `_arrange` ``tab`` once Qt is idle, or in ``wait`` ms, but not once it closed, which deletes the timer, or its
+    quicklook ended, as its data were removed (`_TabWatch`).
+    """
     timer = QTimer(tab, singleShot=True, interval=wait)
-    timer.timeout.connect(lambda: _arrange(tab, tab._solar_quicklook.viewers))
+    timer.timeout.connect(lambda: hasattr(tab, "_solar_quicklook") and _arrange(tab, tab._solar_quicklook.viewers))
     timer.timeout.connect(timer.deleteLater)
     timer.start()
 

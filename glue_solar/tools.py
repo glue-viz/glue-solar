@@ -1789,6 +1789,7 @@ class PathTool(BasePathSlicerMode, HubListener):
         placed = [(data, at) for data in datasets if (at := _placed(self.viewer, data, x, y)) is not None]
         made = [path for old in self._traces for path in old]
         trace = _diagrams(self.viewer.session.data_collection, placed, made)
+        self._slice_viewers = [viewer for viewer in self._slice_viewers if not viewer._closed]  # or it keeps them
         trace[0].parent_viewer = self.viewer
         self._traces.append(trace)
         # the reference data's only: glue cannot show the others on its axes, such as a raster window's wavelength

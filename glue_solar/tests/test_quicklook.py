@@ -20,7 +20,12 @@ from glue.core.exceptions import IncompatibleAttribute
 from glue.core.hub import HubListener
 from glue.core.link_helpers import LinkSame
 from glue.core.link_manager import LinkManager
-from glue.core.message import NumericalDataChangedMessage, SettingsChangeMessage, SubsetUpdateMessage
+from glue.core.message import (
+    NumericalDataChangedMessage,
+    SettingsChangeMessage,
+    SubsetDeleteMessage,
+    SubsetUpdateMessage,
+)
 from glue.core.parse import ParsedCommand, ParsedComponentLink
 from glue.core.roi import PolygonalROI, RectangularROI, XRangeROI, YRangeROI
 from glue.core.subset import RangeSubsetState, RoiSubsetState, SubsetState, roi_to_subset_state
@@ -1588,12 +1593,12 @@ def test_light_curves_at_the_point(bare_app, qtbot, tmp_path, irispy_test_files)
     wavelengths = mg_ii[mg_ii.world_component_ids[-1], (0, 0, view[-1])] * u.Unit(mg_ii.coords.world_axis_units[0])
     low, high = wavelengths[[0, -1]].to_value(u.AA)
     assert band.label == f"{mg_ii.label} light curve {low:.2f}–{high:.2f}"
-    # the raster removed, they let it and its curve go, and stop
+    # the raster removed, they let it and every curve's dataset go, and stop
     coord = coordinator(bare_app.data_collection)
     follower, _ = [f.__self__ for f in coord._listeners if isinstance(getattr(f, "__self__", None), _PointCurves)]
     bare_app.data_collection.remove(mg_ii)
     qtbot.waitUntil(lambda: follower._synced not in coord._listeners)
-    assert [curve for curve, *_ in follower.curves] == [curves[2]]
+    assert (follower.raster, follower.curves) == (None, [])
 
 
 def test_the_light_curves_have_clock_times_that_fit(bare_app, irispy_test_files):
@@ -2474,7 +2479,6 @@ def test_a_new_dataset_never_gets_the_time_pairs_of_a_freed_one(qtbot, monkeypat
 
 
 def test_the_coordinator_lets_a_removed_dataset_go(qtbot, irispy_test_files):
-    # with no viewer: glue-qt 0.4.2 itself keeps a dataset an Image viewer showed, even once closed
     raster, sji = sit_and_stare(irispy_test_files)
     collection = DataCollection([raster, sji])
     coord = coordinator(collection)
@@ -2492,6 +2496,123 @@ def test_the_coordinator_lets_a_removed_dataset_go(qtbot, irispy_test_files):
     gc.collect()
     assert [ref() for ref in freed] == [None, None]
     assert type(point.subset_state) is SubsetState  # emptied, as Clear point empties it
+
+
+def test_the_coordinator_lets_a_removed_raster_go_after_its_point(qtbot, irispy_test_files):
+    raster, _ = sit_and_stare(irispy_test_files)
+    collection = DataCollection([raster])
+    coord = coordinator(collection)
+    state = PixelSubsetState(raster, [slice(9, 10), slice(20, 21), slice(None)])
+    point = collection.new_subset_group(label="Point", subset_state=state)
+    assert coord.point is state
+    coord._outside = ("viewer", SubsetState())  # clicked outside the raster before
+    collection.remove_subset_group(point)
+    freed = weakref.ref(raster)
+    collection.remove(raster)
+    del raster, point, state
+    gc.collect()
+    assert freed() is None
+    assert not coord.outside_raster("viewer")
+
+
+@pytest.mark.parametrize("left", [False, True], ids=["alone", "with a viewer left"])
+def test_a_quicklook_lets_its_removed_datasets_go(bare_app, qtbot, irispy_test_files, left):
+    # after clicks and a region drawn, which Undo would keep; the tab closes, or stays for the viewer left in it
+    raster, sji = sit_and_stare(irispy_test_files)
+    collection, undo = bare_app.data_collection, bare_app._actions["undo"]
+    kept = Data(x=np.ones((2, 2)), label="kept")
+    collection.append(kept)
+    viewers = quicklook(bare_app, [raster, sji])
+    tab, others = bare_app.current_tab, [bare_app.new_data_viewer(ImageViewer, data=kept)] if left else []
+    menu_action(viewers["map"], "Row at the point").trigger()
+    press(viewers["map"], Qt.Key_F)
+    select_point(viewers["sji"][0], *clicked(viewers["sji"][0], raster, 0, 30)[0])
+    viewers["map"].apply_roi(RectangularROI(0.5, 2.5, 10.5, 20.5))
+    collection.remove_subset_group(collection.subset_groups[-1])
+    qtbot.waitUntil(undo.isEnabled)
+    deleted = []
+    listener = HubListener()  # the subsets of a removed dataset go silently: any thread may free them
+    collection.hub.subscribe(
+        listener, SubsetDeleteMessage, handler=lambda message: deleted.append(message.subset.data.label)
+    )
+    panels = [viewer for viewer in bare_app.viewers[-1] if viewer not in others]
+    freed = [weakref.ref(item) for item in (raster, sji, *panels, *(panel.state for panel in panels))]
+    collection.remove(sji)
+    qtbot.wait(20)
+    assert hasattr(tab, "_solar_quicklook")  # the raster's panels stay
+    collection.remove(raster)
+    del raster, sji, viewers, panels
+    qtbot.waitUntil(lambda: not any(ref() for ref in freed))  # with no collection but glue-solar's own
+    assert set(deleted) <= {"kept"}  # the point's and the row's
+    assert not undo.isEnabled()
+    assert (list(collection), list(collection.subset_groups)) == ([kept], [])
+    assert list(map(list, bare_app.viewers)) == [[], *[others] * left]
+
+
+def test_results_left_open_let_a_quicklooks_removed_datasets_go(bare_app, qtbot, irispy_test_files):
+    # the light curves, which follow its point, and its region, which stays in glue's list
+    raster, sji = sit_and_stare(irispy_test_files)
+    collection = bare_app.data_collection
+    viewers = quicklook(bare_app, [raster, sji])
+    menu_action(viewers["map"], POINT_CURVES).trigger()
+    curves, tab = bare_app.viewers[-1][-1], bare_app.current_tab
+    viewers["map"].apply_roi(RectangularROI(0.5, 2.5, 10.5, 20.5))
+    region = collection.subset_groups[-1]
+    freed = [weakref.ref(item) for item in (raster, sji, *glue_solar.quicklook._viewers(viewers))]
+    select_point(viewers["map"], 30, 12)  # which the curves follow a moment later, their raster gone by then
+    collection.remove(sji)
+    collection.remove(raster)
+    del raster, sji, viewers
+    qtbot.waitUntil(lambda: not any(ref() for ref in freed))
+    assert not hasattr(tab, "_solar_quicklook")
+    assert list(bare_app.viewers[-1]) == [curves]
+    assert region in collection.subset_groups
+    curves.close(warn=False)
+    qtbot.wait(300)  # no quicklook is there to lay out again, nor point to follow
+
+
+@pytest.mark.parametrize("shown", [True, False], ids=["diagram open", "diagram closed"])
+def test_datasets_removed_before_the_diagram_of_their_path_go(bare_app, qtbot, irispy_test_files, shown):
+    # as from the top of glue's list down: the diagram's keeps the map it was drawn in
+    raster, sji = sit_and_stare(irispy_test_files)
+    collection = bare_app.data_collection
+    viewers = quicklook(bare_app, [raster, sji])
+    tool = viewers["map"].toolbar.tools["solar:path"]
+    viewers["map"].toolbar.active_tool = "solar:path"
+    for _ in range(3):
+        tool._extract([5, 60], [10, 30])
+        diagram = bare_app.viewers[-1][-1]
+        if not shown:
+            diagram.close(warn=False)
+    assert len(tool._slice_viewers) == (3 if shown else 1)
+    diagram.toolbar.active_tool = "solar:path_crosshair" if shown else None  # which asks for the map as it closes
+    freed = [weakref.ref(data) for data in collection]
+    assert len(freed) == 5
+    del raster, sji, viewers, tool, diagram
+    while len(collection):
+        collection.remove(collection[0])
+        qtbot.wait(20)
+    qtbot.waitUntil(lambda: not any(ref() for ref in freed))
+
+
+@pytest.mark.parametrize("closed", [False, True], ids=["open", "closed first"])
+def test_a_quicklook_lets_its_removed_datasets_go_beside_another(bare_app, qtbot, irispy_test_files, closed):
+    # of one observation: the panels left open took the point off as it was made, and follow the time of both
+    raster, sji = sit_and_stare(irispy_test_files)
+    [other] = raster_data([find_irispy_test_file(irispy_test_files, SNS.format("raster_t000_r00000"))], ["C II 1336"])
+    left = quicklook(bare_app, [other])
+    quicklook(bare_app, [raster, sji])
+    qtbot.wait(20)
+    freed = [weakref.ref(item) for item in (raster, sji, *bare_app.viewers[-1])]
+    if closed:
+        bare_app.close_tab(bare_app.tab_count - 1, warn=False)
+    bare_app.data_collection.remove(sji)
+    bare_app.data_collection.remove(raster)
+    del raster, sji
+    qtbot.waitUntil(lambda: not any(ref() for ref in freed))
+    assert bare_app.tab_names[1:] == [f"IRIS {other.meta['OBSID']}"]
+    select_point(left["map"], 30, 12)
+    qtbot.waitUntil(lambda: left["spectrogram"].state.slices[0] == 30)
 
 
 def test_the_coordinator_lets_a_region_on_a_removed_raster_go(qtbot, irispy_test_files):
@@ -7248,6 +7369,16 @@ def test_a_deleted_point_comes_back_in_its_own_quicklook_alone(bare_app, scans):
     assert crosshair(viewers["map"]) == crosshair(velocity) == (2, 20)
 
 
+def test_a_switch_lets_the_panels_it_closed_go(bare_app, qtbot, irispy_test_files):
+    viewers = with_windows(qtbot, quicklook(bare_app, windows_of(irispy_test_files, "sit-and-stare"), window=THREE))
+    freed = [weakref.ref(viewer) for viewer in glue_solar.quicklook._viewers(viewers)]
+    spectrum = viewers["windows"][0]["spectrum"]
+    del viewers
+    switch(qtbot, spectrum)
+    del spectrum
+    qtbot.waitUntil(lambda: not any(ref() for ref in freed))
+
+
 def test_a_switch_after_the_point_is_deleted_gives_a_new_point(bare_app, qtbot, irispy_test_files):
     c2, si4, mg = windows_of(irispy_test_files, "sit-and-stare")
     viewers = with_windows(qtbot, quicklook(bare_app, [c2, si4, mg], window=THREE))
@@ -7528,7 +7659,7 @@ def test_a_panel_closed_by_hand_without_the_panels_list_leaves_the_session(
 def test_a_session_opens_with_a_quicklook_whose_data_were_removed(
     bare_app, qtbot, monkeypatch, tmp_path, irispy_test_files
 ):
-    # its recipe names no data: its tab opens empty, and the rest of the session opens
+    # its tab opens with the panel left open on other data, and the rest of the session opens
     raster, sji = sit_and_stare(irispy_test_files)
     viewers = quicklook(bare_app, [raster, sji])
     other = Data(x=np.ones((2, 2)), label="other")
@@ -7540,7 +7671,30 @@ def test_a_session_opens_with_a_quicklook_whose_data_were_removed(
     bare_app.save_session(str(tmp_path / "session.glu"))
     restored = restore(qtbot, monkeypatch, tmp_path / "session.glu")
     assert restored.data_collection.labels == ["other"]
-    assert [list(tab) for tab in restored.viewers] == [[]] * bare_app.tab_count
+    [first, [panel]] = restored.viewers
+    assert list(first) == []
+    assert panel.layers[0].layer.label == "other"
+
+
+def test_a_session_s_quicklook_whose_data_go_before_its_tab_is_shown_leaves_the_tab(
+    bare_app, qtbot, monkeypatch, tmp_path, irispy_test_files
+):
+    raster, sji = sit_and_stare(irispy_test_files)
+    quicklook(bare_app, [raster, sji])
+    other = Data(x=np.ones((2, 2)), label="other")
+    bare_app.data_collection.append(other)
+    bare_app.new_data_viewer(ImageViewer, data=other)
+    bare_app.tab_widget.setCurrentIndex(0)
+    bare_app.save_session(str(tmp_path / "session.glu"))
+    restored = restore(qtbot, monkeypatch, tmp_path / "session.glu")
+    restored.tab_widget.setCurrentIndex(0)
+    for data in [data for data in restored.data_collection if data.label != "other"]:
+        restored.data_collection.remove(data)
+    qtbot.wait(20)
+    restored.show()
+    restored.tab_widget.setCurrentIndex(1)  # laid out as Qt sizes it, which raised with no quicklook left
+    qtbot.wait(20)
+    assert [len(tab) for tab in restored.viewers] == [0, 1]
 
 
 def test_a_session_saved_as_a_quicklook_s_data_are_removed_opens(

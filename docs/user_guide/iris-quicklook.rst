@@ -100,7 +100,7 @@ data collection.
 Each quicklook has its own point. Drag "Point" from the data collection onto another viewer to show
 it there. Closing the quicklook's tab removes the point and its spectra, rows and columns, also from
 that viewer. The tab closes by itself once all its datasets are removed, unless a viewer is left in
-it.
+it: the tab then keeps that viewer alone.
 
 Stepping in time and wavelength
 -------------------------------

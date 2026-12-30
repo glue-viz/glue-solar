@@ -8,11 +8,13 @@ import weakref
 import numpy as np
 import pytest
 from glue.core import Data
+from glue.core.command import ApplySubsetState
 from glue.core.link_helpers import LinkSame
 from glue.core.roi import RectangularROI
-from glue.core.subset import RoiSubsetState
+from glue.core.subset import RangeSubsetState, RoiSubsetState
+from glue.plugins.tools.path_slicer.path_sliced_data import PathSlicedData
 from glue.viewers.image.frb_artist import FRBArtist
-from glue_qt.app.application import GlueLogger
+from glue_qt.app.application import GlueApplication, GlueLogger
 from glue_qt.utils.threading import Worker
 from glue_qt.viewers.histogram import HistogramViewer
 from glue_qt.viewers.image import ImageViewer
@@ -172,3 +174,97 @@ def test_a_layer_taken_off_before_its_viewer_closes_follows_its_data_no_more(app
     qtbot.waitUntil(lambda: sip.isdeleted(viewer.options))
     for data in (shown, taken):
         data.style.color, data.style.alpha = "#ff0000", 0.3
+
+
+@pytest.mark.parametrize("kind", [HistogramViewer, ImageViewer, ProfileViewer, ScatterViewer])
+def test_a_region_deleted_lets_its_removed_dataset_go_from_a_viewer_left_open(app, qtbot, kind):
+    shown, drawn = (Data(x=np.arange(16.0).reshape(4, 4), label=label) for label in ("shown", "drawn"))
+    app.data_collection.extend([shown, drawn])
+    viewer = app.new_data_viewer(kind, data=shown)
+    region = app.data_collection.new_subset_group("region", drawn.pixel_component_ids[0] > 1)
+    viewer.request_add_layer(shown.subsets[0])  # as dragged there, an Undo step
+    qtbot.wait(20)
+    drawn.subsets[0].to_mask()  # which glue keeps, as once shown
+    app.data_collection.remove_subset_group(region)
+    glue_patches.COLLECT.stop()  # of the viewers of the test before
+    app.data_collection.remove(drawn)
+    assert glue_patches.COLLECT.isActive()
+    freed = weakref.ref(drawn)
+    del drawn, region
+    qtbot.waitUntil(lambda: freed() is None)
+    if kind is ScatterViewer:
+        viewer.state.x_att = shown.pixel_component_ids[0]  # to which the state of the layer gone still listens
+
+
+def test_a_region_left_lets_its_removed_dataset_go(app, qtbot):
+    # glue keeps the region, which selects nothing on the data left: their links to the one removed went with it
+    left, drawn = (Data(x=np.arange(16.0).reshape(4, 4), label=label) for label in ("left", "drawn"))
+    collection = app.data_collection
+    collection.extend([left, drawn])
+    collection.add_link([LinkSame(*pair) for pair in zip(left.pixel_component_ids, drawn.pixel_component_ids)])
+    both = collection.new_subset_group("both", drawn.pixel_component_ids[0] > 1)
+    own = collection.new_subset_group("own", left.pixel_component_ids[0] > 1)
+    assert [subset.to_mask().sum() for subset in left.subsets] == [8, 8]
+    freed = weakref.ref(drawn)
+    collection.remove(drawn)
+    del drawn
+    qtbot.waitUntil(lambda: freed() is None)
+    assert list(collection.subset_groups) == [both, own]
+    assert [subset.to_mask().sum() for subset in left.subsets] == [0, 8]
+
+
+@pytest.mark.parametrize("link", ["read", "joined"])
+def test_a_selection_stays_while_a_dataset_left_reads_the_removed_one(app, qtbot, link):
+    # glue's slice along a path of a cube, whose values are the cube's, or rows joined on a key, still has it
+    drawn = Data(x=np.arange(60.0).reshape(3, 4, 5), label="drawn")
+    if link == "joined":
+        drawn = Data(x=np.arange(5), label="drawn")
+    app.data_collection.append(drawn)
+    if link == "read":
+        z, y, x = drawn.pixel_component_ids
+        left = PathSlicedData(drawn, x, [0.0, 4.0], y, [0.0, 3.0], label="left")
+        app.data_collection.append(left)
+    else:
+        x, left = drawn.id["x"], Data(x=np.arange(5), label="left")
+        app.data_collection.append(left)
+        left.join_on_key(drawn, "x", "x")
+    group = app.data_collection.new_subset_group(label="region")
+    app.session.edit_subset_mode.edit_subset = [group]
+    state = RangeSubsetState(2, 4, x)
+    app.session.command_stack.do(ApplySubsetState(data_collection=app.data_collection, subset_state=state))
+    selected = next(subset for subset in left.subsets if subset.group is group)
+    before = selected.to_mask().sum()
+    assert before > 0
+    app.data_collection.remove(drawn)
+    assert selected.to_mask().sum() == before
+    assert app._actions["undo"].isEnabled()
+    freed = weakref.ref(drawn)
+    app.data_collection.remove(left)
+    assert not group.subset_state.attributes  # nothing left has it
+    del drawn, left, selected, state, x
+    if link == "read":
+        del y, z
+    qtbot.waitUntil(lambda: freed() is None)
+
+
+def test_undo_after_a_removal_leaves_the_other_datasets_selections(app, qtbot):
+    qtbot.addWidget(window := GlueApplication())
+    first, second = (Data(x=np.arange(9.0).reshape(3, 3), label=label) for label in ("first", "second"))
+    window.data_collection.extend([first, second])
+    group = window.data_collection.new_subset_group(label="region")
+    window.session.edit_subset_mode.edit_subset = [group]
+    for data in (second, first, second):
+        state = RangeSubsetState(1, 2, data.pixel_component_ids[0])
+        window.session.command_stack.do(ApplySubsetState(data_collection=window.data_collection, subset_state=state))
+
+    def selected():
+        return [cid.parent.label for cid in group.subset_state.attributes]
+
+    window.data_collection.remove(first)
+    assert selected() == ["second"]
+    window.undo()
+    assert selected() == []  # not the selection on the removed dataset
+    window.undo()
+    assert selected() == []
+    window.redo()
+    assert selected() == ["second"]

@@ -28,16 +28,18 @@ from echo.qt import connect
 from echo.qt.connect import UserDataWrapper
 from glue.config import data_exporter
 from glue.core import Data, DataCollection, Subset, component_link, coordinate_helpers
-from glue.core.command import ApplySubsetState
+from glue.core.command import AddLayer, ApplySubsetState, NewDataViewer
 from glue.core.component import DaskComponent, DerivedComponent
 from glue.core.component_link import ComponentLink
 from glue.core.coordinate_helpers import unbroadcast
 from glue.core.data_exporters import gridded_fits
 from glue.core.data_factories import LoadLog
+from glue.core.decorators import clear_cache
 from glue.core.edit_subset_mode import EditSubsetMode
 from glue.core.exceptions import IncompatibleAttribute
 from glue.core.link_helpers import LinkSame, LinkSameWithUnits, MultiLink
 from glue.core.link_manager import pixel_cid_to_pixel_cid_matrix
+from glue.core.message import DataCollectionDeleteMessage
 from glue.core.registry import Registry
 from glue.core.state import GlueSerializeError, GlueSerializer, GlueUnSerializer, loader, saver
 from glue.core.subset import SliceSubsetState, SubsetState
@@ -1277,8 +1279,9 @@ ImageViewer.closeEvent = close_event
 
 
 def _collect():
-    gc.collect()
-    gc.collect()  # what the first pass ran a finalizer of, as the subsets', and all that leads to, waits for this one
+    for _ in range(5):  # what a pass ran a finalizer of, as the subsets', and all that leads to, waits for the next
+        if gc.collect() < 10:  # fewer than any dataset or viewer has
+            break
 
 
 # Frees closed viewers and removed data, all reference cycles, once Qt has deleted its part: Python's own collection
@@ -1303,6 +1306,10 @@ def remove_row(self, row, parent=None):
     layer = self.artists[row]
     removed = _original_remove_row(self, row)
     _disconnect(layer)
+    # shortcut: glue-qt keeps a layer's options, and so its state, until the viewer closes. This frees a subset's group,
+    # but a dataset removed stays till then; deleting the options, which also listen to the viewer, is for glue-qt
+    if isinstance(layer.layer, Subset):
+        layer.state.layer = layer.layer.data
     return removed
 
 
@@ -1368,6 +1375,76 @@ def cleanup_mpl_nav(viewer):
 
 
 matplotlib_toolbar._cleanup_mpl_nav = cleanup_mpl_nav
+
+
+def _forget_masks(kind):
+    """Clear glue's caches of the masks of ``kind`` of region and those under it, which keep each mask's dataset."""
+    clear_cache(kind.to_mask)
+    for under in kind.__subclasses__():
+        _forget_masks(under)
+
+
+_original_data_collection_change = GlueApplication._on_data_collection_change
+
+
+def data_collection_change(self, message=None):
+    """
+    glue-qt's ``GlueApplication._on_data_collection_change``, letting go of a dataset removed, and so of its memory, which
+    glue's masks of regions, selections and Undo and Redo steps keep. A selection on it is emptied, as it selects nothing
+    on the data left; a step that shows or selects on it is dropped, and one that puts such a selection back puts an
+    empty one back. Not so while a dataset left reads it, as a path's diagram does, or is joined to it on a key.
+    """
+    _original_data_collection_change(self)
+    if not isinstance(message, DataCollectionDeleteMessage):
+        return
+    stack = self.session.command_stack
+    for subset in message.data.subsets:  # or each tells glue's windows as it is freed, from whichever thread frees it
+        subset.do_broadcast(False)
+    message.data._subsets.clear()  # glue leaves them, and a cut's group leads to its viewers
+    if "parent_viewer" in vars(message.data):
+        # a path's diagram, of the viewer it was drawn in, once its own viewer, whose crosshair asks for that, has closed
+        QtCore.QTimer.singleShot(0, partial(vars(message.data).pop, "parent_viewer", None))
+    _forget_masks(SubsetState)
+    COLLECT.start()
+
+    def reads(data):
+        parents = (getattr(data, name, None) for name in ("original_data", "_original_data"))
+        return [parent for parent in (*parents, *getattr(data, "_key_joins", ())) if parent is not None]
+
+    kept = [data for left in self.data_collection for data in (left, *reads(left))]
+    gone = [data for data in (message.data, *reads(message.data)) if not any(data is each for each in kept)]
+
+    def selects(on):  # a selection, or what one is made of: glue's ``x > 1`` does not list its ``attributes``
+        if isinstance(on, SubsetState):
+            on = list(vars(on).values())
+        if isinstance(on, (list, tuple)):
+            return any(map(selects, on))
+        return any(on is data or getattr(on, "parent", None) is data for data in gone)
+
+    def dead(step):
+        if hasattr(step, "subset_state"):  # glue's, or a quicklook's new region
+            return selects(step.subset_state)
+        layer = step.layer if isinstance(step, AddLayer) else step.data if isinstance(step, NewDataViewer) else None
+        # a subset of the dataset, or of a region deleted, which leads to it
+        return layer is message.data or isinstance(layer, Subset) and layer not in layer.data.subsets
+
+    for group in self.data_collection.subset_groups:
+        if selects(group.subset_state):
+            group.subset_state = SubsetState()
+    _drop_steps(stack, dead)
+    for step in stack._command_stack + stack._undo_stack:
+        group = getattr(vars(step).get("_solar_region") or step, "group", None)
+        if group is not None:  # a quicklook's new region, which hears of no removal once it is undone
+            group._remove_data(message.data)
+        for states in (vars(step).get("old_states", {}), vars(step).get("_solar_made", {})):
+            for subset, state in list(states.items()):
+                if subset.data is message.data:
+                    del states[subset]
+                elif selects(state):
+                    states[subset] = SubsetState()
+
+
+GlueApplication._on_data_collection_change = data_collection_change
 
 
 _original_viewer_event = BaseQtViewerWidget.event
