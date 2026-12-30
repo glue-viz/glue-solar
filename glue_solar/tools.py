@@ -188,14 +188,15 @@ def _hovered(state, x, y):
 
 def _world_position(axes, x, y, keep=None, data=None):
     """
-    WCSAxes' world readout at ``x, y``, arcsec to 0.01" and Å to 0.001 Å where WCSAxes gives its ticks' precision;
-    ``keep``, a coordinate of ``axes``, leaves the other angles out, and ``data`` adds the Doppler velocity from its
-    rest wavelength (#264).
+    WCSAxes' world readout at ``x, y``, longitude then latitude first on every viewer, where it takes the dataset's
+    order, those in arcsec by name and to 0.01", and Å to 0.001 Å, where it gives its ticks' precision; ``keep``, a
+    coordinate of ``axes``, leaves the other angles out, and ``data`` adds the Doppler velocity from its rest wavelength
+    (#264).
     """
     world = axes.coords[0].transform.transform(np.array([[x, y]]))[0]
     wavelength = axes.coords["em.wl"] if data is not None and "em.wl" in axes.coords else None  # by physical type
     texts, velocity = [], ""
-    for coord in axes.coords:
+    for coord in sorted(axes.coords, key=lambda coord: ("longitude", "latitude", "scalar").index(coord.coord_type)):
         if coord.coord_index is None:  # not on these axes
             continue
         if coord.coord_type in ("longitude", "latitude") and keep not in (None, coord):
@@ -205,7 +206,8 @@ def _world_position(axes, x, y, keep=None, data=None):
             velocity = f" · {value.to_value(KM_S, u.doppler_optical(rest * u.AA)):z.1f} {KM_S}"
         if coord.get_format_unit() == u.arcsec:
             angle = Angle(value) if coord.coord_wrap is None else Angle(value).wrap_at(coord.coord_wrap)
-            texts.append(_world_text(angle))
+            name = {"longitude": "lon ", "latitude": "lat "}.get(coord.coord_type, "")
+            texts.append(name + _world_text(angle))
         elif coord.get_format_unit() == u.AA:
             texts.append(_world_text(value))
         else:
@@ -419,6 +421,8 @@ class FrameTimeTool(Tool, HubListener):
             if 0 in shown and _sit_and_stare_raster(data):  # the coordinate beside the exposures, as for the ticks
                 keep = axes.coords[_beside_exposures(data, max(shown))]
             text = _world_position(axes, x, y, keep, data)
+        elif text.endswith(" (pixel)"):  # which WCSAxes gives to 13 decimals
+            text = f"{x:.1f} {y:.1f} (pixel)"
         pixel = _hovered(state, x, y)
         if pixel is None:
             return text

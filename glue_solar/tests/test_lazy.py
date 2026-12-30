@@ -4,6 +4,7 @@ while irispy's test files hold float32.
 """
 
 import gzip
+import re
 import warnings
 from itertools import combinations
 
@@ -673,12 +674,20 @@ def test_readout_gives_the_hovered_raster_steps_time_and_exposure(app, tmp_path,
         for step, slit in ((0, 10), (5, 50), (7, 100)):
             pixel = (*scans, step, slit, k)
             _, latitude, longitude = data.coords.pixel_to_world_values(*pixel[::-1])[:3]
-            position = f'{latitude:.2f}" {longitude:.2f}"'  # the wavelength is on the slider
+            position = f'lon {longitude:.2f}" lat {latitude:.2f}"'  # the wavelength is on the slider
             assert hover(viewer, step, slit).startswith(position + time_and_exposure(data, pixel))
-    # W switches WCSAxes to pixel positions, which the readout keeps
+    # W switches WCSAxes to pixel positions, which the readout keeps, to 0.1 pixel
     canvas = viewer.figure.canvas
     canvas.callbacks.process("key_press_event", KeyEvent("key_press_event", canvas, "w"))
-    assert time_and_exposure(stack, (2, 5, 50, k)).replace("world", "pixel") in hover(viewer, 5, 50)
+    after = time_and_exposure(stack, (2, 5, 50, k)).replace("world", "pixel")
+    assert re.match(r"[45]\.\d (49|50)\.\d" + re.escape(after), hover(viewer, 5, 50))
+    # the wavelength against the scans, the angles first there too
+    scans_viewer = app.new_data_viewer(ImageViewer, data=stack)
+    scans_viewer.state.x_att, scans_viewer.state.y_att = stack.pixel_component_ids[3], stack.pixel_component_ids[0]
+    scans_viewer.state.slices = (0, 7, 100, 0)
+    wavelength, latitude, longitude, *_ = stack.coords.pixel_to_world_values(k, 100, 7, 2)
+    text = f'lon {longitude:.2f}" lat {latitude:.2f}" {wavelength:.3f} Å '
+    assert hover(scans_viewer, k, 2).startswith(text)
     # the Pixel tool still selects a point
     select_point(viewer, 5, 50)
     assert viewer.toolbar.active_tool.tool_id == "image:point_selection"
@@ -711,12 +720,13 @@ def test_readout_reads_the_time_along_sit_and_stare_exposures_and_slit_jaw_frame
         # slit against time: the latitude along the slit
         viewer.state.x_att, viewer.state.y_att = raster.pixel_component_ids[0], raster.pixel_component_ids[1]
         viewer.state.slices = (0, 0, k)
-        assert hover(viewer, exposure, slit).startswith(f'{latitude:.2f}"' + time_and_exposure(raster, pixel))
+        assert hover(viewer, exposure, slit).startswith(f'lat {latitude:.2f}"' + time_and_exposure(raster, pixel))
     # a slit-jaw frame, and x against the frames
     viewer = app.new_data_viewer(ImageViewer, data=sji)
     viewer.state.slices = (30, 0, 0)
     longitude, latitude, _ = sji.coords.pixel_to_world_values(10, 20, 30)
-    assert hover(viewer, 10, 20).startswith(f'{longitude:.2f}" {latitude:.2f}"' + time_and_exposure(sji, (30, 20, 10)))
+    position = f'lon {longitude:.2f}" lat {latitude:.2f}"'
+    assert hover(viewer, 10, 20).startswith(position + time_and_exposure(sji, (30, 20, 10)))
     viewer.state.slices = (AggregateSlice(slice(10, 15), 12, np.nansum), 0, 0)  # a Collapse: its middle frame's
     assert time_and_exposure(sji, (12, 20, 10)) in hover(viewer, 10, 20)
     viewer.state.x_att, viewer.state.y_att = sji.pixel_component_ids[0], sji.pixel_component_ids[2]

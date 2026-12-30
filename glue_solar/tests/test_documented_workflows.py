@@ -36,7 +36,7 @@ SNS = "iris_l2_20210905_001833_3620258102_{}.fits"
 
 
 def arcsec(text):
-    """The two angles of a WCSAxes readout such as '12" -34" (world)', in arcsec."""
+    """The angles of a readout such as 'lon 12.00" lat -34.00" (world)', in arcsec."""
     return [float(value.replace("−", "-")) for value in re.findall(r"(−?-?[\d.]+)\"", text)]
 
 

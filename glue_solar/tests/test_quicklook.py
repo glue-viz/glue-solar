@@ -617,7 +617,7 @@ def test_a_rolled_sit_and_stare_slit_gives_the_angle_along_it(bare_app, tmp_path
         assert list(ticks) == [label]
         assert len(ticks[label]) >= 2
         readouts = [raster_map.axes.format_coord(x, y).split(" (world)")[0] for x, y in ends]
-        assert readouts == [f'{angle:.2f}"' for angle in lon]
+        assert readouts == [f'lon {angle:.2f}"' for angle in lon]
 
     check("y", "l", [(2, 0), (2, 39)])
     state = raster_map.state
@@ -900,7 +900,7 @@ def test_raster_panels_show_wavelengths_in_angstrom(bare_app, scans):
     np.testing.assert_allclose(x, wave, rtol=0, atol=1e-6)
     panel = viewers["wavelength"]
     panel.figure.canvas.draw()
-    shown = panel.toolbar.tools["solar:cursor_readout"].describe(k, 3).split()[0]
+    [shown] = re.findall(r"(\S+) Å", panel.toolbar.tools["solar:cursor_readout"].describe(k, 3))
     decimals = len(shown.partition(".")[2])
     assert abs(float(shown) - wave[k]) <= 0.5 * 10.0**-decimals
 

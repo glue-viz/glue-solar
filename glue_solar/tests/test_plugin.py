@@ -683,7 +683,9 @@ def test_readout_gives_arcsec_only_where_wcsaxes_shows_arcsec(app):
     viewer.figure.canvas.draw()
     for x in (2, 100):  # east and west of 0
         position = aia.coords.pixel_to_world(x, 60)
-        assert viewer.axes.format_coord(x, 60) == f'{position.Tx.arcsec:.2f}" {position.Ty.arcsec:.2f}" (world)'
+        assert viewer.axes.format_coord(x, 60) == (
+            f'lon {position.Tx.arcsec:.2f}" lat {position.Ty.arcsec:.2f}" (world)'
+        )
     # a right ascension, a Carrington longitude and a wavelength in meters keep WCSAxes' own text
     for ctype in (("RA---TAN", "DEC--TAN"), ("CRLN-CEA", "CRLT-CEA"), ("WAVE", "LINEAR")):
         wcs = WCS(naxis=2)
