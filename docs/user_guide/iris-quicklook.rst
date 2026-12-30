@@ -91,7 +91,7 @@ detector pixel, a step or exposure and a slit position, at every wavelength.
 Each image panel takes the Point tool as it becomes active, and again after a region, a zoom, a
 button such as Home, or :kbd:`Esc`, so a click on any panel moves the point, whatever the toolbar's
 "Active Subset" is. Undo (:kbd:`Ctrl+Z`, :kbd:`Cmd+Z` on macOS) takes a move back. Tools → Point →
-"Clear point" removes the point until the next click, as does removing the point's dataset from the
+"Clear point" removes the point until the next click, as does deleting "Point", or its dataset, in the
 data collection.
 
 Each quicklook has its own point. Drag "Point" from the data collection onto another viewer to show

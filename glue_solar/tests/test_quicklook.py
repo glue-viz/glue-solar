@@ -6929,6 +6929,14 @@ def test_a_click_after_the_point_is_deleted_moves_the_panels(bare_app, qtbot, ir
     [window] = viewers["windows"]
     moved = [viewer.state.slices[axis] for viewer, axis in ((viewers["spectrogram"], 0), (window["wavelength"], 1))]
     assert (moved, sji_viewer.state.slices[0]) == ([150, 10], frame)
+    # it is "Point" again, for the Point window and a click on the slit-jaw image or on the window's panel too
+    [point] = bare_app.data_collection.subset_groups
+    assert (point.label, rows(point_window(bare_app))[0][1]) == ("Point", "exposure 150, slit 10, λ 11")
+    (x, y), (step, slit) = clicked(sji_viewer, mg, 40, 25)
+    select_point(sji_viewer, x, y)
+    assert [s.start for s in point.subset_state.slices[:2]] == [step, slit]
+    select_point(window["wavelength"], 5, 30)
+    assert (point.subset_state.reference_data, point.subset_state.slices[0].start) == (si4, 30)
 
 
 def test_a_click_after_the_point_is_deleted_leaves_the_regions_and_another_quicklook_s_point(bare_app, scans):
@@ -6946,13 +6954,55 @@ def test_a_click_after_the_point_is_deleted_leaves_the_regions_and_another_quick
         mode.edit_subset = edit
         select_point(viewers["map"], n, 31)
         assert (theirs.subset_state, region.subset_state) == (kept, drawn)
-        clicked = collection.subset_groups[-1]
-        assert [s.start for s in clicked.subset_state.slices[1:3]] == [n, 31]
-    assert (mode.edit_subset, len(collection.subset_groups)) == ([clicked], 4)  # twice new, then moved
+        assert [s.start for s in mine.subset_state.slices[1:3]] == [n, 31]
+    assert (mode.edit_subset, collection.subset_groups) == ([mine], (theirs, region, mine))
     viewers["map"].apply_roi(RectangularROI(0.5, 2.5, 20.5, 30.5))  # and a region leaves it
-    assert (mode.edit_subset, len(collection.subset_groups)) == ([clicked], 5)
+    assert (mode.edit_subset, len(collection.subset_groups)) == ([mine], 4)
     select_point(other["map"], 1, 12)
     assert [s.start for s in theirs.subset_state.slices[:2]] == [1, 12]
+    # with both deleted, a click in one tab after another moved the one new point from quicklook to quicklook
+    for point in (theirs, mine):
+        collection.remove_subset_group(point)
+    for tab, panels, point, n in ((1, other, theirs, 2), (2, viewers, mine, 1), (1, other, theirs, 0)):
+        bare_app.tab_widget.setCurrentIndex(tab)
+        before = [group.subset_state for group in collection.subset_groups if group is not point]
+        select_point(panels["map"], n, 14)
+        assert point in collection.subset_groups
+        assert [s.start for s in point.subset_state.slices[-3:-1]] == [n, 14]
+        assert [group.subset_state for group in collection.subset_groups if group is not point] == before
+
+
+def test_a_deleted_point_comes_back_in_its_own_quicklook_alone(bare_app, scans):
+    scan, stack = scans
+    other, viewers = quicklook(bare_app, [scan]), quicklook(bare_app, [stack])
+    collection = bare_app.data_collection
+    theirs, mine = collection.subset_groups
+    menu_action(viewers["map"], POINT_CURVES).trigger()
+    curves = bare_app.viewers[-1][-1]
+    collection.append(moments := line_moments(stack, 1334.53))
+    velocity = analysis.view(collection, moments)
+    for point in (theirs, mine):
+        collection.remove_subset_group(point)
+    for tab, panels in ((2, viewers), (1, other)):
+        bare_app.tab_widget.setCurrentIndex(tab)
+        select_point(panels["map"], 1, 14)
+    # each quicklook drew the other's crosshair and spectrum too, and the light curves listed it
+    for viewer, own in (
+        (other["map"], {theirs}),
+        (other["spectrum"], {theirs}),
+        (viewers["map"], {mine}),
+        (viewers["spectrum"], {mine}),
+        (velocity, {mine}),  # its quicklook's analyses' maps show it, as before
+        (curves, set()),
+    ):
+        assert {getattr(layer.layer, "group", None) for layer in viewer.state.layers} & {theirs, mine} == own
+    # and at a click on such a map, which made a 'Subset 4' no panel followed
+    bare_app.tab_widget.setCurrentIndex(2)
+    collection.remove_subset_group(mine)
+    before = collection.subset_groups
+    select_point(velocity, 2, 20)
+    assert collection.subset_groups == (*before, mine)
+    assert crosshair(viewers["map"]) == crosshair(velocity) == (2, 20)
 
 
 def test_a_switch_after_the_point_is_deleted_gives_a_new_point(bare_app, qtbot, irispy_test_files):

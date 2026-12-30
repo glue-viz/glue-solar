@@ -1606,20 +1606,33 @@ class QuicklookImageViewer(ImageViewer):
         """
         Make the panel's point, or on an analysis's map the one followed, the edit subset as a Pixel click starts,
         whatever it is: a region picked to edit would become the pixel clicked, and with none, as glue-qt leaves when a
-        dataset is selected or a region deleted, the click would make a new subset. A panel whose point was deleted has
-        the pixel clicked since, or none: neither another quicklook's point nor a region. Follow/lock calls it with none
-        only.
+        dataset is selected or a region deleted, the click would make a new subset. A point the user deleted comes back,
+        empty as after Clear point, for its quicklook to follow alone. A panel of slit-jaw images alone, which have no
+        point, has the pixel clicked since, or none: neither a quicklook's point nor a region. Follow/lock calls it with
+        none only.
         """
+        if not _pixel_tool_on(self):
+            return
         coord, mode = coordinator(self.session.data_collection), self.session.edit_subset_mode
         points, groups, panel = coord._owners, coord.data_collection.subset_groups, hasattr(self, "_solar_key")
-        own = [group for group, viewers in points.items() if self in viewers]
+        tab = self.parent().mdiArea()
+        record = getattr(tab, "_solar_quicklook", None)
+        if record is not None and record.group is not None and record.group not in groups:
+            record.group.subset_state = SubsetState()
+            _put_back(self.session, coord.data_collection, record.group)
+            coord.own(record.group, [viewer for viewer in _viewers(record.viewers) if viewer in coord._viewers])
+            # glue adds it wherever its data are shown: in another quicklook too, and on the light curves of this one
+            for viewer in [viewer for tabs in self.session.application.viewers for viewer in tabs]:
+                if viewer.parent().mdiArea() is not tab or isinstance(viewer, ScatterViewer):
+                    _show(viewer, record.group, False)
+            groups = coord.data_collection.subset_groups
+        own = [group for group, viewers in points.items() if self in viewers and group in groups]
         clicked = [
             group
             for group in [coord.group, *(mode.edit_subset or ())]
             if group in groups and (not panel if group in points else isinstance(group.subset_state, PixelSubsetState))
         ]
-        if _pixel_tool_on(self):
-            mode.edit_subset = (own or clicked)[:1]
+        mode.edit_subset = (own or clicked)[:1]
 
     def tile_at(self, x, y):
         """
@@ -1675,7 +1688,7 @@ class QuicklookImageViewer(ImageViewer):
 
     def apply_subset_state(self, subset_state, override_mode=None):
         session, edit = self.session, self.session.edit_subset_mode.edit_subset
-        # with none, glue would edit the new one next, and a pixel clicked is the point of a panel whose own is deleted
+        # with none, glue would edit the new one next, and a pixel clicked is the point of slit-jaw images alone
         if not edit or any(isinstance(group.subset_state, PixelSubsetState) for group in edit):
             session.command_stack.do(_NewSubset(data_collection=session.data_collection, subset_state=subset_state))
         else:
