@@ -90,7 +90,9 @@ Coordinate menu's "Point" submenu (the link icon), removes the point until the n
 removing the point's dataset from the data collection.
 
 Each quicklook has its own point. Drag "Point" from the data collection onto another viewer to show
-it there.
+it there. Closing the quicklook's tab removes the point and its spectra, rows and columns, also from
+that viewer. The tab closes by itself once all its datasets are removed, unless a viewer is left in
+it.
 
 Stepping in time and wavelength
 -------------------------------

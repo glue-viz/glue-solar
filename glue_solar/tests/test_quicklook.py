@@ -2096,6 +2096,57 @@ def test_the_coordinator_lets_a_region_on_a_removed_raster_go(qtbot, irispy_test
     assert freed() is None
 
 
+@pytest.mark.parametrize("shown", [True, False], ids=["shown", "hidden"])
+def test_a_closed_tab_takes_its_point_and_cuts_along(bare_app, qtbot, irispy_test_files, shown):
+    raster, sji = sit_and_stare(irispy_test_files)
+    collection, mode = bare_app.data_collection, bare_app.session.edit_subset_mode
+    other = quicklook(bare_app, [raster, sji])
+    [kept] = mode.edit_subset
+    viewers = quicklook(bare_app, [raster, sji])
+    [point] = mode.edit_subset
+    menu_action(viewers["map"], "Row at the point").trigger()
+    region = collection.new_subset_group("region", raster.pixel_component_ids[0] > 5)
+    assert [group.label for group in collection.subset_groups] == ["Point", "Point", "Row", "region"]
+    bare_app.tab_widget.setCurrentIndex(0)
+    dragged = bare_app.new_data_viewer(ImageViewer, data=raster)
+    dragged.add_subset(next(subset for subset in point.subsets if subset.data is raster))
+    bare_app.tab_widget.setCurrentIndex(2 if shown else 1)
+    bare_app.close_tab(2, warn=False)
+    assert list(collection.subset_groups) == [kept, region]
+    assert all(getattr(layer.layer, "group", kept) in (kept, region) for layer in dragged.state.layers)
+    # the quicklook left has its point, which a click moves
+    assert mode.edit_subset == [kept]
+    select_point(other["map"], 30, 12)
+    qtbot.waitUntil(lambda: other["spectrogram"].state.slices[0] == 30)
+
+
+def test_a_quicklook_s_tab_closes_once_its_data_are_all_removed(bare_app, qtbot, irispy_test_files):
+    collection = bare_app.data_collection
+    raster, sji = sit_and_stare(irispy_test_files)
+    quicklook(bare_app, [raster, sji])
+    bare_app.close_tab(0, warn=False)  # glue does not close the last tab
+    collection.remove(raster)
+    qtbot.wait(20)
+    assert [viewer.state.title for viewer in bare_app.viewers[0]] == ["SJI 1400"]
+    tree = bare_app._layer_widget.ui.layerTree
+    tree.grab()  # with "Point"
+    collection.remove(sji)
+    qtbot.waitUntil(lambda: bare_app.tab_names != [f"IRIS {raster.meta['OBSID']}"])
+    tree.grab()  # not its row, which raised
+    assert list(map(list, bare_app.viewers)) == [[]]
+    assert list(collection.subset_groups) == []
+    # not one with a viewer the user added
+    raster, sji = sit_and_stare(irispy_test_files)
+    quicklook(bare_app, [raster, sji])
+    table = Data(label="table", x=[1.0, 2.0])
+    collection.append(table)
+    added = bare_app.new_data_viewer(ScatterViewer, data=table)
+    collection.remove(raster)
+    collection.remove(sji)
+    qtbot.wait(50)
+    assert list(map(list, bare_app.viewers)) == [[], [added]]
+
+
 def test_each_follower_viewer_reads_its_own_frame(bare_app, qtbot, irispy_test_files):
     raster, sji = sit_and_stare(irispy_test_files)
     viewers = quicklook(bare_app, [raster, sji])

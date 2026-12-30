@@ -2093,22 +2093,51 @@ def _fill(app, tab, datasets, window=None, main=None, group=None, shown=()):
         if "imager" in viewers:
             _tiles_limits(viewers["imager"])
     if not hasattr(tab, "_solar_quicklook"):  # not `_switch`'s, which fills it again
-        _TabWatch(tab, collection)
+        _TabWatch(app, tab)
     tab._solar_quicklook = _Quicklook(datasets, window, main, viewers, group)
     return viewers
 
 
 class _TabWatch(QObject, HubListener):
-    """Have the Panels list of a quicklook's ``tab``, which keeps it, gray the rows of a dataset removed."""
+    """
+    A quicklook's ``tab``, which keeps this: its point and its cuts go as it closes, and it closes once its datasets are
+    all removed, unless a viewer is left in it; until then a removed dataset's rows of its Panels list turn gray.
+    """
 
-    def __init__(self, tab, collection):
+    def __init__(self, app, tab):
         super().__init__(tab)
-        self.tab = tab
-        collection.hub.subscribe(self, DataCollectionDeleteMessage, handler=self._removed)
+        self.app, self.tab = app, tab
+        tab.installEventFilter(self)
+        app.data_collection.hub.subscribe(self, DataCollectionDeleteMessage, handler=self._removed)
 
     def _removed(self, message):
+        QTimer.singleShot(0, self._left)  # once glue closed the viewers left empty
+
+    def _left(self):
+        app, index = self.app, self.app.tab_widget.indexOf(self.tab)
+        if index < 0:  # closed since
+            return
         for panels in self.tab.findChildren(_Panels):
-            panels._timer.start()
+            panels.apply()
+        loaded = any(data in app.data_collection for data in self.tab._solar_quicklook.datasets)
+        if not loaded and all(viewer._closed for viewer in app.viewers[index]):
+            if app.tab_count == 1:
+                app.new_tab()  # as glue closes no last tab
+            app.close_tab(index, warn=False)
+
+    def eventFilter(self, tab, event):
+        if event.type() == QEvent.Type.Close:  # by glue's ``close_tab``: Qt frees the tab, its ``destroyed``, only later
+            collection, mode = self.app.data_collection, self.app.session.edit_subset_mode
+            collection.hub.unsubscribe_all(self)
+            point, edit = tab._solar_quicklook.group, mode.edit_subset or []
+            cuts = {group: vars(group).get("_solar_cut") for group in collection.subset_groups}
+            gone = [group for group, cut in cuts.items() if group is point or cut is not None and cut.point is point]
+            for group in gone:
+                collection.remove_subset_group(group)
+            # with no dataset left, glue does not tell its data list of a group removed
+            self.app._layer_widget.ui.layerTree.model().invalidate()
+            mode.edit_subset = [group for group in edit if group not in gone]  # which that empties
+        return False
 
 
 def _stokes_limit(cube, stokes):
