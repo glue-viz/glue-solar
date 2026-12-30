@@ -37,6 +37,9 @@ Viewers
   :ref:`"IRIS: regrid on time" <glue_solar_users_guide_iris_regrid>`.
 - **Regions from other viewers:** draw regions on a quicklook's panels. One drawn on a raster in
   another Image viewer is slow to show on a slit-jaw image.
+- **Linked images** in one Image viewer, such as a sunpy map on a slit-jaw image or a mosaic's tiles,
+  are drawn coarser than the screen, at 72 samples an inch, to stay quick. Hide the others in the
+  layer list to see the viewer's own image sharp.
 - **Navigate and Collapse:** keep the Profile viewer's "x unit" at ``Angstrom``, the data's own.
 - **Collapse:** drag over two samples or more, as the last is left out. The collapsed map lasts until
   a slider moves; for a band that follows the slider, use "Wavelength band…".

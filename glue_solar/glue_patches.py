@@ -37,7 +37,7 @@ from glue.core.exceptions import IncompatibleAttribute
 from glue.core.link_helpers import LinkSame, LinkSameWithUnits, MultiLink
 from glue.core.link_manager import pixel_cid_to_pixel_cid_matrix
 from glue.core.state import GlueSerializeError, GlueSerializer, GlueUnSerializer, loader, saver
-from glue.core.subset import SubsetState
+from glue.core.subset import SliceSubsetState, SubsetState
 from glue.dialogs.link_editor.state import LinkEditorState
 from glue.logger import logger
 from glue.plugins.tools.path_slicer.path_sliced_data import PathSlicedData
@@ -48,7 +48,8 @@ from glue.viewers.common.state import LayerState
 from glue.viewers.histogram import state as histogram_state
 from glue.viewers.histogram import viewer as histogram_viewer
 from glue.viewers.image.composite_array import CompositeArray
-from glue.viewers.image.layer_artist import ImageLayerArtist, ImageSubsetLayerArtist
+from glue.viewers.image.frb_artist import FRBArtist
+from glue.viewers.image.layer_artist import ImageLayerArtist, ImageSubsetArray, ImageSubsetLayerArtist
 from glue.viewers.image.pixel_selection_mode import PixelSelectionTool
 from glue.viewers.image.pixel_selection_subset_state import PixelSubsetState
 from glue.viewers.image.state import AggregateSlice, ImageLayerState, ImageViewerState
@@ -646,6 +647,53 @@ def needs_cmap_bad_restore_workaround(init=_original_image_layer_init):
 
 if _needs(needs_cmap_bad_restore_workaround):
     ImageLayerArtist.__init__ = image_layer_init
+
+
+_original_make_image = FRBArtist.make_image
+
+
+def _own_pixels(maker):
+    """
+    Whether what ``maker`` samples for an Image viewer, its images or a subset's region, are pixels of the reference
+    data alone, and no link places each sample: a sunpy map on a slit-jaw image takes 0.5 s a draw at a Retina screen's
+    pixels, and the nine tiles of a VBI mosaic 6 s.
+    """
+    if isinstance(maker, ImageSubsetArray):
+        artist = maker.layer_artist
+        # a point's or a cut's is the pixels its crosshair or lines mark: finer, they took a fifth of an SST scan step
+        if artist is None or isinstance(artist.layer.subset_state, SliceSubsetState):
+            return False
+        owners = artist.layer.data, *(cid.parent for cid in artist.layer.attributes)
+        return all(data is artist._viewer_state.reference_data for data in owners)
+    layers = [layer for layer in getattr(maker, "layers", {}).values() if layer["visible"]]
+    artists = [getattr(layer["array"], "__self__", None) for layer in layers]  # none for an array of no dataset
+    return all(
+        artist is None or not artist.enabled or artist.layer is artist._viewer_state.reference_data
+        for artist in artists
+    )
+
+
+def make_image(self, renderer, magnification=1.0, **kwargs):
+    """
+    glue-core's ``FRBArtist.make_image``, with a sample for each pixel of the screen, or of the file saved, where that
+    needs no link (`_own_pixels`): glue-core takes mpl-scatter-density's 72 samples an inch whatever the screen has, 100
+    pixels or, on a Mac's, 200.
+    """
+    self.set_dpi(self.axes.figure.dpi * magnification if _own_pixels(self._array_maker) else 72)
+    return _original_make_image(self, renderer, magnification, **kwargs)
+
+
+def needs_image_resolution_workaround(make_image=_original_make_image):
+    """Whether ``make_image`` samples an image at another resolution than that of the PDF it is drawn in."""
+    samples = []
+    image = FRBArtist(Figure(figsize=(1, 1), dpi=72).add_axes((0, 0, 1, 1)))
+    image.set_array_maker(lambda bounds: samples.extend(size for *_, size in bounds))
+    make_image(image, None, 200 / 72)
+    return samples != [200, 200]
+
+
+if _needs(needs_image_resolution_workaround):
+    FRBArtist.make_image = make_image
 
 
 _original_update_slice_subset = ImageLayerState._update_slice_subset
