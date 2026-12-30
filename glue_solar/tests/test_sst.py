@@ -214,6 +214,16 @@ def test_time_and_wavelengths_are_the_table_s_at_every_pixel(tmp_path):
     np.testing.assert_allclose(corners, np.moveaxis(coord[:, 0, :, :, :2], -1, 0), atol=1e-9)
 
 
+def test_a_cube_s_values_are_mapped_read_only(tmp_path):
+    # macOS kept each page read of a map of private copies, 1.4 GB after a pass of a 13 GB cube's scans
+    write_sst_cube(tmp_path / "cube.fits")
+    data = sst_data(tmp_path / "cube.fits")
+    values = data.get_component(data.main_components[0]).data
+    while not isinstance(values, mmap.mmap):
+        values = values.base
+    assert memoryview(values).readonly
+
+
 def test_the_cavity_error_is_each_tuning_s_map(tmp_path):
     # CHROMIS's Ca II H & K cube has a map for each prefilter, by tuning, and none for its continuum tuning, where the
     # nominal wavelength is the one to take

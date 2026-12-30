@@ -438,7 +438,8 @@ def sst_data(path):
     -------
     `~glue.core.data.Data`
     """
-    with fits.open(path, memmap=True) as hdulist:
+    # mapped read-only: astropy's default maps private copies, whose pages macOS kept once read, 60 MB a scan looked at
+    with fits.open(path, memmap=True, mode="denywrite") as hdulist:
         header = hdulist[0].header.copy()
         if not header.get("SPECSYS"):
             header["SPECSYS"] = "TOPOCENT"
