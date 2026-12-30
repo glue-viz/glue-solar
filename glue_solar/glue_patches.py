@@ -8,6 +8,7 @@ the repository's ``plan`` branch, names its switch and the upstream change that 
 
 import builtins
 import inspect
+import json
 import os
 import re
 import textwrap
@@ -1285,6 +1286,34 @@ def load_log_gluestate(self, context):
 
 
 LoadLog.__gluestate__ = load_log_gluestate
+
+
+_original_restore_session = GlueApplication.restore_session
+
+
+def restore_session(path, show=True):
+    """
+    glue-qt's ``GlueApplication.restore_session``, saying of a data file that is missing where the session expects it:
+    the error of its reader, which glue shows, names it by its path relative to the session's folder, or not at all
+    (report candidate).
+    """
+    try:
+        return _original_restore_session(path, show=show)
+    except Exception as error:
+        with open(path) as session:
+            records = [record for record in json.load(session).values() if isinstance(record, dict)]
+        files = [getattr(error, "filename", None) or ""]  # a stack's later file, which has no record of its own
+        files += [record["path"] for record in records if record.get("_type", "").endswith(".LoadLog")]
+        folder = os.path.dirname(os.path.abspath(path))
+        files = [os.path.normpath(os.path.join(folder, file)) for file in files]
+        missing = [file for file in files if not os.path.exists(file)]
+        if not missing:
+            raise
+        message = f"{missing[0]} is missing. Put the file back there, and the session opens."
+        raise FileNotFoundError(message) from error
+
+
+GlueApplication.restore_session = staticmethod(restore_session)
 
 
 _original_logger_write = GlueLogger.write

@@ -14,8 +14,9 @@ dialog starts with (see glue's `guide
 <http://docs.glueviz.org/en/stable/getting_started/index.html#saving-your-work>`__). It refers to the
 IRIS, SST and DKIST files rather than holding their values, and opens wherever the files keep their
 place relative to it. A DKIST dataset's coordinates, too, are read again from its ASDF file, which
-must still be where the session found it. Datasets made from them, such as line maps, are saved
-with their values: export a copy of each (see `Exporting derived data`_).
+must still be where the session found it. Where a file is missing, glue opens nothing and the message
+says where to put it back. Datasets made from them, such as line maps, are saved with their values:
+export a copy of each (see `Exporting derived data`_).
 
 A session keeps the datasets' coordinates, pointing shifts, colormaps, metadata and links, and the
 viewers' slices, colormaps and Profile axes. Each quicklook opens again with its point, the dataset

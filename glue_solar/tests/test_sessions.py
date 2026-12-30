@@ -19,6 +19,7 @@ import glue_qt.viewers.common.tools
 import numpy as np
 import pytest
 from glue.core import Data, DataCollection, Subset
+from glue.core.data_factories import load_data
 from glue.core.link_helpers import LinkCollection
 from glue.core.roi import RectangularROI, XRangeROI
 from glue.core.state import GlueSerializer, GlueUnSerializer
@@ -92,6 +93,7 @@ from glue_solar.tests.test_quicklook import (
     panels_list,
     past,
     readout,
+    refusals,
     repointed,
     sit_and_stare,
     slide,
@@ -522,6 +524,29 @@ def test_a_session_refers_to_the_files_the_browser_loads_and_opens_after_they_mo
     # and a session saved from the restored one refers to them alike
     restored.save_session(str(tmp_path / "moved" / "again.glu"), absolute_paths=False)
     assert json.loads((tmp_path / "moved" / "again.glu").read_text()).keys() == records.keys()
+
+
+@pytest.mark.parametrize("missing", ["later scan", "table"])
+def test_a_session_whose_data_file_is_missing_names_where_it_goes_back(app, qtbot, monkeypatch, stack_paths, missing):
+    folder = stack_paths[0].parent
+    table = folder / "table.csv"
+    table.write_text("a,b\n1,2\n3,4\n")
+    app.data_collection.extend([*raster_data(stack_paths, ["Si IV 1403"], stack=True), load_data(str(table))])
+    (folder / "sessions").mkdir()
+    session = folder / "sessions" / "session.glu"
+    app.save_session(str(session), absolute_paths=False)
+    file = {"later scan": stack_paths[1], "table": table}[missing]  # glue's own reader does not say it is missing
+    away = file.rename(folder / "away")
+    shown = refusals(monkeypatch)
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args, **kwargs: (str(session), ""))
+    app.data_collection.clear()  # else glue asks before it closes them
+    app._restore_session()
+    [text] = shown
+    title, message = text.split("\n")
+    assert title == "Failed to restore session"
+    assert message == f"{file} is missing. Put the file back there, and the session opens."
+    away.rename(file)
+    assert len(restore(qtbot, monkeypatch, session).data_collection) == 2
 
 
 def test_a_session_with_relative_paths_refers_by_its_whole_path_to_a_file_on_another_drive(
