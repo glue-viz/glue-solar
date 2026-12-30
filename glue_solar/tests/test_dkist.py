@@ -2737,3 +2737,8 @@ def test_exposures_of_one_pointing_are_on_their_raster(repeats):
     places = starts[:, None] + np.arange(400)[:, None] * pixels[:, None]
     found = _SlitAt(starts, pixels, False)(places[..., 0], places[..., 1])
     np.testing.assert_allclose(starts[np.round(found).astype(int)], np.broadcast_to(starts[:, None], places.shape))
+    # past an end, a step of that position, not one on the way to the next, however rounding orders its exposures
+    starts[[0, -1], 0] += [1e-6, -1e-6]
+    first, last = _SlitAt(starts, pixels, False)(starts[[0, -1], 0] + [-0.005, 0.005], starts[[0, -1], 1])
+    assert 0 <= first <= repeats - 1
+    assert 8 - repeats <= last <= 7

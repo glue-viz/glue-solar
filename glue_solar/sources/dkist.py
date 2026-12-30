@@ -685,10 +685,13 @@ class _SlitAt:
         x, steps = offsets[order], known[order]
         run = np.diff(steps)[[0, -1]]
         # or 0.01 arcsec, as exposures of one pointing are no distance apart and the ends of their own slits, up to 0.006
-        # off the outer slits' lines on real rasters, were past it
-        before, after = np.maximum(np.diff(x)[[0, -1]] / abs(run) / 2, 0.01 * np.linalg.norm(along))
+        # off the outer slits' lines on real rasters, were past it; there the outer exposure's own step, as half a step
+        # on can be toward an exposure of the next position
+        half, least = np.diff(x)[[0, -1]] / abs(run) / 2, 0.01 * np.linalg.norm(along)
+        before, after = np.maximum(half, least)
+        ends = np.where(half < least, 0, np.sign(run) / 2)
         self._offsets = np.r_[x[0] - before, x, x[-1] + after]
-        self._steps = np.r_[steps[0] - np.sign(run[0]) / 2, steps, steps[-1] + np.sign(run[1]) / 2]
+        self._steps = np.r_[steps[0] - ends[0], steps, steps[-1] + ends[1]]
 
     def __call__(self, lon, lat, index=None):
         if self.repeats is not None:
