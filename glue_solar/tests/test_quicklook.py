@@ -6530,6 +6530,20 @@ def test_other_windows_open_once_ticked_below_rows_that_keep_the_strip_in_sight(
     [line] = [artist.plot_artist for artist in made["spectrum"].layers if artist.state.visible]
     np.testing.assert_array_equal(line.get_ydata(), cube(c2)[60, 12])
     assert len(bare_app.viewers[-1]) == count + 2  # made once
+    # the three rows laid out in a window that leaves each 240 pixels keep the strip in sight, where it ran off the
+    # lower edge; one that leaves them 220 is scrolled instead
+    tall = panels.parent().height()
+    for each, expected, on in ((240, 240, False), (220, 280, True)):
+        bare_app.resize(1600, bare_app.height() + tall + 3 * each - tab.maximumViewportSize().height())
+        assert tab.maximumViewportSize().height() == tall + 3 * each
+        tick(panels, "C II 1336 λ–time", on=on)  # laid out again, the window's spectrum in the row either way
+        qtbot.waitUntil(lambda: not panels._timer.isActive())
+        assert viewers["map"].viewer_size[1] == expected
+        assert tab.verticalScrollBar().maximum() == max(3 * expected - 3 * each, 0)
+    # a result below them, read more than the strip, gives each row 280 where they would be left 240
+    bare_app.resize(1600, bare_app.height() + 4 * 240 - 3 * 220)
+    menu_action(viewers["map"], "Row at the point").trigger()
+    assert viewers["map"].viewer_size[1] == 280
 
 
 def test_a_removed_dataset_s_rows_turn_gray_and_the_others_still_tick(bare_app, qtbot, irispy_test_files):

@@ -3401,9 +3401,10 @@ def _arrange(tab, viewers):
     """
     Lay out the panels shown: raster panels, then slit-jaw images, about square, and any spectrum in the width they
     leave, other windows' in fours, or a cube's ``rows``; then the results (`add_result`) in fours, and light curves
-    across the width: in a third of a 1440 pixel wide window their legend and times ran over them. Each row is at least
-    280 pixels tall, so that two IRIS rows at 1440×900 or an SST cube's three at 1800×1100 keep the Point window and
-    Panels list below in sight. Out of sight, they draw once in sight (`_draw_in_sight`).
+    across the width: in a third of a 1440 pixel wide window their legend and times ran over them. The rows share the
+    height the Point window and Panels list below leave them, as two IRIS rows do at 1440×900 or an SST cube's three at
+    1600×1000, but where that is under 230 pixels each, or 280 with results, they are 280 and the tab scrolls. Out of
+    sight, they draw once in sight (`_draw_in_sight`).
     """
     if not all(sub.isEnabled() for sub in tab.subWindowList()):  # frames being saved, which a resize ends
         _arrange_soon(tab, 500)
@@ -3429,7 +3430,9 @@ def _arrange(tab, viewers):
         strip[_PointWindow].widget().refresh()  # the rows of the panels shown, which its height follows
     tall = max((sub.sizeHint().height() for sub in strip.values()), default=0)  # no scroll bar in the list
     size = tab.maximumViewportSize()  # without the scroll bars, which the layout decides
-    height = max(size.height() - tall, 280 * max(len(rows), 2))
+    height, least = size.height() - tall, max(len(rows), 2)
+    if height < (280 if _results(tab) else 230) * least:
+        height = 280 * least
     width = max(size.width(), 1050)  # a 1440 pixel wide window leaves 1090 on macOS, less a scroll bar
     bar = tab.verticalScrollBar()
     if height + tall > size.height() and not tab.style().styleHint(QStyle.SH_ScrollBar_Transient, None, bar):
@@ -3445,7 +3448,8 @@ def _arrange(tab, viewers):
         images = [viewer for viewer in row if viewer in viewers.get("sji", ())]
         if images:
             panel, canvas = images[0].parent(), images[0].figure.canvas
-            square = height // len(rows) - (panel.height() - canvas.height()) + panel.width() - canvas.width()
+            row_height = max(height // len(rows), 280)  # a lower row's as wide, for the time below the image
+            square = row_height - (panel.height() - canvas.height()) + panel.width() - canvas.width()
             room = width if len(images) == len(row) else 2 * width // 3  # a third to the spectrum at least
             widths = [min(square, room // len(images))] * len(images)
             widths.append(width - sum(widths))
