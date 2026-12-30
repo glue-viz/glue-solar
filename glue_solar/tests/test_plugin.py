@@ -2820,8 +2820,9 @@ def test_profile_fit_tab_fits_a_gaussian_on_a_constant(app, qtbot, monkeypatch, 
     model, _ = GaussianConstantFitter().build_and_fit(x, 50 - y)
     assert model.parameters == pytest.approx([47, -40, 1355.62, 0.04])  # absorption
     fitter = GaussianConstantFitter()
-    fitter.components[1][1]["stddev"]["limits"] = (None, 0.1)  # an upper bound alone, as Settings sets it
-    assert fitter.build_and_fit(x, y)[0].bounds["stddev_1"] == (models.Gaussian1D.stddev.bounds[0], 0.1)  # positive
+    for lower in (None, -1):  # an upper bound alone, as Settings sets it, or with a lower one below 0
+        fitter.components[1][1]["stddev"]["limits"] = (lower, 0.1)
+        assert fitter.build_and_fit(x, y)[0].bounds["stddev_1"] == (0, 0.1)  # positive
 
     # a Lorentzian on a linear background, composed in Settings, reaches the next fit
     def compose(dialog):
@@ -3098,7 +3099,7 @@ def test_the_iris_fit_settings_compose_a_model(app, monkeypatch):
     """
     The IRIS fitter's Settings: components added and removed, a start, Fixed, one-sided bounds and ties of a
     line to one above it reach the model and show on reopening; a removed line's ties are dropped, Cancel keeps the
-    settings, and a field that is not a number or no component is refused.
+    settings, and a field that is not a number, a lower bound not below the upper one or no component is refused.
     """
     data = Data(label="spectrum", flux=np.ones(5))
     app.data_collection.append(data)
@@ -3174,6 +3175,19 @@ def test_the_iris_fit_settings_compose_a_model(app, monkeypatch):
         with pytest.raises(ValueError, match="could not convert string to float: 'three'"):
             dialog.accept()
         dialog.rows["amplitude_0"][0].setText("")
+        _, _, lower, upper, *_ = dialog.rows["mean_1"]
+        for low, high in ((1403.2, 1402.4), (1403.2, 1403.2)):  # scipy named no parameter, at the fit
+            lower.setText(str(low))
+            upper.setText(str(high))
+            with pytest.raises(ValueError, match=f"The lower bound of mean_1, {low}, is not below its upper .* {high}."):
+                dialog.accept()
+        lower.setText("")
+        dialog.rows["stddev_1"][3].setText("-1")  # a width is positive
+        with pytest.raises(ValueError, match="The lower bound of stddev_1, 0, is not below its upper bound, -1."):
+            dialog.accept()
+        dialog.rows["stddev_1"][0].setText("-0.1")
+        with pytest.raises(ValueError, match="The width stddev_1, -0.1, is not above 0."):
+            dialog.accept()
         for _ in range(4):
             click(dialog.table, "Remove")
         with pytest.raises(ValueError, match="Add a component to fit."):

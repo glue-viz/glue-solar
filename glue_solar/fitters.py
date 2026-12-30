@@ -246,6 +246,15 @@ class _Settings(QtWidgets.QDialog):
         self._read()
         if not self.components:
             raise ValueError("Add a component to fit.")
+        for index, (leaf, settings) in enumerate(self.components):
+            for name, setting in settings.items():
+                full, (lower, upper) = _name(name, index, self.components), setting["limits"] or (None, None)
+                if isinstance(leaf, _LINES) and name == leaf.param_names[-1]:  # a width, positive as `fit` keeps it
+                    lower = max(lower or 0, 0)
+                    if setting["value"] is not None and setting["value"] <= 0:
+                        raise ValueError(f"The width {full}, {setting['value']:g}, is not above 0.")
+                if None not in (lower, upper) and not lower < upper:
+                    raise ValueError(f"The lower bound of {full}, {lower:g}, is not below its upper bound, {upper:g}.")
         self.fitter.components = self.components
         super().accept()
 
@@ -321,11 +330,11 @@ class GaussianConstantFitter(AstropyFitter1D):
             if constraints[name]["fixed"] and constraints[name]["value"] is None:
                 constraints[name]["value"] = start
         model, fitter = self._get_model_fitter(x, y, dy, constraints)
-        # widths positive, as irispy's: glue's `_get_model_fitter` sets an upper bound alone as (None, upper)
+        # widths positive, as irispy's, whatever the bounds set in Settings, as an upper one alone, (None, upper)
         for index, (leaf, _) in enumerate(self.components):
             width = getattr(model, _name(leaf.param_names[-1], index, self.components))
-            if isinstance(leaf, _LINES) and width.min is None:
-                width.min = models.Gaussian1D.stddev.bounds[0]
+            if isinstance(leaf, _LINES):
+                width.min = max(width.min or 0, 0)
         for name, (lower, upper) in model.bounds.items():  # a start from the data within the bounds set in Settings
             if not (model.fixed[name] or model.tied[name]):
                 parameter = getattr(model, name)
