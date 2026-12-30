@@ -3137,11 +3137,32 @@ def _curve_sources(app):
     return raster, pixel, sources
 
 
+class _LightCurves(ScatterViewer):
+    """
+    The plot of the light curves at the point (`_point_curves`): their units on its y axis, where glue says 'Value', and
+    each name once in its legend; a class of its own, by which a session opens it again so.
+    """
+
+    def _update_axes(self, *args):
+        super()._update_axes(*args)
+        if self.state.y_axislabel == "Value":  # not once the user plots another attribute
+            shown = [layer.layer for layer in self.state.layers if isinstance(layer.layer, Data)]
+            curves = [data for data in shown if data.find_component_id("Value")]  # not another dataset the user added
+            units = dict.fromkeys(curve.get_component("Value").units for curve in curves)
+            self.state.y_axislabel = ", ".join(filter(None, units)) or "Value"
+
+    def get_handles_legend(self):
+        """glue's legend entries, each name once: it lists a subset, such as the exposure's, once a dataset."""
+        handles, labels, handlers = super().get_handles_legend()
+        named = dict(zip(labels, handles))
+        return list(named.values()), list(named), handlers
+
+
 def _point_curves(viewer):
     """
     Add the light curves at the point (`_curve_sources`, `_curve`) as 1-D datasets of ``Time`` and ``Value``, linked as
-    the same and with their data's OBSID and STARTOBS for the master's exposure mark, in a new Scatter viewer; they
-    follow the point (`_PointCurves`, #208).
+    the same and with their data's OBSID and STARTOBS for the master's exposure mark, in a new Scatter viewer
+    (`_LightCurves`); they follow the point (`_PointCurves`, #208).
     """
     app = viewer.session.application
     collection = app.data_collection
@@ -3172,19 +3193,12 @@ def _point_curves(viewer):
     links = [LinkSame(curves[0].id[name], curve.id[name]) for curve in curves[1:] for name in ("Time", "Value")]
     if links:
         collection.add_link(links)
-    plot = app.new_data_viewer(ScatterViewer, data=curves[0])
+    plot = app.new_data_viewer(_LightCurves, data=curves[0])
     plot.state.x_att, plot.state.y_att = curves[0].id["Time"], curves[0].id["Value"]  # before the others join
     for curve in curves[1:]:
         plot.add_data(curve)
     plot.state.title = "Light curves at the point"
-    units = ", ".join(unit for unit in dict.fromkeys(curve.get_component("Value").units for curve in curves) if unit)
-
-    def label(text):  # glue's 'Value', set again as layers join, as the curves' units
-        if units and text == "Value":
-            plot.state.y_axislabel = units
-
-    plot.state.add_callback("y_axislabel", label)
-    label(plot.state.y_axislabel)
+    plot._update_axes()  # with every curve's units
     for layer in plot.state.layers:
         if isinstance(layer.layer, Data):
             layer.markers_visible, layer.line_visible = False, True
@@ -3195,20 +3209,12 @@ def _point_curves(viewer):
     follower.fit()
     plot.toolbar.actions["mpl:home"].triggered.connect(lambda *_: follower.fit())
     plot.state.add_callback("y_log", lambda *_: follower.fit())  # after glue's own, to the first curve
-    plot.get_handles_legend = partial(_named_once, plot)
     plot.state.legend.fontsize = 7
     plot.state.legend.visible = True
     coord.add_listener(follower._synced)  # which keeps it
     coord._timer.start()  # the time master's exposure, at once
     add_result(plot)
     return plot
-
-
-def _named_once(plot):
-    """glue's legend entries of ``plot``, each name once: it lists a subset, such as the exposure's, once a dataset."""
-    handles, labels, handlers = type(plot).get_handles_legend(plot)
-    named = dict(zip(labels, handles))
-    return list(named.values()), list(named), handlers
 
 
 # the raster panels' lines, the last on top: the point's thin, in the color of glue's crosshair, the others as a

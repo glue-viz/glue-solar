@@ -948,6 +948,9 @@ def test_a_restored_quicklook_keeps_its_light_curves_where_they_were(
     layers = [layer for layer in plot.layers if layer.layer.label in saved]
     assert len(layers) == 2
     assert all(layer.enabled and layer.state.line_visible for layer in layers)
+    assert plot.axes.get_ylabel() == "DN / s"  # not glue's 'Value'
+    names = [text.get_text() for text in plot.axes.get_legend().get_texts()]
+    assert names == [*saved, MARK]  # the exposure's once, not once a curve
     # the exposure of the dataset leading the time marks them again, in the session's own group, and a click leaves
     # them where they were
     spectrogram, raster_map = opened.viewers[-1][1], opened.viewers[-1][0]
