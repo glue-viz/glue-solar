@@ -1106,6 +1106,7 @@ def test_a_quicklook_kept_as_glue_quits_restores_from_the_menu(qtbot, monkeypatc
     browse_iris(app.session, app.data_collection)  # a quicklook of its slit-jaw image and two stacked windows
     panels = panels_list(app)
     tick(panels, entries(panels)[1][0], on=False)  # its first panel off
+    app.viewers[-1][0].toolbar.actions["solar:per_frame_limits"].trigger()  # which glue alone cannot restore
     qtbot.waitUntil(lambda: not panels._timer.isActive())
     expected = app.tab_names, [[type(viewer) for viewer in tab] for tab in app.viewers]
     labels, shown = [data.label for data in app.data_collection], entries(panels)
@@ -1123,6 +1124,7 @@ def test_a_quicklook_kept_as_glue_quits_restores_from_the_menu(qtbot, monkeypatc
     assert (restored.tab_names, [[type(viewer) for viewer in tab] for tab in restored.viewers]) == expected
     assert [data.label for data in restored.data_collection] == labels
     assert entries(panels_list(restored)) == shown  # its Panels list, beside its Point window
+    assert restored.viewers[-1][0].toolbar.tools["solar:per_frame_limits"].checked
 
 
 def test_the_last_session_with_a_path_diagram_restores_twice_alike(qtbot, monkeypatch, tmp_path):
@@ -1147,7 +1149,9 @@ def test_the_last_session_with_a_path_diagram_restores_twice_alike(qtbot, monkey
     qtbot.addWidget(app)
 
 
-@pytest.mark.parametrize("kind", ["empty", "values over 1 MB", "over 1 MB", "unserializable", "unwritable"])
+@pytest.mark.parametrize(
+    "kind", ["empty", "values over 1 MB", "over 1 MB", "unserializable", "unwritable", "per-frame limits"]
+)
 def test_a_session_glue_cannot_keep_leaves_the_last_one_and_shows_why(qtbot, monkeypatch, tmp_path, kind):
     monkeypatch.setattr(glue.config, "CFG_DIR", str(tmp_path))
     last = tmp_path / "glue-solar-last-session.glu"
@@ -1159,23 +1163,28 @@ def test_a_session_glue_cannot_keep_leaves_the_last_one_and_shows_why(qtbot, mon
         "over 1 MB": np.random.default_rng(0).random(100_000),  # 0.8 MB of values, 1.07 MB encoded
         "unserializable": da.ones(3),  # as data regridded on time from data read as they are viewed
         "unwritable": np.ones(3),
+        "per-frame limits": np.ones((3, 4, 5)),
     }
     if kind in values:
         app.data_collection.append(Data(x=values[kind], label="x"))
+    if kind == "per-frame limits":
+        viewer = app.new_data_viewer(ImageViewer, data=app.data_collection[0])
+        viewer.toolbar.actions["solar:per_frame_limits"].trigger()
     if kind == "unwritable":
 
         def replace(*args):
             raise PermissionError("read-only")
 
         monkeypatch.setattr(os, "replace", replace)
-    shown = []
+    shown, told = [], []
     monkeypatch.setenv("GLUE_TESTING", "False")  # glue raises the error instead while testing
     monkeypatch.setattr(QMessageBox, "exec_", lambda box: shown.append(box.text()))
+    monkeypatch.setattr(QMessageBox, "information", lambda parent, title, text: told.append(text))
     app.show()
     app.close()
     assert [path.name for path in tmp_path.glob("*.glu")] == [last.name]  # nor a temporary file
     assert last.read_text() == "the session before"
-    assert len(shown) == (kind != "empty")
+    assert (len(shown), len(told)) == {"empty": (0, 0), "per-frame limits": (0, 1)}.get(kind, (1, 0))
     reasons = {
         "values over 1 MB": "MB of values, over 1 MB",
         "over 1 MB": "MB, over 1 MB",
@@ -1183,3 +1192,4 @@ def test_a_session_glue_cannot_keep_leaves_the_last_one_and_shows_why(qtbot, mon
         "unwritable": "read-only",
     }
     assert all(text.startswith("Could not keep this session") and reasons[kind] in text for text in shown)
+    assert all(text.startswith("This session was not kept: 'Per-frame limits' is on") for text in told)

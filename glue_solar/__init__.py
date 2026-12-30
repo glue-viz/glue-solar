@@ -94,9 +94,19 @@ def _save_last_session(app):
     """
     Keep the session of ``app``, a shown glue application with data, as the last session, as glue's Export Session
     writes it with absolute paths to the files; one over 1 MB or that glue cannot save raises, leaving the last session
-    as it was.
+    as it was, as does one that glue would not open again, which a box says.
     """
     if not app.isVisible() or not len(app.data_collection):
+        return
+    # glue-core 1.28.0 cannot open such a viewer again; a quicklook's panels, opened again by glue-solar, it can
+    plain = [viewer for tab in app.viewers for viewer in tab if not hasattr(viewer, "_solar_key")]
+    if any(not getattr(layer, "stretch_global", True) for viewer in plain for layer in viewer.state.layers):
+        QtWidgets.QMessageBox.information(
+            app,
+            "Restore last session",
+            "This session was not kept: 'Per-frame limits' is on in an Image viewer outside a quicklook, and glue "
+            "cannot open such a session. Turn it off before you quit.",
+        )
         return
     held = sum(  # the values glue would save, not their files: less than the session, measured before encoding
         unbroadcast(component.data).nbytes  # a broadcast component saves its values before the broadcast

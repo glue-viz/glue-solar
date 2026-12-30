@@ -33,8 +33,9 @@ As glue quits with data loaded, glue-solar keeps the session, with absolute path
 ``~/.glue/glue-solar-last-session.glu``. "Restore last session" in the "Plugins" menu opens it
 as File → Open Session does.
 
-A session over 1 MB, such as one holding line maps, or one glue cannot save, is not kept. A message
-says why as glue quits, and the session kept before stays.
+A session over 1 MB, such as one holding line maps, or one glue cannot save or open again, as with
+"Per-frame limits" on in an Image viewer outside a quicklook, is not kept. A message says why as glue
+quits, and the session kept before stays.
 
 .. _glue_solar_users_guide_iris_save_frames:
 
