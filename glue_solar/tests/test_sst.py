@@ -1215,6 +1215,15 @@ def show_tab(app, qtbot, index):
     qtbot.wait(20)
 
 
+def test_the_spectra_of_a_narrow_window_show_their_wavelengths_in_full(sst_app, tmp_path):
+    waves = np.linspace(630.21, 630.27, 5)  # nm, as Fe I 6302's
+    cube, _ = stokes_cube(tmp_path / "cube.fits", waves=waves)
+    axes = quicklook(sst_app, [cube])["spectra"][0].axes
+    axes.figure.canvas.draw()
+    assert axes.xaxis.get_offset_text().get_text() == ""  # as '+6.302e2', over the axis's title
+    assert all(label.get_text().startswith("630.") for label in axes.get_xticklabels())
+
+
 def test_two_sst_quicklooks_keep_one_time(sst_app, qtbot, tmp_path):
     # one cube to a tab, the SST cubes whose scan times overlap or lie within a cadence of each other in one time
     # sync: the cube shown leads the time, and one shown next starts at its scan nearest that time, unless

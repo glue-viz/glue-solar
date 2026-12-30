@@ -132,6 +132,7 @@ class LineTool(Tool):
         self._resized = viewer.figure.canvas.mpl_connect("resize_event", self.refresh)  # the labels' overlaps change
         self.refresh()
         viewer.toolbar_added.connect(lambda: _check(self))
+        viewer.axes.ticklabel_format(axis="x", useOffset=False)  # a narrow window's wavelengths in full
 
     def activate(self):
         self.shown = not self.shown
