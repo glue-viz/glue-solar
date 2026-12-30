@@ -223,9 +223,11 @@ def _signed(name):
 
 def readable(layer, seen=()):
     """
-    Give each map chosen as the attribute of ``layer`` 99 % limits; those of a signed one (`_signed`) as far each side
-    of 0, blue toward us or where the blue wing is brighter, and those of bursts' labels and quality flags from 0 to 1,
-    any but 0 white; those then changed stay, as glue keeps each attribute's, and those of the maps ``seen``.
+    Give each map chosen as the attribute of ``layer`` 99 % limits, but 95 % to those of line fits, their velocities
+    aside, as a fit of noise can be thousands of km / s wide and as bright; those of a signed one (`_signed`) as far
+    each side of 0, blue toward us or where the blue wing is brighter, and those of bursts' labels and quality flags
+    from 0 to 1, any but 0 white; those then changed stay, as glue keeps each attribute's, and those of the maps
+    ``seen``.
     """
     seen = set(seen)
 
@@ -233,7 +235,7 @@ def readable(layer, seen=()):
         signed = _signed(cid.label)
         if cid not in seen:
             seen.add(cid)
-            layer.percentile = 99
+            layer.percentile = 95 if "fit_model" in layer.layer.meta and not signed else 99
             if signed:
                 furthest = max(-layer.v_min, layer.v_max)
                 layer.v_min, layer.v_max = -furthest, furthest
@@ -263,16 +265,16 @@ def _open(app, data, tab):
     return viewer
 
 
-def view(data_collection, result, tab=None):
+def view(data_collection, result, tab=None, names=None):
     """
     Open each map of ``result``, a dataset or a list, in a `QuicklookImageViewer` in ``tab``, which it was started from,
     or, closed since or not given, in the current tab, at its first component, and line moments at their velocity beside
-    it, below a quicklook's panels (`add_result`): readable (`readable`), at the scan or frame the data it is made from
-    are at, with a color bar and its subsets, of the quicklooks' Points the tab's or the followed one alone and no row or
-    column at one, longitude along x and the image filling the axes as on a quicklook's map; a table, such as the burst
-    events, opens none. Its pixels are linked to those of the dataset it is made from: through the helioprojective links
-    alone, glue inverts the WCS for the Point, 5 exposures off and 0.2 s more a step on 4000255147's sit-and-stare.
-    Return the last viewer opened, or None.
+    it, or at each of the components ``names`` beside each other, below a quicklook's panels (`add_result`): readable
+    (`readable`), at the scan or frame the data it is made from are at, with a color bar and its subsets, of the
+    quicklooks' Points the tab's or the followed one alone and no row or column at one, longitude along x and the image
+    filling the axes as on a quicklook's map; a table, such as the burst events, opens none. Its pixels are linked to
+    those of the dataset it is made from: through the helioprojective links alone, glue inverts the WCS for the Point, 5
+    exposures off and 0.2 s more a step on 4000255147's sit-and-stare. Return the last viewer opened, or None.
     """
     app, viewer = _application(data_collection), None
     if app is None:  # a script's, without a window
@@ -291,7 +293,10 @@ def view(data_collection, result, tab=None):
         if source is not None:  # its leading axes are the map's
             pairs = zip(source.pixel_component_ids, data.pixel_component_ids)
             data_collection.add_link([LinkSame(*pair) for pair in pairs])
-        cids = [data.main_components[0], *(cid for cid in data.main_components[1:] if cid.label == "velocity")]
+        if names:
+            cids = [data.id[name] for name in names]
+        else:
+            cids = [data.main_components[0], *(cid for cid in data.main_components[1:] if cid.label == "velocity")]
         opened = []
         for cid in cids:
             viewer = _open(app, data, tab)
@@ -319,7 +324,7 @@ def view(data_collection, result, tab=None):
                 # glue's side panel widens for the layer options of the map just opened: the room is what it leaves
                 QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.LayoutRequest)
                 room = viewer.parent().mdiArea().viewport().size()
-                width = min(room.width() // 2, 600)
+                width = min(room.width() // len(cids), 600)
                 for n, beside in enumerate(opened):
                     beside.viewer_size = (width, 400)
                     beside.move(n * width, max(room.height() - 400, 0))
@@ -338,7 +343,7 @@ def _add(data_collection, app, said, add, to_view, tab, result):
     else:
         add(result)
     if to_view:
-        view(data_collection, result, tab)
+        view(data_collection, result, tab, None if to_view is True else to_view)
     message = said(result) if said else None
     status = status_bar(data_collection)
     if message and status is not None:  # in place of what it says while it is computed
@@ -366,9 +371,10 @@ def start(data_collection, text, title, function, *args, said=None, add=None, vi
     """
     Compute ``function(*args)`` on glue-qt's `Worker`, while glue's status bar says ``text``, and add it, a dataset or
     a list, to ``data_collection``, or give it to ``add``, on the main thread, with ``view``, an analysis's, opening its
-    maps in the tab now shown (`view`), the status bar then saying ``said(result)``, if anything; or show its error in
-    glue-qt's error box ``title``; then refresh the right-click entries (`refresh_layer_actions`). A run that outlives
-    its glue window, closed or replaced by another session's, adds and shows nothing.
+    maps, or the components it lists, in the tab now shown (`view`), the status bar then saying ``said(result)``, if
+    anything; or show its error in glue-qt's error box ``title``; then refresh the right-click entries
+    (`refresh_layer_actions`). A run that outlives its glue window, closed or replaced by another session's, adds and
+    shows nothing.
     """
     worker = Worker(function, *args)
     app, status = _application(data_collection), status_bar(data_collection)

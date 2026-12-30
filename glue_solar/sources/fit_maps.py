@@ -297,8 +297,11 @@ def _check_running(data):
 def _fit_every_spectrum(tools, *_):
     """
     Add `_fit_maps` of the last IRIS fit on ``tools`` (`_viewer_fit`), fitted in the background (`analysis.start`) while
-    a progress dialog shows the tasks done, its Cancel stopping the run.
+    a progress dialog shows the tasks done, its Cancel stopping the run, and open the first line's intensity, velocity
+    and width.
     """
+    from glue_solar.fitters import _leaves, roles
+
     data, model = _viewer_fit(tools)
     _check_running(data)
     model, crop, unit, per_second, rest = _last_fit(data, model)
@@ -313,8 +316,11 @@ def _fit_every_spectrum(tools, *_):
     timer.start()
     dialog.show()  # at once
     title = "Could not fit the line maps"
+    line = next((index for index, leaf in enumerate(_leaves(model)) if roles(leaf)), None)
+    names = [f"{name}_{line}" for name in ("integrated_intensity", "velocity", "fwhm_velocity")]
+    view = True if line is None else names  # irispy's names; of a background alone its first map
     analysis.start(
-        data_collection, text, title, _fit_maps, data, model, crop, unit, per_second, rest, progress, view=True
+        data_collection, text, title, _fit_maps, data, model, crop, unit, per_second, rest, progress, view=view
     )
 
 

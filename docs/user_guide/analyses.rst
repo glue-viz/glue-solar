@@ -144,6 +144,12 @@ The result, ``<label> fit <rest>``, holds for each line ``i`` its ``velocity_i``
 has samples left out, missing or saturated. Then comes each parameter of the model. Each map but
 ``quality`` has ``<map> error``, from the fit's covariance.
 
+Three of its maps open side by side, those of the model's first line: ``integrated_intensity_i``,
+``velocity_i`` and ``fwhm_velocity_i``. For another line's or a parameter's, pick it as the layer's
+"attribute". Their limits are at 95 %, but a velocity's at 99 %, as some fits of noise are far wider
+and brighter than any line. On a stack, each map keeps to its own scan slider, not to the raster's or
+another map's.
+
 A script of your own that starts glue needs Python's ``if __name__ == "__main__":`` guard, as the
 fits run in processes that import it.
 

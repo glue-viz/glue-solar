@@ -422,8 +422,14 @@ def test_the_profile_fit_of_a_window_maps_every_spectrum_into_one_linked_dataset
     assert np.isnan(maps["velocity_1"][missing]).all()
     assert (maps["quality"][missing] == 1).all()  # irispy's no fit
     assert LINE[0] <= np.nanmin(maps["mean_1"]) < np.nanmax(maps["mean_1"]) <= LINE[1]
-    [*_, viewer] = app.viewers[0]  # glue's Image viewer of its first map
-    assert viewer.state.layers[0].attribute is maps.main_components[0]
+    _, *opened = app.viewers[0]  # the line's intensity, velocity and width side by side, each with its color bar
+    names = ["integrated_intensity_1", "velocity_1", "fwhm_velocity_1"]
+    assert [viewer.state.layers[0].attribute.label for viewer in opened] == names
+    # as fits of noise run away in width, but for a velocity, at 99 % and then as far each side of 0
+    assert [viewer.state.layers[0].percentile for viewer in opened] == [95, "Custom", 95]
+    first, *others = [viewer.parent().geometry() for viewer in opened]
+    assert [(sub.x(), sub.y()) for sub in others] == [(first.width() * n, first.y()) for n in (1, 2)]
+    assert all(viewer.toolbar.tools["solar:color_bar"].checked for viewer in opened)
     assert link_hpc(collection) == []
     linked = {cid for link in collection.links for cid in (link.get_to_id(), *link.get_from_ids())}
     assert set(maps.world_component_ids) <= linked
