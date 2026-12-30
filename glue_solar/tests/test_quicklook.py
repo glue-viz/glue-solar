@@ -1530,6 +1530,38 @@ def test_light_curves_at_a_stack_point(bare_app, qtbot, monkeypatch, scans):
     assert shown == ["Could not add the light curves\nSelect a point on a raster first."]
 
 
+@pytest.mark.filterwarnings("ignore:Attempting to set identical low and high ylims")  # the scans', of one file's values
+def test_a_slit_jaw_light_curve_says_when_its_channel_is_taken_at_the_point_s_step_alone(
+    bare_app, qtbot, tmp_path, irispy_test_files
+):
+    # as each channel of a raster of 2 or 4 steps can be: the point there is under the slit in every frame, a third to
+    # four fifths as bright as beside it on 3860356063
+    stack, _ = drifting_stack(tmp_path, irispy_test_files)
+    sji = image_data(find_irispy_test_file(irispy_test_files, SNS.format("SJI_1400_t000")))
+    lon, lat = describe.lon_lat(stack, (0, 56, 20, 0))
+    sji.meta["slit x position"] = describe.frame_pixels(sji, [np.arange(sji.shape[0]), 0, 0], lon, lat)[0]
+    raster_map = quicklook(bare_app, [stack, sji])["map"]
+    select_point(raster_map, 56, 20)
+    menu_action(raster_map, POINT_CURVES).trigger()
+    plot = bare_app.viewers[-1][-1]
+    [_, curve] = [layer.layer for layer in plot.state.layers if isinstance(layer.layer, Data)]
+    label = f"{sji.label} light curve"
+    assert curve.label == f"{label} under the slit"
+    legends = []
+    for step, named in ((80, label), (56, f"{label} under the slit")):  # as the point moves, 4 pixels off the slit
+        select_point(raster_map, step, 20)
+        qtbot.waitUntil(lambda named=named: curve.label == named)
+        plot.figure.canvas.draw()
+        legends.append(plot.axes.get_legend())
+        assert named in [text.get_text() for text in legends[-1].get_texts()]
+    assert legends[0] is legends[1]  # not made anew, back from where the user dragged it
+    # but a curve the user named keeps the name
+    curve.label, before = "loop top", curve["Value"].copy()
+    select_point(raster_map, 80, 20)
+    qtbot.waitUntil(lambda: not np.array_equal(curve["Value"], before, equal_nan=True))
+    assert curve.label == "loop top"
+
+
 def test_a_light_curve_of_nan_alone_leaves_the_others_their_range(bare_app, irispy_test_files):
     raster, sji = sit_and_stare(irispy_test_files)
     quicklook(bare_app, [raster, sji])
@@ -1559,7 +1591,7 @@ def test_a_slit_jaw_light_curve_at_a_stack_point(irispy_data):
     """3620107423's 29 scans of a 4-step raster and its SJI 1400: each frame at the scan nearest it at the step."""
     [stack] = raster_data(irispy_data("iris_l2_20250613_123658_3620107423_raster.tar.gz"), ["C II 1336"], stack=True)
     sji = image_data(irispy_data("iris_l2_20250613_123658_3620107423_SJI_1400_t000.fits.gz"))
-    times, values = _curve(sji, stack, (0, 2, 200), None)
+    times, values, _ = _curve(sji, stack, (0, 2, 200), None)
     np.testing.assert_array_equal(times, sji[sji.id["Time"]][:, 0, 0])
     np.testing.assert_array_equal(values, expected_sji_curve(stack, sji, 200, step=2))
     assert np.isfinite(values).all()  # the first frame too, 0.508 of the 20.6 s cadence before its scan
@@ -1570,9 +1602,10 @@ def test_a_slit_jaw_light_curve_at_a_scanning_raster_point(irispy_data):
     """3620106076's 128-step scan and its SJI 2832: one place in every frame, placed with that frame's own pointing."""
     [raster] = raster_data([irispy_data("iris_l2_20170305_164021_3620106076_cutout_2832_raster.fits.gz")])
     sji = image_data(irispy_data("iris_l2_20170305_164021_3620106076_cutout_SJI_2832.fits.gz"))
-    _, values = _curve(sji, raster, (64, 194), None)
+    _, values, shadow = _curve(sji, raster, (64, 194), None)
     np.testing.assert_array_equal(values, expected_sji_curve(raster, sji, 194, step=64))
     assert np.isfinite(values).all()
+    assert shadow == ""  # the slit passes it in one frame
 
 
 def test_an_sji_point_moves_no_raster_panel(bare_app, qtbot, irispy_test_files):

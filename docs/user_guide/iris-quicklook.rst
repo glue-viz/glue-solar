@@ -146,8 +146,9 @@ The Coordinate menu's "Point" submenu plots the data through the point. Each plo
   exposures or scans, and one for each slit-jaw channel the quicklook shows. A window's curve is over
   the wavelength or band its map shows when the entry is chosen, else its line core. Each curve is a
   new dataset: ``<label> light curve <wavelength>``, a band's written as ``2796.17–2796.37``, or
-  ``<label> light curve`` for a slit-jaw image. On a sit-and-stare raster that one ends in
-  ``under the slit``: the point is under the slit in every frame, so the curve is of the slit's shadow.
+  ``<label> light curve`` for a slit-jaw image. That one ends in ``under the slit`` where the point is
+  under it in most frames, so that the curve is of the slit's shadow: on a sit-and-stare raster, and on
+  one of a few steps at the step its slit-jaw channel is taken at.
   "ECSV (with Time)" exports a curve (see :ref:`Exporting derived data
   <glue_solar_users_guide_exporting_derived_data>`).
 - **"Row at the point"** and **"Column at the point"**, on any raster map: the map's row along x, or

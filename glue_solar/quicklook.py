@@ -2746,18 +2746,23 @@ def _rate(source):
     return source.find_component_id(f"{cid.label} DN / s") or cid
 
 
+# The end of the label of a slit-jaw light curve of the slit's shadow (`_curve`)
+_SHADOW = " under the slit"
+
+
 def _curve(source, raster, pixel, band):
     """
     The times and values (`_rate`) of ``source`` at ``pixel`` of ``raster`` (wavelength aside): a raster window's along
     its first axis, the mean, NaN left out, over the wavelength pixels ``band``, as a cut's Profile (#183); a slit-jaw
     image's at the raster pixel's place in each frame at the nearest exposure or scan, NaN past half a cadence or
-    off the frame.
+    off the frame. Then `_SHADOW` where that place is under the slit in most frames, as on a sit-and-stare, or on a
+    raster of few steps whose slit-jaw channel is taken at that step alone, else "".
     """
     cid = _rate(source)
     if describe.role(source) == "raster":
         view = (slice(None), *pixel[1:])
         values = compute_statistic("mean", source[cid, (*view, band)], axis=-1)
-        return source[source.id["Time"], (*view, band.start)], values
+        return source[source.id["Time"], (*view, band.start)], values, ""
     frames = np.arange(source.shape[0])
     times, lead, match = describe.times(source, None), list(pixel), True
     if describe.time_axis(raster) == 0:
@@ -2769,7 +2774,9 @@ def _curve(source, raster, pixel, band):
     inside = match & (0 <= y) & (y < source.shape[1]) & (0 <= x) & (x < source.shape[2])  # NaN never is
     values = np.full(frames.shape, np.nan)
     values[inside] = source[cid, (frames[inside], y[inside].astype(int), x[inside].astype(int))]
-    return times, values
+    under = abs(x - source.meta.get("slit x position", np.nan))[inside] <= 1  # its slit is 1 or 2 pixels wide
+    shadow = describe.is_sit_and_stare(raster) or np.count_nonzero(under) > under.size / 2
+    return times, values, _SHADOW if shadow else ""
 
 
 class _PointCurves(QObject):
@@ -2784,7 +2791,8 @@ class _PointCurves(QObject):
         super().__init__()
         self.coordinator, self.group, self.raster = coordinator, group, raster
         self.plot = self.fitted = None  # their Scatter viewer while open, and the y range `fit` gave it
-        self.curves, self.shown = [], None  # (curve, its dataset, its wavelength pixels), and the `point` they show
+        # (curve, its dataset, its wavelength pixels, its label but for `_SHADOW`), and the `point` they show
+        self.curves, self.shown = [], None
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(250)
@@ -2808,8 +2816,15 @@ class _PointCurves(QObject):
         if point in (None, self.shown):
             return
         self.shown, (pixel, _) = point, point
-        for curve, source, band in self.curves:
-            times, values = _curve(source, self.raster, pixel, band)
+        legend = None if self.plot is None else self.plot.axes.get_legend()
+        for curve, source, band, label in self.curves:
+            times, values, shadow = _curve(source, self.raster, pixel, band)
+            if curve.label in (label, label + _SHADOW):  # else the user's name
+                # in the legend too, which glue names once: in place, as one drawn anew leaves where the user dragged it
+                for text in () if legend is None else legend.get_texts():
+                    if text.get_text() == curve.label:
+                        text.set_text(label + shadow)
+                curve.label = label + shadow
             curve.update_components({curve.id["Time"]: times, curve.id["Value"]: values})
         if self.plot is not None and (self.plot.state.y_min, self.plot.state.y_max) == self.fitted:  # not zoomed since
             self.fit()
@@ -2896,17 +2911,15 @@ def _point_curves(viewer):
             label = f"{source.label} light curve {at}"
         else:
             band, label = None, f"{source.label} light curve"
-            if describe.is_sit_and_stare(raster):
-                label += " under the slit"  # whose shadow covers the point in every frame
-        times, values = _curve(source, raster, pixel, band)
-        curve = Data(label=label, Time=times, Value=values)
+        times, values, shadow = _curve(source, raster, pixel, band)
+        curve = Data(label=label + shadow, Time=times, Value=values)
         rate = _rate(source)  # by its name, as a session opened again has lost its unit
         curve.get_component("Value").units = (
             "DN / s" if rate.label.endswith(" DN / s") else source.get_component(rate).units
         )
         curve.meta = {name: source.meta[name] for name in ("OBSID", "STARTOBS")}
         curve.style.color = to_hex(f"C{i % 10}")  # glue gives every dataset the same gray
-        follower.curves.append((curve, source, band))
+        follower.curves.append((curve, source, band, label))
     follower.shown = follower.point()
     curves = [curve for curve, *_ in follower.curves]
     collection.extend(curves)
