@@ -434,6 +434,27 @@ def test_an_aia_map_session_restores_its_colormap_and_measure_s_km(app, qtbot, m
     assert lengths[1] == lengths[0]
 
 
+def test_a_session_restores_an_analysis_s_maps_titled_by_quantity(app, qtbot, monkeypatch, tmp_path, scan_path):
+    [raster] = raster_data([scan_path], ["Si IV 1403"])
+    maps = line_moments(raster, 1402.77)
+    app.data_collection.extend([raster, maps])
+    velocity = analysis.view(app.data_collection, maps).state.layers[0]
+    velocity.v_min, velocity.v_max = -20, 20
+    app.save_session(str(tmp_path / "maps.glu"))
+    restored = restore(qtbot, monkeypatch, tmp_path / "maps.glu", show=True)
+    [viewers] = restored.viewers
+    for viewer, name in zip(viewers, ("intensity", "velocity"), strict=True):
+        assert viewer.parent().windowTitle() == f"{name}: {maps.label}"
+    gray, layer = (viewer.state.layers[0] for viewer in viewers)
+    assert (layer.cmap.name, layer.v_min, layer.v_max) == ("RdBu_r", -20, 20)  # as saved
+    layer.attribute = layer.layer.id["width"]  # the title follows the map shown, though it was saved at another
+    assert viewers[1].parent().windowTitle() == f"width: {maps.label}"
+    # and so do the colors and limits, as before the session: they stayed blue to red, at Min/Max
+    assert (layer.cmap, layer.percentile) == (gray.cmap, 99)
+    gray.attribute = gray.layer.id["velocity"]
+    assert (gray.cmap.name, gray.v_min) == ("RdBu_r", pytest.approx(-gray.v_max))
+
+
 def test_a_session_restores_a_profile_along_the_last_axis_in_its_unit(app, qtbot, monkeypatch, tmp_path):
     installed = ProfileViewerState._update_priority is glue_patches._update_priority
     assert installed == glue_patches.needs_profile_restore_workaround()  # probes glue's own method

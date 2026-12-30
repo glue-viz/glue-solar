@@ -1463,6 +1463,19 @@ class QuicklookImageViewer(ImageViewer):
         self.figure.canvas.mpl_connect("button_press_event", self._edit_point)
         self.figure.canvas.mpl_connect("button_release_event", self._zoomed)
         self.toolbar_added.connect(lambda: self.toolbar.tool_deactivated.connect(self._point_again))
+        self.state.add_callback("layers", self._retitle)  # also as a layer's attribute changes
+
+    @property
+    def window_title(self):
+        """
+        The title of its own, as a quicklook's panel has, else the quantity and dataset shown: on the title bar alone,
+        as glue-qt's side panels are as wide as the viewer's name above them, at the cost of the panels.
+        """
+        layer = next((layer for layer in self.state.layers if layer.layer is self.state.reference_data), None)
+        return self.state.title or (f"{layer.attribute.label}: {layer.layer.label}" if layer else super().window_title)
+
+    def _retitle(self, *_):
+        self.update_window_title()
 
     def _point_again(self):
         """Take the Pixel tool back as another mouse mode, or a button such as Home, ends in the active panel."""
@@ -1576,6 +1589,17 @@ class QuicklookImageViewer(ImageViewer):
         panels = _viewers(tab._solar_quicklook.viewers)
         first = next((p for p in panels if isinstance(p, ImageViewer) and not p._closed), None)
         return {**rec, "quicklook": _recipe(self.session.application, tab, context)} if self is first else rec
+
+    @classmethod
+    def __setgluestate__(cls, rec, context):
+        """An analysis's map as it was, its other maps to open readable: a quicklook's panels come of its recipe."""
+        from glue_solar.sources.analysis import readable
+
+        viewer = super().__setgluestate__(rec, context)
+        for layer in viewer.state.layers:
+            if layer.layer is viewer.state.reference_data:
+                readable(layer, seen=[layer.attribute])
+        return viewer
 
 
 def _line_core(raster):

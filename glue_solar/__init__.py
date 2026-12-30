@@ -10,7 +10,7 @@ from functools import partialmethod
 
 import glue.config
 import qtpy
-from glue.config import fit_plugin, menubar_plugin, stretches, unit_converter
+from glue.config import colormaps, fit_plugin, menubar_plugin, stretches, unit_converter
 from glue.core import Data, HubListener
 from glue.core.message import Message
 from glue.core.state import GlueSerializer
@@ -22,6 +22,7 @@ from glue_qt.utils.decorators import messagebox_on_error
 from glue_qt.viewers.image import ImageViewer
 from glue_qt.viewers.image.profile_viewer_tool import ProfileViewerTool
 from glue_qt.viewers.profile import ProfileViewer
+from matplotlib.cm import RdBu_r
 from qtpy import QtGui, QtWidgets
 
 from astropy.visualization import PowerStretch
@@ -230,6 +231,9 @@ def _setup():
     # Every sunpy colormap, under its own name; glue-qt draws each one's icon once (`glue_patches.update_icons`)
     for name in sorted(cmlist):
         _add_colormap(name)
+    # The line maps' velocities, blue toward us (`analysis.view`), where glue's own 'Red-Blue' has them red
+    if all(cmap is not RdBu_r for _, cmap in colormaps.members):
+        colormaps.add("Blue-Red", RdBu_r)
     # Gamma stretches, value ** gamma between the limits; glue creates a stretch from its class with no arguments
     for gamma in (0.4, 0.75, 1.5, 2.2):
         if f"gamma_{gamma}" not in stretches.members:

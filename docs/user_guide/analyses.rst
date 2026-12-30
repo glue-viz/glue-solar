@@ -14,6 +14,10 @@ Its ``Time`` is that of each raster step. The result's ``meta`` holds the observ
 and on. To save a map of one scan with its coordinates, see :ref:`Exporting derived data
 <glue_solar_users_guide_exporting_derived_data>`.
 
+The title of the viewer names the map it shows; pick another as the layer's "attribute". The maps
+fill the viewer, at 99 % limits and with a color bar. Velocities are blue toward us and red away, in
+the color map "Blue-Red", with limits as far each side of 0.
+
 Should an analysis refuse its data, glue says why and adds nothing. A setting it refuses is said over
 its dialog, which stays open with everything typed.
 
@@ -30,7 +34,7 @@ Line maps
    -107 to 107 km / s unless changed, ±0.5 Å at Si IV 1402.77. Optionally, type continuum windows,
    line-free ranges outside the velocities such as ``1401.6-1402.1, 1403.5-1404.3``, and tick
    "Error maps".
-5. Press OK.
+5. Press OK. The line moments open twice, side by side: ``intensity`` and ``velocity``.
 
 To take the velocities from a spectrum, drag a range over the line on the "Collapse" or "Fit" tab
 of a Profile viewer of the window, such as a quicklook's spectrum panel (see :ref:`The spectrum

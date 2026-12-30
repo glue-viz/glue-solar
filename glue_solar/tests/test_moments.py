@@ -112,9 +112,10 @@ def test_the_action_adds_one_linked_dataset_in_a_viewer(
         "moments_center": 1402.77,
         "moments_velocity_range": (-107.0, 107.0),
     }
-    [[viewer]] = app.viewers  # glue's Image viewer of its first map
-    assert viewer.state.layers[0].attribute is maps.main_components[0]
-    assert viewer.state.x_att is maps.pixel_component_ids[0]  # the steps, as on a quicklook's map
+    [viewers] = app.viewers
+    assert [viewer.state.layers[0].attribute.label for viewer in viewers] == ["intensity", "velocity"]
+    # the steps, as on a quicklook's map
+    assert all(viewer.state.x_att is maps.pixel_component_ids[0] for viewer in viewers)
     # on the raster's steps and slit pixels, its helioprojective coordinates linked with the others'
     assert maps.coords.world_axis_units == ("arcsec", "arcsec")
     for cid, raster_cid in zip(maps.world_component_ids, raster.world_component_ids):
@@ -139,6 +140,43 @@ def test_a_raster_whose_time_was_renamed_or_removed_gives_its_maps(scan_path):
     raster.remove_component(time)
     timeless = line_moments(raster, 1402.77)
     assert [cid.label for cid in timeless.main_components] == [cid.label for cid in maps.main_components[:-1]]
+
+
+def test_the_line_moments_open_readable(app, qtbot, monkeypatch, scan_path):
+    # one viewer opened, titled "2D Image", at square pixels, a sliver, with the limits of the hottest pixel
+    [raster] = raster_data([scan_path], ["Si IV 1403"])
+    app.data_collection.append(raster)
+    app.resize(1440, 900)
+    app.show()
+    answer(monkeypatch, "1402.77")
+    maps = run(app, qtbot, raster)
+    [viewers] = app.viewers
+    titles = [f"{name}: {maps.label}" for name in ("intensity", "velocity")]
+    assert [viewer.parent().windowTitle() for viewer in viewers] == titles
+    left, right = (viewer.parent().geometry() for viewer in viewers)
+    assert (right.left(), right.top()) == (left.left() + left.width(), left.top())
+    assert right.right() < app.tab().viewport().width()
+    for viewer in viewers:
+        assert (viewer.state.aspect, viewer.toolbar.tools["solar:color_bar"].checked) == ("auto", True)
+        assert (viewer.state.x_min, viewer.state.x_max) == (-0.5, maps.shape[0] - 0.5)
+    intensity, velocity = (viewer.state.layers[0] for viewer in viewers)
+    low, high = np.nanpercentile(maps["intensity"], [0.5, 99.5])
+    assert (intensity.v_min, intensity.v_max) == pytest.approx((low, high))
+    # a velocity's as far each side of 0, blue toward us
+    furthest = np.abs(np.nanpercentile(maps["velocity"], [0.5, 99.5])).max()
+    assert (velocity.v_min, velocity.v_max) == pytest.approx((-furthest, furthest))
+    red, _, blue, _ = velocity.cmap(0.1)
+    assert blue > red
+    # another map chosen in the layer options: titled and shown by the same rules, and the limits chosen stay
+    gray = intensity.cmap
+    intensity.v_max = high / 2
+    intensity.attribute = maps.id["velocity"]
+    assert viewers[0].parent().windowTitle() == titles[1]
+    assert (intensity.v_min, intensity.v_max, intensity.cmap) == (velocity.v_min, velocity.v_max, velocity.cmap)
+    intensity.attribute = maps.id["velocity_width"]  # km / s too, but no direction
+    assert (intensity.percentile, intensity.cmap) == (99, gray)
+    intensity.attribute = maps.id["intensity"]
+    assert (viewers[0].parent().windowTitle(), intensity.v_max, intensity.cmap) == (titles[0], high / 2, gray)
 
 
 def test_the_typed_velocity_range_and_cancel(app, qtbot, monkeypatch, scan_path):
@@ -251,8 +289,8 @@ def test_a_stack_gives_each_scans_maps_at_its_coordinates(
     answer(monkeypatch, "1402.77")
     maps = run(app, qtbot, stack)
     assert maps.shape == stack.shape[:-1]
-    [[viewer]] = app.viewers
-    assert viewer.state.x_att is maps.pixel_component_ids[1]  # the steps
+    [viewers] = app.viewers
+    assert all(viewer.state.x_att is maps.pixel_component_ids[1] for viewer in viewers)  # the steps
     assert link_hpc(collection) == []
     for k, path in enumerate(stack_paths):
         [scan] = raster_data([path], ["Si IV 1403"])

@@ -10,11 +10,13 @@ import itertools
 from functools import partial
 
 import numpy as np
+from glue.config import colormaps
 from glue.core.data import Data
 from glue.core.link_helpers import LinkSame
 from glue.core.util import disambiguate
 from glue_qt.utils.decorators import messagebox_on_error
 from glue_qt.utils.threading import Worker
+from matplotlib.cm import RdBu_r
 from qtpy import QtCore, QtWidgets
 
 import astropy.units as u
@@ -23,6 +25,7 @@ from astropy.wcs.wcsapi.wrappers import SlicedLowLevelWCS
 
 from glue_solar import describe
 from glue_solar.glue_patches import _application, refresh_layer_actions
+from glue_solar.lines import KM_S
 from glue_solar.quicklook import QuicklookImageViewer, _show, coordinator
 from glue_solar.sources.loaders.iris import (
     _AXIS_NAMES,
@@ -214,10 +217,34 @@ def form(title):
     return dialog, QtWidgets.QFormLayout(dialog)
 
 
+def readable(layer, seen=()):
+    """
+    Give each map chosen as the attribute of ``layer`` 99 % limits, and a velocity's as far each side of 0, blue toward
+    us; those then changed stay, as glue keeps each attribute's, and those of the maps ``seen``.
+    """
+    seen = set(seen)
+
+    def dress(cid):
+        velocity = layer.layer.get_component(cid).units == KM_S.to_string()
+        if cid not in seen:
+            seen.add(cid)
+            layer.percentile = 99
+            if velocity and layer.v_min < 0 < layer.v_max:  # else a width, or its error
+                layer.v_min, layer.v_max = -max(-layer.v_min, layer.v_max), max(-layer.v_min, layer.v_max)
+        if velocity and layer.v_min < 0 < layer.v_max:
+            layer.cmap = RdBu_r
+        elif layer.cmap == RdBu_r:  # a session's is another object
+            layer.cmap = layer.layer.style.preferred_cmap or colormaps.members[0][1]  # as glue
+
+    dress(layer.attribute)
+    layer.add_callback("attribute", dress)
+
+
 def view(data_collection, result):
     """
     Open each map of ``result``, a dataset or a list, in a `QuicklookImageViewer` in the current tab, at its first
-    component and with its subsets, of the quicklooks' Points the followed one alone, longitude along x as on a
+    component, and line moments at their velocity beside it, readable (`readable`), with a color bar and its subsets,
+    of the quicklooks' Points the followed one alone, longitude along x and the image filling the axes as on a
     quicklook's map; a table, such as the burst events, opens none. Its pixels are linked to those of the dataset it is
     made from: through the helioprojective links alone, glue inverts the WCS for the Point, 5 exposures off and 0.2 s
     more a step on 4000255147's sit-and-stare. Return the last viewer opened, or None.
@@ -234,14 +261,26 @@ def view(data_collection, result):
         if source is not None:  # its leading axes are the map's
             pairs = zip(source.pixel_component_ids, data.pixel_component_ids)
             data_collection.add_link([LinkSame(*pair) for pair in pairs])
-        viewer = app.new_data_viewer(QuicklookImageViewer, data=data)
-        for group in coord._owners:  # the followed Point alone, as on the quicklook's panels
-            if group is not coord.group:
-                _show(viewer, group, False)
-        state = viewer.state
-        for cid in data.world_component_ids:
-            if cid.label == _AXIS_NAMES[_HPC[0]]:  # glue puts a raster's slit along x
-                state.x_att_world = cid
+        cids = [data.main_components[0], *(cid for cid in data.main_components[1:] if cid.label == "velocity")]
+        for n, cid in enumerate(cids):
+            viewer = app.new_data_viewer(QuicklookImageViewer, data=data)
+            for group in coord._owners:  # the followed Point alone, as on the quicklook's panels
+                if group is not coord.group:
+                    _show(viewer, group, False)
+            state = viewer.state
+            for world in data.world_component_ids:
+                if world.label == _AXIS_NAMES[_HPC[0]]:  # glue puts a raster's slit along x
+                    state.x_att_world = world
+            if source is not None:  # a raster's: its few steps are a sliver at square pixels
+                state.aspect = "auto"
+                state.reset_limits()
+            state.layers[0].attribute = cid
+            readable(state.layers[0])
+            viewer.toolbar.tools["solar:color_bar"].activate()
+            if len(cids) > 1:  # beside each other at the foot of the tab, where a quicklook's maps stay in sight
+                room = viewer.parent().mdiArea().viewport().size()
+                viewer.viewer_size = (min(room.width() // 2, 600), 400)
+                viewer.move(n * viewer.viewer_size[0], max(room.height() - 400, 0))
     return viewer
 
 

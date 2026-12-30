@@ -2055,6 +2055,7 @@ def test_every_sunpy_colormap_is_listed(qtbot, monkeypatch, irispy_test_files):
     glue_solar.setup()
     glue_solar.setup()
     listed = colormaps.default_members() + [[cmlist[name].name, cmlist[name]] for name in sorted(cmlist)]
+    listed.append(["Blue-Red", matplotlib.colormaps["RdBu_r"]])  # the line maps' velocities
     assert colormaps.members == listed
     sji = load_data(str(find_irispy_test_file(irispy_test_files, SIT_AND_STARE.format("SJI_1400_t000"))))
     rhessi = read_sunpy_map(sunpy.data.test.get_test_filepath("hsi_image_20101016_191218.fits"))
