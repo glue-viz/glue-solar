@@ -773,6 +773,29 @@ def test_a_restored_quicklook_keeps_a_dataset_dragged_onto_a_panel(
     assert shown_on(again)[0] == other.label
 
 
+def test_a_layer_removed_from_a_quicklook_s_panel_stays_removed(app, qtbot, monkeypatch, tmp_path, irispy_test_files):
+    files = [find_irispy_test_file(irispy_test_files, SNS.format(name)) for name in SNS_FILES]
+    raster, other = raster_data(files[:1], ["Si IV 1403", "Mg II k 2796"])
+    viewers = quicklook(app, [raster, other, *map(image_data, files[1:2])], window=["Si IV 1403", "Mg II k 2796"])
+    draw_region(app, viewers["map"], RectangularROI(80.3, 100.6, 10.3, 19.8))
+    for panel in (viewers["sji"][0], viewers["spectrum"]):
+        [region] = [layer.layer for layer in panel.layers if layer.layer.label == "Subset 2"]
+        panel.remove_subset(region)
+
+    def shows(tab):
+        viewers = tab._solar_quicklook.viewers
+        panels = (viewers["map"], viewers["sji"][0], viewers["spectrum"])
+        return ["Subset 2" in [layer.layer.label for layer in panel.state.layers] for panel in panels]
+
+    assert shows(app.tab(1)) == [True, False, False]
+    app.save_session(str(tmp_path / "removed.glu"), absolute_paths=False)
+    restored = restore(qtbot, monkeypatch, tmp_path / "removed.glu")
+    assert shows(restored.tab(1)) == [True, False, False]
+    # nor does it come back as 'Show this window's panels' opens the panels again
+    switch(qtbot, with_windows(qtbot, viewers)["windows"][0]["spectrum"])
+    assert shows(app.tab(1))[1] is False
+
+
 def test_a_restored_quicklook_neither_asks_about_nor_profiles_a_cube_hidden_on_its_spectrum_panel(
     app, qtbot, monkeypatch, tmp_path, irispy_test_files
 ):

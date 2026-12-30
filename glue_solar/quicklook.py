@@ -2253,7 +2253,9 @@ def _reopen(app, tab, recipe, context=None):
     coordinator(collection).set_master(find(recipe["master"]))
     for group in map(find, recipe["cuts"] if context is None else ()):  # a session's once its viewers are back
         collection.remove_subset_group(group)  # made again
-    viewers = _fill(app, tab, datasets, recipe["window"], recipe["main"], find(recipe["point"]), recipe["shown"])
+    point = find(recipe["point"])
+    viewers = _fill(app, tab, datasets, recipe["window"], recipe["main"], point, recipe["shown"])
+    made = tab._solar_quicklook.group if point is None else None  # a new point, for one the user deleted
     saved = {(role, find(data), nth): (off, states) for _, (role, data, nth), off, states in recipe["panels"]}
     for panels in tab.findChildren(_Panels)[-1:]:  # the new list; first, as a panel off's stale sliders move the point
         for item, panel in panels.panels:
@@ -2273,7 +2275,7 @@ def _reopen(app, tab, recipe, context=None):
             else:
                 panel.add_data(data)
         panel.state.update_from_dict(state)
-        for layer in panel.state.layers:
+        for layer in list(panel.state.layers):
             new = layer.layer
             # a cut's subset is of the group `_fill` made again, not of the one saved: by its label on the same dataset
             same = [each for each in layers if each["layer"] is new] or [
@@ -2282,7 +2284,10 @@ def _reopen(app, tab, recipe, context=None):
                 if isinstance(each["layer"], Subset) and isinstance(new, Subset)
                 if (each["layer"].label, each["layer"].data) == (new.label, new.data)
             ]
-            layer.update_from_dict({**same[0], "layer": new} if same else {})
+            if same:
+                layer.update_from_dict({**same[0], "layer": new})
+            elif layers and (made is None or getattr(new, "group", None) is not made):  # the user removed it
+                panel.state.layers.remove(layer)
 
 
 @session_patch()
