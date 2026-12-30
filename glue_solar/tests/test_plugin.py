@@ -71,6 +71,7 @@ from qtpy.QtWidgets import (
     QListWidget,
     QMessageBox,
     QPushButton,
+    QStatusBar,
     QToolBar,
     QWidget,
 )
@@ -213,6 +214,20 @@ def first_window(app, qtbot, monkeypatch):
     monkeypatch.setattr("glue_qt.app.application.load_plugins", lambda **_: glue_solar.setup())
     qtbot.addWidget(window := GlueApplication())
     return window
+
+
+def test_the_observation_browser_opens_from_the_first_button_of_glue_s_toolbar(app, first_window):
+    # it was in the Plugins menu alone, beside an Import Data button that opens a file at a time
+    for window in (app, first_window):
+        toolbar = window._data_toolbar
+        first = toolbar.actions()[0]
+        [menu] = [each.menu() for each in window.menuBar().actions() if each.text() == "&Plugins"]
+        assert first in menu.actions()
+        assert first.text() == "Browse observations…"
+        assert not first.icon().isNull()
+        assert toolbar.widgetForAction(first).toolButtonStyle() == Qt.ToolButtonTextBesideIcon
+        # Qt adds the status bar at its first message, which moved the panels once laid out
+        assert window.findChildren(QStatusBar, options=Qt.FindDirectChildrenOnly)
 
 
 def test_reset_session_asks_before_it_closes_everything(app, first_window, monkeypatch):

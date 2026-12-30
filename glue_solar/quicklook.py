@@ -1036,8 +1036,9 @@ class Coordinator(HubListener):
 
     def time_status(self, viewer):
         """
-        What ``viewer``'s readout says about time: ("master", timing step or None), ("match", offset) or
-        ("no match", offset), with the offset of its time from the master's; None outside time sync.
+        What ``viewer``'s readout says about time: ("master", timing step or None), ("match", offset), ("no match",
+        offset) or, where the user clicked its frame for the point (`on_frame_clicked`) and the raster leads, ("clicked",
+        offset), with the offset of its time from the master's; None outside time sync.
 
         A follower's offset is its displayed frame's, or the nearest frame's while it displays its time
         axis, a match within half its cadence. A scanning raster's is its timing step's, a match while
@@ -1062,7 +1063,13 @@ class Coordinator(HubListener):
         state = viewer.state
         if axis not in _shown(state) and len(state.slices) == data.ndim:
             offset = times[int(getattr(state.slices[axis], "center", state.slices[axis]))] - when
-        return ("match" if abs(offset) <= margin else "no match", offset)
+        if abs(offset) <= margin:
+            return ("match", offset)
+        # the slit is there at the point's time, not at that of another image that leads
+        raster = describe.same_file(master, getattr(self.point, "reference_data", None))
+        inside = not self.outside_raster(viewer)
+        clicked = raster and inside and self.on_frame_clicked(viewer) and not np.isnat(offset)
+        return ("clicked" if clicked else "no match", offset)
 
     def on_frame_clicked(self, viewer):
         """Whether ``viewer`` shows the slit-jaw frame whose click set the point, which stays whatever its time."""
@@ -1541,9 +1548,19 @@ class QuicklookImageViewer(ImageViewer):
         return None
 
     def set_status(self, message):
-        """glue-qt's status line but for the mouse modes' hints, which a narrow panel's frame time clips."""
-        if self.toolbar is None or message != getattr(self.toolbar.active_tool, "status_tip", None):
+        """
+        glue-qt's status line, the mouse modes' hints in glue's own, as a narrow panel's frame time clips them, but
+        Pixel's, the mode on while no other is.
+        """
+        tool, bar = getattr(self.toolbar, "active_tool", None), self.session.application.statusBar()
+        if tool is None or message != tool.status_tip:
             super().set_status(message)
+        elif tool.tool_id != "image:point_selection":
+            self._hint = message
+            bar.showMessage(message)
+            return
+        if bar.currentMessage() == vars(self).get("_hint"):  # its mode ended
+            bar.clearMessage()
 
     def _on_resize(self, *args):
         """glue's fit of the limits to the axes' new shape, which keeps their area, so can crop what `_zoom` shows."""
@@ -2202,7 +2219,8 @@ def _fill(app, tab, datasets, window=None, main=None, group=None, shown=()):
     if point is not None:  # first, as glue-qt then fills its side panels for the map, which can widen them
         tab.setActiveSubWindow(viewers["map"].parent())
         viewers["map"].toolbar.active_tool = "image:point_selection"
-    QApplication.processEvents(QEventLoop.ExcludeUserInputEvents)  # let the tab take its final size
+    for _ in range(2):  # let the tab take its final size, glue-qt's side panels theirs for the map in the second turn
+        QApplication.processEvents(QEventLoop.ExcludeUserInputEvents)
     _arrange(tab, viewers)
     if "sji" in viewers or "wing" in viewers or "imager" in viewers:  # an IRIS, SST or DKIST pair's quicklook
         # and the panels theirs, before the slit-jaw or map limits take the axes' aspect
@@ -3305,6 +3323,9 @@ def _sync_text(status):
         return "leads time" if value is None else f"step {value}"  # those it leads give their offset from it
     if kind == "match":
         return f"Δt {value / np.timedelta64(1, 's'):+z.1f} s"
+    if kind == "clicked":  # the slit passed the place clicked at the master's time
+        seconds = value / np.timedelta64(1, "s")
+        return f"slit here {abs(seconds):.1f} s {'later' if seconds < 0 else 'earlier'}"
     # a master in a gap of data regridded on time has no time, so no offset
     return "NO MATCH" + ("" if np.isnat(value) else f" Δt = {value / np.timedelta64(1, 's'):+z.1f} s")
 

@@ -10,7 +10,8 @@ describes its own viewers and tools. A button's tooltip gives its key.
 glue-solar adds a button and three menus to each Image viewer's toolbar, after "Zoom": "Follow/lock",
 the pencil (mouse modes), the link icon (the Coordinate menu) and the gear (the View menu). A menu
 shows only the entries that can act on the viewer's data, with a check by those that are on. A narrow
-viewer moves the last buttons behind the toolbar's » button.
+viewer moves the last buttons behind the toolbar's » button. In a quicklook, the status bar of glue's
+window says how to use the tool chosen.
 
 Image viewer
 ------------
@@ -54,7 +55,7 @@ Image viewer
      - Make this dataset's time the one the others follow.
      -
    * - Coordinate → "Go to UTC…"
-     - Move the dataset that leads the time to its frame nearest a typed time.
+     - Move the dataset that leads the time to its frame nearest a typed time, with or without its date.
      -
    * - Coordinate → "Loop…"
      - Play a range of the first slider, every Nth index, or back and forth.
@@ -73,8 +74,8 @@ Image viewer
      - Alternate the viewer between two positions.
      -
    * - View → "Frame time"
-     - Show the time of day of the frame shown under the image, and its offset from the leading
-       dataset's time.
+     - Show under the image the wavelength and the time of day of the frame shown, and its offset from
+       the leading dataset's time.
      -
    * - View → "Hide axes"
      - Hide or show the axes, whose room goes to the image; on a quicklook panel, on all its panels.
@@ -181,7 +182,8 @@ Backspace deletes the selected datasets and subsets at once, without undo. There
 macOS) shows the selected dataset's FITS header (see :ref:`glue_solar_users_guide_iris_fits_header`).
 
 D, F, A, S and Space act on the viewer last clicked, unless you are typing in a box or the data
-collection has the keyboard. The others act in the image, toolbar or browser last clicked.
+collection has the keyboard; the tooltips of the sliders' buttons name them. The others act in the
+image, toolbar or browser last clicked.
 
 .. list-table:: Keys
    :header-rows: 1

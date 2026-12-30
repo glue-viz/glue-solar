@@ -124,7 +124,8 @@ _FLAT = 0.05
 def _throttle_slice_sliders(viewer):
     """
     Make a slider drag apply its latest position once Qt is idle: glue-qt redraws at every value a slider passes, so a
-    drag on a large cube lags. The sliders are glue-qt's ``value_slice_center``, as a test pins.
+    drag on a large cube lags. The sliders are glue-qt's ``value_slice_center``, as a test pins. And name the keys that
+    step it (`KEYS`) in its buttons' tool tips.
     """
     for slider in viewer.options_widget().findChildren(QtWidgets.QSlider, "value_slice_center"):
         if not slider.hasTracking():
@@ -135,6 +136,19 @@ def _throttle_slice_sliders(viewer):
         timer.setInterval(0)
         timer.timeout.connect(lambda slider=slider: slider.setValue(slider.sliderPosition()))
         slider.sliderMoved.connect(lambda _position, timer=timer: timer.isActive() or timer.start())
+        widget, data = slider.parent(), viewer.state.reference_data
+        sliders = viewer.options_widget().slice_helper._sliders
+        if any(sliders[axis] is widget for axis in describe.spectral_axes(data)):
+            keys = {"prev": "A", "next": "S"}
+        elif widget is _first_slider(viewer) and describe.timed(data):  # they move the one that leads the time
+            keys = {"prev": "D steps the time", "next": "F steps the time", "forw": "Space plays the time"}
+        elif widget is _first_slider(viewer):
+            keys = {"prev": "D", "next": "F", "forw": "Space"}
+        else:
+            keys = {}
+        for name, key in keys.items():
+            button = getattr(widget, f"button_{name}")
+            button.setToolTip(f"{button.toolTip()} (key {key})")
 
 
 def _keep_mouse_mode(viewer):
@@ -383,6 +397,7 @@ class FrameTimeTool(Tool, HubListener):
         self._gray = viewer.axes.add_patch(
             Rectangle((0, 0), 1, 1, transform=viewer.axes.transAxes, color="0.6", alpha=0.6, zorder=1000, visible=False)
         )
+        self._waves = (None, None)  # the dataset shown, and its wavelengths once shown at one
         self.coordinator = coordinator(viewer._data)
         self.coordinator.add_listener(self._synced)
         # a viewer torn down without closing its tools must not be called back
@@ -513,6 +528,22 @@ class FrameTimeTool(Tool, HubListener):
             ticks.set_axislabel(label, color=color, size=size, weight=weight)
             self.viewer.figure.canvas.draw_idle()
 
+    def _wavelength(self):
+        """The wavelength, or band, at which the viewer shows a cube, or None, as where it varies along two axes."""
+        state, data = self.viewer.state, self.viewer.state.reference_data
+        if self._waves[0] is not data:  # nor holds one no longer shown, which may be removed
+            self._waves = data, None
+        spectral = set() if data is None else describe.spectral_axes(data)
+        if len(spectral) != 1 or spectral & _shown(state) or len(state.slices) != data.ndim:
+            return None
+        if self._waves[1] is None:
+            self._waves = data, describe.wavelengths(data)[0]
+        [axis], waves = spectral, self._waves[1]
+        at = state.slices[axis]
+        if isinstance(at, AggregateSlice):
+            return f"{waves[at.slice][0]:.2f}–{waves[at.slice][-1]:.2f} Å"
+        return f"{waves[at]:.2f} Å"
+
     def _throttle_sliders(self, *_):
         _throttle_slice_sliders(self.viewer)
 
@@ -527,7 +558,8 @@ class FrameTimeTool(Tool, HubListener):
     def _refresh(self, *_):
         state = self.viewer.state
         data = state.reference_data
-        self.enabled = data is not None and _time_component(data) is not None
+        wavelength = self._wavelength()
+        self.enabled = wavelength is not None or data is not None and _time_component(data) is not None
         status = self.coordinator.time_status(self.viewer)
         unmatched = status is not None and status[0] == "no match"
         # but one the user clicked and looks at, or one being saved, whose series follows nothing
@@ -539,7 +571,8 @@ class FrameTimeTool(Tool, HubListener):
         view = _shown_slice(state)
         text = _frame_time(data, view, clock=True)  # short, as a narrow quicklook panel shows it
         if not text:
-            self.label.setText("")
+            self.label.setText(wavelength or "")
+            self.label.setToolTip("")
             return
         if isinstance(data, DKISTData):  # its frames of no file, which read as NaN, so draw nothing
             missing, files = data._missing(view)
@@ -559,7 +592,7 @@ class FrameTimeTool(Tool, HubListener):
             text += " · outside raster FOV"
         if status is not None:
             text += f" · {_sync_text(status)}"
-        self.label.setText(text)
+        self.label.setText(" · ".join(filter(None, (wavelength, text))))
         self.label.setToolTip("\n".join(filter(None, (_frame_time(data, view), _pointing(data.meta, view[0])))))
 
 
@@ -2251,13 +2284,15 @@ class _GoToUTCEntry(_CoordinateEntry):
         text, ok = QtWidgets.QInputDialog.getText(viewer, "Go to UTC", "UTC time:", text=shown)
         if not ok:
             return
+        # a time alone is that of the day, of those the dataset spans, on which it is nearest one of its own
+        days = [""] if "-" in text else [f"{day}T" for day in np.unique(times[~np.isnat(times)].astype("M8[D]"))]
         try:
-            when = np.datetime64(text.strip(), "ns")
+            whens = np.array([f"{day}{text.strip()}" for day in days], "M8[ns]")
         except ValueError:
-            when = np.datetime64("NaT", "ns")
-        if np.isnat(when):
-            raise ValueError(f"'{text}' is not a UTC time, such as 2013-09-02T17:00:00.")
-        [index], [offset] = describe.nearest([when], times)
+            whens = np.array(["NaT"], "M8[ns]")
+        if np.isnat(whens).any():
+            raise ValueError(f"'{text}' is not a UTC time, such as 2013-09-02T17:00:00 or 17:00:00.")
+        index, offset = min(zip(*describe.nearest(whens, times)), key=lambda each: abs(each[1]))
         if abs(offset) > describe.half_cadence(times):
             seconds = offset / np.timedelta64(1, "s")
             raise ValueError(

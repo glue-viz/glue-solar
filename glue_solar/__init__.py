@@ -23,7 +23,7 @@ from glue_qt.viewers.image import ImageViewer
 from glue_qt.viewers.image.profile_viewer_tool import ProfileViewerTool
 from glue_qt.viewers.profile import ProfileViewer
 from matplotlib.cm import RdBu_r
-from qtpy import QtGui, QtWidgets
+from qtpy import QtCore, QtGui, QtWidgets
 
 from astropy.visualization import PowerStretch
 
@@ -148,13 +148,21 @@ _glue_session_changed = None  # glue-qt's ``GlueApplication._on_session_changed`
 def _create_menu(self):
     """
     glue-qt's ``GlueApplication._create_menu``, then glue-solar's icon, the macOS app's, on the application and its
-    window, where glue-qt has just put glue's; glue-qt puts the one before back as it closes. Its ``__init__`` would be
-    too late for ``qglue``'s first window, whose own loads glue-solar.
+    window, where glue-qt has just put glue's; glue-qt puts the one before back as it closes. And 'Browse
+    observations…' first in the toolbar. Its ``__init__`` would be too late for ``qglue``'s first window, whose own
+    loads glue-solar.
     """
     _glue_create_menu(self)
     icon = QtGui.QIcon(os.path.join(os.path.dirname(__file__), "icons", "glue_solar.png"))
     self.app.setWindowIcon(icon)  # also the viewers' and, on macOS, the Dock's
     self.setWindowIcon(icon)
+    # the Plugins menu's entry before glue's own buttons too, whose Import Data opens a file at a time
+    [browse] = [action for action in self._actions["plugins"] if action.text() == "Browse observations…"]
+    browse.setIcon(icon)
+    browse.setToolTip("Find IRIS and SST observations in a folder and open them")
+    self._data_toolbar.insertAction(self._data_toolbar.actions()[0], browse)
+    self._data_toolbar.widgetForAction(browse).setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
+    self.statusBar()  # there from the start: Qt adds it at the first message, which moved the panels laid out
 
 
 def _session_changed(self, name):

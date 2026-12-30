@@ -17,8 +17,8 @@ Move the point, or step in time or wavelength, and every panel follows.
 Opening a quicklook
 -------------------
 
-- In the observation browser ("Plugins → Browse observations…"), tick the observation or its
-  windows and press "Load selected". "Open quicklook" is ticked at first.
+- In the observation browser ("Browse observations", the first button of glue's toolbar), click the
+  observation or tick its windows, and press "Load selected". "Open quicklook" is ticked at first.
 - For data already loaded, choose "Quicklook…" in the right-click menu of a raster window, slit-jaw
   image or spectral cube in the data collection.
 - From a terminal, run ``glue --startup=iris_quicklook raster.fits sji.fits``. The quicklook shows
@@ -111,15 +111,16 @@ and can lead it. Every Image viewer of the leading dataset moves with the one wh
 one opened later shows the same frame.
 
 The "Frame time" line under each panel gives the time of day of the frame shown, such as
-``17:19:13``; its tooltip gives the date and milliseconds. "no data" there means that exposure or
-frame holds only missing values and draws blank, as the later frames of some AIA cutouts do. The
-leading dataset says "leads time", or gives its step on a scanning raster; the others give their
-offset Δt from its time. A dataset with nothing within half its time step of that time keeps its
-frame, is grayed and says "NO MATCH" with that frame's offset. A slit-jaw image keeps the frame you
-click, and is not grayed, until the point moves again.
+``17:19:13``, and on a map the wavelength before it; its tooltip gives the date and milliseconds. "no
+data" there means that exposure or frame holds only missing values and draws blank, as the later
+frames of some AIA cutouts do. The leading dataset says "leads time", or gives its step on a scanning
+raster; the others give their offset Δt from its time. A dataset with nothing within half its time
+step of that time keeps its frame, is grayed and says "NO MATCH" with that frame's offset. A slit-jaw
+image keeps the frame you click, and is not grayed, until the point moves again. While the raster
+leads, it says when the slit was at the place you clicked, such as "slit here 25.2 s later".
 
 - **Go to a time.** "Go to UTC…" in the Coordinate menu moves the dataset that leads the time to its
-  frame nearest a typed time, such as ``2013-09-02T17:00:00``.
+  frame nearest a typed time, such as ``2013-09-02T17:00:00``, or ``17:00:00`` alone.
 - **Loop a range.** "Loop…" in the Coordinate menu plays a range of the first slider, such as
   ``100 120`` or ``±10`` around the current index, every Nth index, or back and forth with "Bounce".
   To play a slit-jaw viewer with the raster following, make it lead the time first.

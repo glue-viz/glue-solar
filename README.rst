@@ -27,7 +27,7 @@ Linux.
 Using
 -----
 
-Start glue with ``glue`` and choose "Browse observations…" in the "Plugins" menu, or give glue your files::
+Start glue with ``glue`` and press "Browse observations" in its toolbar, or give glue your files::
 
     glue raster.fits sji.fits
 

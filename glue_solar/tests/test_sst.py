@@ -537,7 +537,9 @@ def test_an_image_viewer_shows_a_cube_without_specsys(app, qtbot, tmp_path):
     for slices in ((0, 0, 0, 0), (2, 4, 0, 0)):  # the scan and tuning sliders, and that tuning's time
         viewer.state.slices = slices
         qtbot.wait(20)  # the time sync, which the readout gives too
-        assert readout.text() == f"{np.datetime_as_string(data['Time', slices], unit='s')[11:]} · {leads()}"
+        wavelength = describe.wavelengths(data)[0][slices[1]]
+        clock = np.datetime_as_string(data["Time", slices], unit="s")[11:]
+        assert readout.text() == f"{wavelength:.2f} Å · {clock} · {leads()}"
     assert viewer.layers[0].enabled
 
 

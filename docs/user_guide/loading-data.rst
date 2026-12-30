@@ -13,7 +13,7 @@ Browsing observations
    :width: 800
    :alt: The observation browser listing the IRIS observations found in a folder
 
-1. Choose "Browse observations…" in the "Plugins" menu.
+1. Press "Browse observations", the first button of glue's toolbar, also in the "Plugins" menu.
 2. Pick a folder in the dialog that opens: a ``level2/yyyy/mm/dd/<obs>/`` tree, a download folder or
    a pooch cache. The browser lists each observation in it and its subfolders, one row per OBSID and
    start time, with its description, pointing (``XCEN``, ``YCEN``), roll (``SAT_ROT``) and number of
@@ -29,7 +29,8 @@ Browsing observations
    - ``Extract <archive> …``, for a download still packed, such as ``*_raster.tar.gz`` or
      ``*_SDO.tar.gz``: it is unpacked next to the archive, and the list then shows what it held.
 
-4. Press "Load selected", or Return. A double-click on an entry loads it alone.
+4. Press "Load selected", or Return. With nothing ticked, it loads the row you clicked. A double-click
+   on an entry loads it alone.
 
 With "Open quicklook" ticked, each observation opens in a quicklook (see :ref:`Quicklook
 <glue_solar_users_guide_iris_quicklook>`). Its map, spectrogram and wavelength panel show the window

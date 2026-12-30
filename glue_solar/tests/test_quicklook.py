@@ -655,15 +655,18 @@ def test_the_quicklook_axes_give_their_units(bare_app, qtbot, irispy_test_files)
 
 def test_the_quicklook_panels_status_lines_are_short(bare_app, irispy_test_files):
     """
-    A quicklook panel's status line has no mouse-mode hint, which its frame time clipped, and gives the frame's time of
-    day; the quicklook leaves no note of its spectrum panel in the status bar.
+    A quicklook panel's status line has no mouse-mode hint, which its frame time clipped and glue's own gives, and gives
+    the wavelength and the frame's time of day; the quicklook leaves no note of its spectrum panel in the status bar.
     """
     raster, sji = sit_and_stare(irispy_test_files)
     viewers = quicklook(bare_app, [raster, sji])
     raster_map = viewers["map"]
-    for mode in ("image:point_selection", MeasureTool.tool_id):  # glue's and glue-solar's own
+    for mode in ("select:polygon", MeasureTool.tool_id, "image:point_selection"):  # glue's and glue-solar's own
         raster_map.toolbar.active_tool = mode
         assert raster_map.statusBar().currentMessage() == ""
+        # but Pixel's, the mode on while no other is, so that glue's status line is free for other messages
+        hint = "" if mode == "image:point_selection" else raster_map.toolbar.active_tool.status_tip
+        assert bare_app.statusBar().currentMessage() == hint
     raster_map.set_status("readout")  # other messages, such as the cursor readout's
     assert raster_map.statusBar().currentMessage() == "readout"
     plain = bare_app.new_data_viewer(ImageViewer, data=raster)  # outside a quicklook, glue-qt's hint stays
@@ -672,6 +675,11 @@ def test_the_quicklook_panels_status_lines_are_short(bare_app, irispy_test_files
     frame = viewers["sji"][0].state.slices[0]
     clock = np.datetime_as_string(sji[sji.id["Time"]][frame, 0, 0], unit="s")[11:]
     assert readout(viewers["sji"][0]).startswith(f"{clock} · exp ")
+    waves, state = describe.wavelengths(raster)[0], raster_map.state
+    assert readout(raster_map).startswith(f"{waves[state.slices[2]]:.2f} Å · ")
+    assert "Å" not in readout(viewers["spectrogram"])  # along its x axis
+    state.slices = (0, 0, AggregateSlice(slice(10, 21), 15, np.mean))
+    assert readout(raster_map).startswith(f"{waves[10]:.2f}–{waves[20]:.2f} Å · ")
     assert bare_app.statusBar().currentMessage() == ""
 
 
@@ -696,6 +704,37 @@ def test_the_frame_time_reads_one_exposure_a_frame(bare_app, monkeypatch, irispy
     # not one a pixel, which took 37 ms a slider step on a 4096 x 4096 frame
     assert read == [1]
     assert " · exp " in readout(sji_viewer)
+
+
+def test_a_cube_whose_wavelength_varies_along_two_axes_opens_in_an_image_viewer(bare_app):
+    # its frame time asked for the wavelength of its one slider, and glue opened no viewer
+    wcs = WCS(naxis=3)
+    wcs.wcs.ctype, wcs.wcs.cunit = ["LINEAR", "LINEAR", "WAVE"], ["", "", "m"]
+    wcs.wcs.crval, wcs.wcs.cdelt = [0, 0, 656.3e-9], [1, 1, 1e-10]
+    readouts = []
+    for tilt in (0, 0.1):  # of the wavelength along x
+        wcs.wcs.pc = [[1, 0, 0], [0, 1, 0], [tilt, 0, 1]]
+        data = Data(label=f"tilt {tilt}", flux=np.ones((4, 5, 6)), coords=wcs.deepcopy())
+        data.add_component(DateTimeComponent(np.full(data.shape, np.datetime64("2020-01-01T17:19:13", "ns"))), "Time")
+        bare_app.data_collection.append(data)
+        readouts.append(readout(image(bare_app, data, 2, 1, slices=(1, 0, 0))))
+    assert readouts == ["6565.00 Å · 17:19:13", "17:19:13"]
+
+
+def test_a_raster_without_its_times_still_gives_the_wavelength_shown(bare_app, irispy_test_files):
+    raster, sji = sit_and_stare(irispy_test_files)
+    bare_app.data_collection.extend([raster, sji])
+    viewer = image(bare_app, raster, 0, 1, slices=(0, 0, 5))
+    wavelength = f"{wavelengths(raster)[5]:.2f} Å"
+    assert readout(viewer).startswith(f"{wavelength} · ")
+    raster.remove_component(raster.id["Time"])  # as glue's dialog of components does
+    viewer.state.slices = (0, 0, 6)
+    assert readout(viewer) == f"{wavelengths(raster)[6]:.2f} Å"
+    assert "Frame time" in offered(viewer)  # which hides it
+    # the viewer turned to other data keeps nothing of it, as it may be removed
+    viewer.add_data(sji)
+    viewer.state.reference_data = sji
+    assert raster not in viewer.toolbar.tools["solar:frame_time"]._waves
 
 
 def test_the_time_sync_reads_plainly(bare_app, qtbot, irispy_test_files):
@@ -4311,6 +4350,32 @@ def test_what_moves_on_go_to_utc(bare_app, qtbot, monkeypatch, irispy_test_files
     )
 
 
+def test_go_to_utc_takes_a_time_alone_on_a_day_the_data_span(bare_app, monkeypatch, scans):
+    frames = np.datetime64("2014-03-29T23:50", "ns") + np.arange(40) * np.timedelta64(30, "s")  # past midnight
+    sji = slit_jaw(frames, scans[0])
+    bare_app.data_collection.append(sji)
+    viewer = bare_app.new_data_viewer(ImageViewer, data=sji)
+    for text, frame in (("23:55:10", 10), ("00:05", 30), ("2014-03-29T23:51", 2)):
+        type_in_dialog(monkeypatch, text)
+        menu_action(viewer, "Go to UTC…").trigger()
+        assert viewer.state.slices[0] == frame
+
+
+def test_the_slider_buttons_name_the_keys_that_step_them(bare_app, scans):
+    _, stack = scans
+    viewers = quicklook(bare_app, [stack])
+    scan, _, _, wavelength = viewers["map"].options_widget().slice_helper._sliders
+    said = [[getattr(slider, f"button_{name}").toolTip() for name in ("prev", "next", "forw")]
+            for slider in (scan, wavelength)]  # fmt: skip
+    keys = [[re.findall(r"key (\w+)", text) for text in texts] for texts in said]
+    assert keys == [[["D"], ["F"], ["Space"]], [["A"], ["S"], []]]
+    assert "F steps the time" in said[0][1]
+    cube = Data(label="cube", values=np.zeros((2, 3, 4)))  # without times, whose step is not one in time
+    bare_app.data_collection.append(cube)
+    first = bare_app.new_data_viewer(ImageViewer, data=cube).options_widget().slice_helper._sliders[0]
+    assert first.button_next.toolTip().endswith("(key F)")
+
+
 def test_go_to_utc_on_a_stack_takes_the_scan_at_the_points_step(bare_app, qtbot, monkeypatch, scans):
     _, stack = scans
     _, step, slit, wavelength = expected_start(stack)
@@ -4855,7 +4920,7 @@ def test_what_a_region_moves(bare_app, qtbot, scans, irispy_test_files):
 
 
 def test_a_click_on_a_slit_jaw_image_does_not_gray_it(bare_app, qtbot, tmp_path, irispy_test_files):
-    # its frame stays, whatever the time of the raster's step there, and says how far it is
+    # its frame stays, whatever the time of the raster's step there, and says when the slit was there
     path = repointed(tmp_path / SNS.format("raster_t000_r00000"), irispy_test_files, step=0.3)
     [raster] = raster_data([path], ["Si IV 1403"])
     _, sji = sit_and_stare(irispy_test_files)
@@ -4871,10 +4936,26 @@ def test_a_click_on_a_slit_jaw_image_does_not_gray_it(bare_app, qtbot, tmp_path,
     qtbot.waitUntil(lambda: viewers["spectrogram"].state.slices[0] == step)
     frame = sji_viewer.state.slices[0]
     offset = (sji[sji.id["Time"]][frame, 0, 0] - times[step]) / np.timedelta64(1, "s")
-    assert f"NO MATCH Δt = {offset:+.1f} s" in readout(sji_viewer)
+    assert f"slit here {abs(offset):.1f} s {'later' if offset < 0 else 'earlier'}" in readout(sji_viewer)
     assert not gray.get_visible()
     slide(sji_viewer, 0, sji.shape[0] - 1)  # another frame, not clicked
     qtbot.waitUntil(gray.get_visible)
+
+
+def test_a_frame_clicked_gives_no_slit_s_time_while_another_image_leads(bare_app, qtbot, tmp_path, irispy_test_files):
+    # with one taken ten hours later leading, it read "slit here 36000.0 s later", where the slit was 2879 s later
+    path = repointed(tmp_path / SNS.format("raster_t000_r00000"), irispy_test_files, step=0.3)
+    [raster] = raster_data([path], ["Si IV 1403"])
+    _, sji = sit_and_stare(irispy_test_files)
+    late = slit_jaw(describe.times(sji, None) + np.timedelta64(10, "h"), sji, label="SJI_2796")
+    sji_viewer, leading = quicklook(bare_app, [raster, sji, late])["sji"]
+    coordinator(bare_app.data_collection).set_master(late)
+    (x, y), _ = clicked(sji_viewer, raster, 30, 25)
+    select_point(sji_viewer, x, y)
+    qtbot.wait(20)
+    frames = [describe.times(viewer.state.reference_data, None)[viewer.state.slices[0]] for viewer in (sji_viewer, leading)]
+    assert leads() in readout(leading)
+    assert f"NO MATCH Δt = {(frames[0] - frames[1]) / np.timedelta64(1, 's'):+.1f} s" in readout(sji_viewer)
 
 
 def test_regions_leave_a_slit_jaw_click_the_point_window_and_the_time_controls(
@@ -5017,7 +5098,7 @@ def test_what_a_slit_jaw_click_moves_on_a_scanning_raster(bare_app, qtbot, tmp_p
     qtbot.wait(20)
     frame = sji_viewer.state.slices[0]
     # a click moves the point to the step and slit there, placed with the frame shown: the spectrogram to its step, the
-    # λ panel to its slit; the frame stays, though taken at another step's time (so NO MATCH), and marks the point
+    # λ panel to its slit; the frame stays, though taken at another step's time, which it says, and marks the point
     (x, y), (step, slit) = clicked(sji_viewer, raster, 30, 25)
     assert nearest_frame(sji, times[step]) not in (frame, None)
     assert event(lambda: select_point(sji_viewer, x, y)) == {
@@ -5025,13 +5106,15 @@ def test_what_a_slit_jaw_click_moves_on_a_scanning_raster(bare_app, qtbot, tmp_p
         "spectrogram": (step, None, None),
         "wavelength": (None, slit, None),
     }
-    assert "NO MATCH" in readout(sji_viewer)
+    offset = (sji[sji.id["Time"]][frame, 0, 0] - times[step]) / np.timedelta64(1, "s")
+    assert f"slit here {abs(offset):.1f} s {'later' if offset < 0 else 'earlier'}" in readout(sji_viewer)
     assert "outside raster FOV" not in readout(sji_viewer)
     assert overlays(sji_viewer)[1] == pytest.approx(raster_point_on_sji(raster, sji, step, slit, frame))
     # a click 20 steps before the first leaves the point and the panels as they were, and the readout says so
     outside = np.round(past(raster, sji, (0, slit), (20, slit), frame))
     assert event(lambda: select_point(sji_viewer, *outside)) == {}
     assert "outside raster FOV" in readout(sji_viewer)
+    assert "slit here" not in readout(sji_viewer)  # where it never was
     # until the point moves, here by the step slider, which takes the slit-jaw image to the time of the point's step
     assert event(lambda: slide(viewers["spectrogram"], 0, 150)) == {
         "point": (label, (150, slit, None)),
