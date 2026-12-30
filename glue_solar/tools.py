@@ -711,7 +711,10 @@ class HideAxesTool(Tool):
         axes, shown = self.viewer.axes, self.viewer.state.show_axes
         if axes.axison != shown:
             axes.set_axis_on() if shown else axes.set_axis_off()
-            self.viewer.figure.canvas.draw_idle()
+            # the room of the ticks and labels, which glue keeps, goes to the image; a color bar's stays
+            axes.resizer.margins = [at + (room if shown else -room) for at, room in zip(axes.resizer.margins, _ROOM)]
+            canvas = self.viewer.figure.canvas  # as `ColorBarTool`
+            canvas.callbacks.process("resize_event", ResizeEvent("resize_event", canvas))
 
 
 @viewer_tool
@@ -960,6 +963,8 @@ class PhysicalAspectTool(Tool):
         state.reset_limits() if whole else state._adjust_limits_aspect()
 
 
+# glue's margins of a viewer's axes, in inches: left, right, bottom and top (`glue.viewers.matplotlib.mpl_axes`)
+_ROOM = (1, 0.25, 0.5, 0.25)
 # A color bar's gap from the Image viewer's axes and width, and the room it takes with its ticks, in inches
 _BAR = (0.1, 0.15)
 _BAR_ROOM = 0.9

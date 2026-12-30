@@ -77,7 +77,7 @@ Image viewer
        dataset's time.
      -
    * - View → "Hide axes"
-     - Hide or show the axes; on a quicklook panel, on all its panels.
+     - Hide or show the axes, whose room goes to the image; on a quicklook panel, on all its panels.
      -
    * - View → "Per-frame limits"
      - Take the color limits from each slice shown rather than the whole cube.

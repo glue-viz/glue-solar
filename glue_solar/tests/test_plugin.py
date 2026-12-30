@@ -975,7 +975,7 @@ def margins(viewer):
     viewer.figure.canvas.draw()
     rgba = np.asarray(viewer.figure.canvas.buffer_rgba())
     box = viewer.axes.get_window_extent()
-    left, below = rgba[:, : int(box.x0) - 2], rgba[rgba.shape[0] - int(box.y0) + 2 :]
+    left, below = rgba[:, : max(int(box.x0) - 2, 0)], rgba[rgba.shape[0] - int(box.y0) + 2 :]
     return {tuple(color) for part in (left, below) for color in part.reshape(-1, 4)}
 
 
@@ -1006,7 +1006,7 @@ def test_hide_axes(app, qtbot, monkeypatch, irispy_test_files):
             viewer.figure.canvas.draw()
             assert (placed[viewer.axes] > 0) == viewer.state.show_axes  # no tick placement in a draw without axes
         assert len(margins(shown)) > 1  # ticks and labels
-        assert len(margins(hidden)) == 1  # the background only
+        assert margins(hidden) == set()  # the image fills the viewer
         # the mouse-over readout stays in world coordinates, placing no ticks, which froze a DKIST map at every step
         placed.clear()
         assert hidden.axes.format_coord(10, 20) == shown.axes.format_coord(10, 20)
@@ -1114,7 +1114,12 @@ def test_color_bar_draws_glues_colors_and_is_saved(app, monkeypatch, tmp_path):
     button.trigger()
     assert viewer.toolbar.active_tool is pixel
     beside = viewer.axes.get_window_extent().width
-    assert beside < width  # the bar's room
+    assert beside < width  # the bar's room, which stays while the axes' own goes to the image and comes back
+    viewer.state.show_axes = False
+    hidden = viewer.axes.get_window_extent()
+    assert beside < hidden.width < viewer.figure.canvas.get_width_height()[0] - 50
+    viewer.state.show_axes = True
+    assert viewer.axes.get_window_extent().width == pytest.approx(beside)
 
     def drawn():
         """The bar's colors, glue's colors of a row of the image, and the bar's value limits."""

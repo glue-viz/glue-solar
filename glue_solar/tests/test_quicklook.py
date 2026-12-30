@@ -91,7 +91,7 @@ LEAD = _TimeMasterEntry.action_text  # the Coordinate menu's entry that makes a 
 
 def leads(step=None):
     """The time sync of the dataset that leads the time, as the Frame time readout and the Point window give it."""
-    return "leads time" + (f", step {step}" if step is not None else "")
+    return "leads time" if step is None else f"step {step}"
 
 
 class SubsetUpdates(HubListener):
@@ -5131,7 +5131,7 @@ def test_what_a_slit_jaw_click_moves_on_a_sit_and_stare(bare_app, qtbot, irispy_
 
 def test_pixel_pressed_in_another_panel_is_on(bare_app, qtbot, irispy_test_files):
     # the press activates the panel, which turned Pixel on before the same press's click turned it off
-    bare_app.resize(1800, 1100)  # its button in sight
+    bare_app.resize(1800, 1600)  # its button in sight, also on the slit-jaw image's panel, as wide as tall
     bare_app.show()
     qtbot.waitUntil(bare_app.isActiveWindow)
     viewers = quicklook(bare_app, sit_and_stare(irispy_test_files))
@@ -6044,6 +6044,60 @@ def with_windows(qtbot, viewers, *names):
     return viewers
 
 
+def test_a_quicklook_fits_a_laptop_s_window_and_its_images_their_panels(bare_app, qtbot, irispy_test_files):
+    # rows 1200 pixels wide put the wavelength panel, the spectrum and the Panels list partly out of sight, and an
+    # image filled a sixth of its panel, whose hidden axes kept their margins
+    raster, sji = sit_and_stare(irispy_test_files)
+    bare_app.resize(1440, 900)
+    bare_app.show()
+    viewers = quicklook(bare_app, [raster, sji, *slit_jaws(irispy_test_files)])
+    settle(qtbot, point_window(bare_app))
+    tab, images = bare_app.tab(), viewers["sji"]
+    assert (tab.horizontalScrollBar().maximum(), tab.verticalScrollBar().maximum()) == (0, 0)
+    for viewer in (viewers["map"], viewers["spectrogram"], viewers["wavelength"], *images):
+        assert viewer.axes.get_position().bounds == pytest.approx((0, 0, 1, 1))
+    height, spectrum = images[0].viewer_size[1], viewers["spectrum"].viewer_size[0]
+    assert all(viewer.viewer_size[0] < height for viewer in images)
+    assert spectrum >= tab.viewport().width() // 3
+    tick(panels_list(bare_app), "SJI 2796", on=False)
+    qtbot.waitUntil(lambda: not panels_list(bare_app)._timer.isActive())
+    images = [viewer for viewer in images if not viewer.parent().isHidden()]
+    tick(panels_list(bare_app), "SJI 1400", on=False)
+    qtbot.waitUntil(lambda: not panels_list(bare_app)._timer.isActive())
+    # the axes shown and hidden again, and a panel resized, show what the panel opened at again
+    viewer, state = images[0], images[0].state
+
+    def limits():
+        return state.x_min, state.x_max, state.y_min, state.y_max
+
+    opened = limits()
+    viewer.toolbar.actions["solar:hide_axes"].trigger()
+    assert limits() != opened
+    viewer.toolbar.actions["solar:hide_axes"].trigger()
+    assert limits() == pytest.approx(opened)
+    # the Point window's rows, no taller than their text needs
+    window = point_window(bare_app)
+    assert window.rowHeight(0) < 2 * window.fontMetrics().height()
+
+
+def test_slit_jaw_panels_stay_square_without_a_spectrum(bare_app, qtbot, irispy_test_files):
+    # they took the tab's whole width once it was turned off, or on slit-jaw images alone
+    raster, sji = sit_and_stare(irispy_test_files)
+    bare_app.resize(1440, 900)
+    bare_app.show()
+    viewers = quicklook(bare_app, [raster, sji])
+    settle(qtbot, point_window(bare_app))
+    [panel], spectrum = viewers["sji"], viewers["spectrum"]
+    size = panel.viewer_size
+    tick(panels_list(bare_app), spectrum.state.title, on=False)
+    qtbot.waitUntil(lambda: spectrum.parent().isHidden() and not panels_list(bare_app)._timer.isActive())
+    assert panel.viewer_size == size
+    [alone] = quicklook(bare_app, [sji])["sji"]
+    for viewer in (panel, alone):
+        canvas = viewer.figure.canvas
+        assert canvas.width() == pytest.approx(canvas.height(), abs=2)
+
+
 def test_other_windows_open_once_ticked_below_rows_that_keep_the_strip_in_sight(bare_app, qtbot, irispy_test_files):
     c2, si4, mg = windows_of(irispy_test_files, "sit-and-stare")
     sji = image_data(find_irispy_test_file(irispy_test_files, SNS.format("SJI_1400_t000")))
@@ -6672,17 +6726,19 @@ def slit_jaws(irispy_test_files):
 
 def test_a_slit_jaw_only_quicklook_turns_its_panels_on_and_off(bare_app, qtbot, irispy_test_files):
     # the Panels list, though without a raster there is no point and no Point window
+    bare_app.show()  # which gives the images' canvases the sizes that make them square
     viewers = quicklook(bare_app, slit_jaws(irispy_test_files))
     panels = panels_list(bare_app)
     assert entries(panels) == [("SJI 1400", True), ("SJI 2796", True)]
-    width = viewers["sji"][0].viewer_size[0]
-    tick(panels, "SJI 2796", on=False)
+    first, second = viewers["sji"]
+    size, x = first.viewer_size, second.parent().x()
+    tick(panels, "SJI 1400", on=False)
     qtbot.waitUntil(lambda: not panels._timer.isActive())
-    assert viewers["sji"][1].parent().isHidden()
-    assert viewers["sji"][0].viewer_size[0] == pytest.approx(2 * width, abs=1)
-    tick(panels, "SJI 2796")
+    assert first.parent().isHidden()
+    assert (second.parent().x(), second.viewer_size) == (0, size)  # square, so no wider
+    tick(panels, "SJI 1400")
     qtbot.waitUntil(lambda: not panels._timer.isActive())
-    assert viewers["sji"][0].viewer_size[0] == width
+    assert (first.parent().isHidden(), second.parent().x(), first.viewer_size) == (False, x, size)
 
 
 def test_a_slit_jaw_only_quicklook_lists_its_sot_cubes_each_by_a_name_of_its_own(bare_app, qtbot, irispy_test_files):
@@ -7002,6 +7058,7 @@ def test_the_point_window_fits_its_columns(bare_app, qtbot, scans):
         # as on Windows, where Qt's offscreen platform finds none: a character then measures a square of the font's
         # size, twice a letter's width, and the readouts leave the label no width
         pytest.skip("Qt has no font here, and measures text too wide for the window's readouts")
+    bare_app.resize(1440, 900)  # a laptop's
     bare_app.show()  # the Point window's size
     quicklook(bare_app, [scans[0]])
     window = point_window(bare_app)

@@ -1532,6 +1532,14 @@ class QuicklookImageViewer(ImageViewer):
         if self.toolbar is None or message != getattr(self.toolbar.active_tool, "status_tip", None):
             super().set_status(message)
 
+    def _on_resize(self, *args):
+        """glue's fit of the limits to the axes' new shape, which keeps their area, so can crop what `_zoom` shows."""
+        zoom, state = vars(self).get("_solar_zoom"), self.state
+        kept = zoom and zoom[1] == (state.x_min, state.x_max, state.y_min, state.y_max)  # not panned or zoomed
+        super()._on_resize(*args)
+        if kept:
+            _zoom(self, *zoom[0])
+
     def set_focus(self, state):  # glue-qt's call once it has turned the last active viewer's mouse mode off
         super().set_focus(state)
         if state and self.toolbar.active_tool is None:
@@ -1665,8 +1673,7 @@ def _tiles_limits(viewer):
 def _zoom(viewer, x, y, margin):
     """
     Zoom an Image viewer to pixel positions ``x`` and ``y`` with ``margin``, at the axes' aspect, so that glue's equal
-    aspect keeps the limits; a later resize keeps their area, which can crop them, so `_arrange` zooms again unless
-    they moved.
+    aspect keeps the limits, and again at each resize until they move (`QuicklookImageViewer._on_resize`).
     """
     box = viewer.axes.get_window_extent()
     ratio = box.height / box.width if box.width else 1.0
@@ -3174,9 +3181,10 @@ class _SpectralLines(QObject):
 
 def _arrange(tab, viewers):
     """
-    Lay out the panels shown: raster panels, then slit-jaw images and spectrum, other windows' in fours, or a
-    cube's ``rows``, at least 280 pixels tall each, so that two IRIS rows or an SST cube's three keep the Point window
-    and Panels list below in sight at 1800×1100. Out of sight, they draw once in sight (`_draw_in_sight`).
+    Lay out the panels shown: raster panels, then slit-jaw images, about square, and any spectrum in the width they
+    leave, other windows' in fours, or a cube's ``rows``, at least 280 pixels tall each, so that two IRIS rows at
+    1440×900 or an SST cube's three at 1800×1100 keep the Point window and Panels list below in sight. Out of sight,
+    they draw once in sight (`_draw_in_sight`).
     """
 
     def shown(panels):
@@ -3200,23 +3208,27 @@ def _arrange(tab, viewers):
     tall = max((sub.sizeHint().height() for sub in strip.values()), default=0)  # no scroll bar in the list
     size = tab.maximumViewportSize()  # without the scroll bars, which the layout decides
     height = max(size.height() - tall, 280 * max(len(rows), 2))
-    width = max(size.width(), 1200)
+    width = max(size.width(), 1050)  # a 1440 pixel wide window leaves 1090 on macOS, less a scroll bar
     bar = tab.verticalScrollBar()
     if height + tall > size.height() and not tab.style().styleHint(QStyle.SH_ScrollBar_Transient, None, bar):
-        width = max(size.width() - bar.sizeHint().width(), 1200)  # beside its vertical scroll bar
+        width = max(size.width() - bar.sizeHint().width(), 1050)  # beside its vertical scroll bar
     wide = strip[_Panels].sizeHint().width() if _Panels in strip else 0
     for kind, x, w in ((_PointWindow, 0, width - wide), (_Panels, width - wide, wide)):
         if kind in strip:
             strip[kind].setGeometry(x, height, w, tall)
     for r, row in enumerate(rows):
+        widths = [width // len(row)] * len(row)
+        images = [viewer for viewer in row if viewer in viewers.get("sji", ())]
+        if images:
+            panel, canvas = images[0].parent(), images[0].figure.canvas
+            square = height // len(rows) - (panel.height() - canvas.height()) + panel.width() - canvas.width()
+            room = width if len(images) == len(row) else 2 * width // 3  # a third to the spectrum at least
+            widths = [min(square, room // len(images))] * len(images)
+            widths.append(width - sum(widths))
         for c, viewer in enumerate(row):
-            zoom, state = vars(viewer).get("_solar_zoom"), viewer.state
-            kept = zoom and zoom[1] == (state.x_min, state.x_max, state.y_min, state.y_max)  # not panned or zoomed
-            viewer.move(c * width // len(row), r * height // len(rows))
-            viewer.viewer_size = (width // len(row), height // len(rows))
+            viewer.move(sum(widths[:c]), r * height // len(rows))
+            viewer.viewer_size = (widths[c], height // len(rows))
             viewer.figure.canvas._draw_idle = partial(_draw_in_sight, viewer.figure.canvas, tab)
-            if kept:
-                _zoom(viewer, *zoom[0])
 
 
 def _draw_in_sight(canvas, tab):
@@ -3266,7 +3278,7 @@ def _sync_text(status):
     """A `Coordinator.time_status` as the Frame time readout gives it."""
     kind, value = status
     if kind == "master":
-        return "leads time" + (f", step {value}" if value is not None else "")
+        return "leads time" if value is None else f"step {value}"  # those it leads give their offset from it
     if kind == "match":
         return f"Δt {value / np.timedelta64(1, 's'):+z.1f} s"
     # a master in a gap of data regridded on time has no time, so no offset
@@ -3290,9 +3302,12 @@ class _PointWindow(QTableWidget):
         self.setHorizontalHeaderLabels(_POINT_COLUMNS)
         self.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.verticalHeader().hide()
+        self.verticalHeader().setDefaultSectionSize(self.fontMetrics().height() + 6)  # Qt's rows are twice their text
         self.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
         self.horizontalHeader().setSectionResizeMode(0, QHeaderView.Interactive)  # sized by `_fit_labels`
-        self.horizontalHeader().setStretchLastSection(True)  # the width left to the time sync
+        # the width left to the time sync, which Qt keeps at the default at least: 32 pixels more than "step 4" takes
+        self.horizontalHeader().setDefaultSectionSize(self.horizontalHeader().minimumSectionSize())
+        self.horizontalHeader().setStretchLastSection(True)
         self.setTextElideMode(Qt.ElideMiddle)  # on one line, keeping their ends, such as 'scan 0' or 'stack'
         self.setWordWrap(False)
         self.setSizeAdjustPolicy(QAbstractScrollArea.AdjustToContents)
