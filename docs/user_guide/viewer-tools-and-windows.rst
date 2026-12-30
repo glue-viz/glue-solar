@@ -42,7 +42,8 @@ Image viewer
    * - Pencil → "Slope"
      - In a diagram of frames or exposures against the path, click points along a track and press
        Enter. The diagram's table gets a row with the speed in km / s, and the acceleration from
-       three times.
+       three times. An SST cube's diagram opens with its wavelengths along y: choose "Scan Time" there
+       first.
      - Enter, Esc
    * - Pencil → "Save path as ECSV…", "Open path from ECSV…", "Path from points…", "Path on other data…"
      - Save, reopen, type and reuse a path (see `Path diagrams`_).

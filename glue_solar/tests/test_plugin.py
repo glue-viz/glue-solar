@@ -1885,10 +1885,17 @@ def test_a_path_on_an_sst_cube_has_its_sky_coordinates(app, monkeypatch, tmp_pat
     assert offered == ["other"]
     assert [data.original_data for data in app.data_collection if isinstance(data, PathData)] == [cube, other]
 
-    # scans against the path: from scan 0 to scan 2, 120 s later, 5 samples along it
-    diagram.state.y_att = path.pixel_component_ids[0]
+    # as it opens, wavelengths against the path, each at its own time: a tilt there is no motion
     tool = diagram.toolbar.tools["solar:slope"]
     diagram.toolbar.active_tool = tool.tool_id
+    assert describe.spectral_axes(path) == {diagram.state.y_att.axis}
+    _click(tool, 0, 0)
+    _click(tool, 5, 2)
+    assert tool.label.text() == "No speed here"
+    _key(diagram, "escape")
+
+    # scans against the path: from scan 0 to scan 2, 120 s later, 5 samples along it
+    diagram.state.y_att = path.pixel_component_ids[0]
     _click(tool, 0, 0)
     _click(tool, 5, 2)
     _key(diagram, "enter")

@@ -1838,10 +1838,13 @@ def _track(viewer, x, y):
     """
     The motion through ``x, y`` on a distance-time `PathData` diagram (path along x, one time a row): the first and last
     times and km, and the speed (km / s) and acceleration (m / s2, NaN at two times) of the least-squares line or
-    parabola; None without times, sky coordinates or `_observer_distance` (#175).
+    parabola; None without times, sky coordinates or `_observer_distance` (#175), or over wavelength, whose tilt is a
+    line's, although an SST cube's tunings each have their time.
     """
     state, path = viewer.state, viewer.state.reference_data
     if not isinstance(path, PathData) or getattr(state.x_att, "axis", None) != path.ndim - 1:
+        return None
+    if getattr(state.y_att, "axis", None) in describe.spectral_axes(path):
         return None
     data, time = path.original_data, _time_component(path)
     observer = _observer_distance(data)
