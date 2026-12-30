@@ -260,8 +260,8 @@ class GaussianConstantFitter(AstropyFitter1D):
     peaks, of the sign the amplitude bounds of the lines so started agree on, if any, and its width that of its
     samples above half the peak, a Gaussian's standard deviation or a Lorentzian's full width at half maximum. An
     amplitude with no bounds keeps its start's sign, as a blend otherwise fits as one line up and one down. The
-    summary adds each center and its Doppler velocity from the layer's rest wavelength, how many saturated samples
-    were left out and how many kept include saturated pixels.
+    summary says why a fit did not converge and adds each center and its Doppler velocity from the layer's rest
+    wavelength, how many saturated samples were left out and how many kept include saturated pixels.
     """
 
     label = "Gaussian + constant"
@@ -417,9 +417,12 @@ class GaussianConstantFitter(AstropyFitter1D):
         return artists
 
     def summarize(self, fit_result, x, y, dy=None):
-        model = fit_result[0]  # glue-qt summarizes with a new fitter, its components at their defaults
+        model, fitter = fit_result  # glue-qt summarizes with a new fitter, its components at their defaults
         rest, unit = model.meta.get("rest_wavelength"), model.meta.get("x_unit")
-        text = f"{super().summarize(fit_result, x, y, dy)}\n"
+        converged, text = f"{super().summarize(fit_result, x, y, dy)}\n".split("\n", 1)
+        if not fitter.fit_info["success"]:  # glue says 'Converged' of any fit
+            converged = f"Not converged: {fitter.fit_info['message']}"
+        text = f"{converged}\n{text}"
         for index, leaf in enumerate(_leaves(model)):
             if isinstance(leaf, _LINES):
                 center = leaf.parameters[1]

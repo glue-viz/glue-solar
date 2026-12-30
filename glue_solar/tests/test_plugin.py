@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import sys
+import warnings
 from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
@@ -77,6 +78,7 @@ from astropy.modeling import models
 from astropy.modeling.fitting import TRFLSQFitter
 from astropy.table import QTable, Table
 from astropy.time import Time
+from astropy.utils.exceptions import AstropyUserWarning
 from astropy.visualization import PowerStretch
 from astropy.visualization.wcsaxes import WCSAxes
 from astropy.wcs import WCS
@@ -2847,6 +2849,23 @@ def test_profile_fit_tab_fits_a_gaussian_on_a_constant(app, qtbot, monkeypatch, 
     app.save_session(str(tmp_path / "fit.glu"))
     restored = restore(qtbot, monkeypatch, tmp_path / "fit.glu", show=True)
     assert [type(viewer) for viewer in restored.viewers[0]] == [ProfileViewer]
+
+
+def test_a_fit_that_does_not_converge_says_so_and_why():
+    x = 1355 + 0.025 * np.arange(49)
+    y = 3 + 40 * np.exp(-0.5 * ((x - 1355.62) / 0.04) ** 2)
+    start = models.Const1D(3) + models.Gaussian1D(30, 1355.6, 0.05)
+    for iterations, said in (
+        (100, r"Converged in \d+ iterations"),
+        (1, "Not converged: The maximum number of function evaluations is exceeded."),
+    ):
+        fitter = TRFLSQFitter()
+        with warnings.catch_warnings():  # astropy's own, which no one sees in glue
+            warnings.simplefilter("ignore", AstropyUserWarning)
+            model = fitter(start, x, y, maxiter=iterations)
+        [line, blank, amplitude, *_] = GaussianConstantFitter().summarize((model, fitter), x, y).splitlines()
+        assert re.fullmatch(said, line)
+        assert (blank, amplitude.split()[0]) == ("", "amplitude_0")
 
 
 def test_profile_viewers_keep_their_own_fitter_settings(app, qtbot, monkeypatch):
