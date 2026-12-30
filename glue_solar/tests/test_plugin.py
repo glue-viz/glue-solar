@@ -39,6 +39,7 @@ from glue.viewers.image.state import AggregateSlice
 from glue.viewers.profile.state import ProfileViewerState
 from glue_qt.app.application import GlueApplication
 from glue_qt.app.layer_tree_widget import UserAction
+from glue_qt.app.splash_screen import QtSplashScreen
 from glue_qt.config import keyboard_shortcut
 from glue_qt.plugins.tools import pv_slicer
 from glue_qt.viewers.common.data_slice_widget import SliceWidget
@@ -58,6 +59,7 @@ from qtpy.QtCore import QCoreApplication, QEvent, Qt
 from qtpy.QtGui import QCursor, QDesktopServices, QIcon, QKeySequence
 from qtpy.QtTest import QTest
 from qtpy.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -438,6 +440,30 @@ def test_import_logs_an_error_where_glue_lacks_a_name_it_imports():
     assert result.stdout == "raised\n", result.stderr[-2000:]
     # glue logs a plugin that fails to load only at info level, which it does not show
     assert re.search(r"glue-solar could not be imported: ImportError\(.*_save_component", result.stderr)
+
+
+def test_a_failure_in_setup_shows_what_failed(qtbot, monkeypatch):
+    def add(name):
+        raise AttributeError("glue has no colormaps")  # as a glue that renames what setup changes
+
+    monkeypatch.setattr(glue_solar, "_add_colormap", add)
+    shown = []
+    monkeypatch.setenv("GLUE_TESTING", "False")  # glue raises the error instead while testing
+    monkeypatch.setattr(QMessageBox, "exec_", lambda box: shown.append((box.text(), box.detailedText())))
+    splash = QtSplashScreen()  # glue-qt's at its start, which stays on top
+    qtbot.addWidget(splash)
+    splash.show()
+    glue_solar.setup()
+    [(text, details)] = shown
+    assert text == (
+        "glue-solar did not set up in full, so some of its tools or menu entries are missing\nglue has no colormaps"
+    )
+    assert "_add_colormap(name)" in details
+    assert not splash.isVisible()
+    monkeypatch.setattr(QApplication, "instance", lambda: None)  # a script's, before any application
+    with pytest.raises(AttributeError, match="glue has no colormaps"):
+        glue_solar.setup()
+    assert len(shown) == 1
 
 
 _PLUGIN_LOAD = """

@@ -16,6 +16,7 @@ from glue.core.message import Message
 from glue.core.state import GlueSerializer
 from glue.logger import logger
 from glue.utils import unbroadcast
+from glue_qt.app.splash_screen import QtSplashScreen
 from glue_qt.config import keyboard_shortcut, layer_action
 from glue_qt.utils.decorators import messagebox_on_error
 from glue_qt.viewers.image import ImageViewer
@@ -205,6 +206,25 @@ def _add_keys(viewer, keys):
 
 
 def setup():
+    """
+    Set glue-solar up (`_setup`): in glue with a box saying what failed, which glue logs only at info level, not shown;
+    without a Qt application, as in a script, whose box nobody could close, raising it.
+    """
+    _setup() if QtWidgets.QApplication.instance() is None else _setup_in_glue()
+
+
+@messagebox_on_error("glue-solar did not set up in full, so some of its tools or menu entries are missing")
+def _setup_in_glue():
+    try:
+        _setup()
+    except Exception:
+        for widget in QtWidgets.QApplication.topLevelWidgets():
+            if isinstance(widget, QtSplashScreen):  # which would stay on top of the box
+                widget.hide()
+        raise
+
+
+def _setup():
     global _glue_close_event, _glue_init, _glue_session_changed
     # Every sunpy colormap, under its own name; glue-qt draws each one's icon once (`glue_patches.update_icons`)
     for name in sorted(cmlist):
