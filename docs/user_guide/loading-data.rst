@@ -102,6 +102,9 @@ terminal. With the file type "Auto":
 - an IRIS slit-jaw image, aligned AIA cutout or SOT cube loads as one cube;
 - an IRIS raster file loads a dataset per window, labeled with its raster number (``… scan 3``) if
   its observation has several;
+- an IRIS full-disk mosaic (``IRISMosaic_20150222_MgIIk.fits``) loads as one cube, whose pixels are 6
+  times wider than high: choose the "aspect" "Automatic" in its viewer, then press Home. To compare
+  it with an AIA map, link them (see `Linking`_), then drag the map onto the mosaic's viewer;
 - an SST CRISP or CHROMIS cube loads as one cube;
 - a DKIST dataset's ASDF file loads as one dataset, a VBI or DL-NIRSP mosaic as one per tile.
 

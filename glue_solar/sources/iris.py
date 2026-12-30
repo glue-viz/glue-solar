@@ -36,6 +36,7 @@ from glue_solar.sources.loaders.iris import (
     iris_data,
     keep_hpc_linked,
     last_directory,
+    mosaic_data,
 )
 from glue_solar.sources.loaders.scan import _is_supported_file, _primary_header, strip_pooch
 
@@ -49,6 +50,7 @@ __all__ = [
     "link_iris",
     "quicklook_cube",
     "read_iris_file",
+    "read_iris_mosaic",
     "shift_pointing_iris",
 ]
 
@@ -74,6 +76,22 @@ def read_iris_file(file_path):
     raster file.
     """
     return iris_data(file_path)
+
+
+def is_iris_mosaic(filename, **_kwargs):
+    """A full-disk mosaic of an IRIS window, known by the names of its axes and its line's rest wavelength, ``LAMREF``."""
+    try:
+        header = _primary_header(filename)
+    except (OSError, ValueError, EOFError):  # not a FITS file
+        return False
+    axes = [str(header.get(f"CTYPE{i}")).strip() for i in (1, 2, 3)]
+    return axes == ["Solar X", "Solar Y", "Wavelength"] and "LAMREF" in header
+
+
+@data_factory("IRIS full-disk mosaic", is_iris_mosaic, priority=200)  # as "IRIS Level 2 FITS"
+def read_iris_mosaic(file_path):
+    """Read a full-disk mosaic of an IRIS window as one dataset, which links to AIA's maps."""
+    return mosaic_data(file_path)
 
 
 @layer_artist_maker("IRIS: transparent NaN pixels")

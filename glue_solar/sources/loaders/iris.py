@@ -782,6 +782,35 @@ def iris_data(path):
     return raster_data([path])
 
 
+def mosaic_data(path):
+    """
+    Load a full-disk mosaic of an IRIS window, from many pointings of a day, as one `~glue.core.data.Data` of its main
+    HDU, wavelength by y by x, int16 data lazily (`LAZY`), at that header's coordinates, whose axes, 'Solar X' and
+    'Solar Y', it names as FITS does. Its other HDUs, a reference profile and each pixel's time and Level 2 row, are
+    left out.
+    """
+    header = _primary_header(path)
+    scaling = _raw_scaling(header)
+    with fits.open(path, memmap=bool(scaling), do_not_scale_image_data=bool(scaling)) as hdulist:
+        values = hdulist[0].data
+    header.update(CTYPE1="HPLN-TAN", CTYPE2="HPLT-TAN", CTYPE3="WAVE")
+    header["DATE-OBS"] = header["DATE_OBS"]
+    earth = get_earth(header["DATE_OBS"])  # its observer, as irispy's of IRIS data
+    header.update(HGLN_OBS=0.0, HGLT_OBS=earth.lat.deg, DSUN_OBS=earth.radius.to_value(u.m))
+    data = _dataset(
+        WCS(header, fix=False),
+        dict(header.items()),
+        header.get("BUNIT", ""),
+        values,
+        strip_pooch(Path(path).name).split(".")[0],
+        name="Intensity",
+        color="#5A4FCF",
+        cmap=f"irissji{'NUV' if header['CRVAL3'] > 2000 else 'FUV'}",
+        scaling=scaling,
+    )
+    return _logged([data], path, mosaic_data)[0]
+
+
 def raster_data(files, windows=None, stack=False):
     """
     Load the spectral ``windows``, by ``TDESC`` name (all if None), of ``files``, raster files of one observation: a

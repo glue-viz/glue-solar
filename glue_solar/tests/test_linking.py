@@ -10,6 +10,7 @@ from glue.core import Data, DataCollection, component_link, coordinate_helpers
 from glue.core.autolinking import find_possible_links
 from glue.core.component_id import PixelComponentID
 from glue.core.component_link import CoordinateComponentLink
+from glue.core.data_factories import load_data
 from glue.core.exceptions import IncompatibleAttribute
 from glue.core.hub import Hub
 from glue.core.link_helpers import LinkSame, LinkSameWithUnits
@@ -534,6 +535,43 @@ def test_a_map_seen_from_elsewhere_is_left_out_and_the_menu_entry_says_what_it_l
     dc.extend([*sns, cube])
     link_iris(app.session, dc)
     assert linked_data(dc) == {aia, eit, hmi, cube, *sns}
+
+
+def test_a_full_disk_iris_mosaic_opens_as_one_dataset_that_a_map_is_drawn_over(app, tmp_path):
+    # glue's FITS reader gave a dataset per HDU, on axes 'Solar X' and 'Solar Y', which nothing links to a map's
+    raw = np.random.default_rng(0).integers(-31968, -31000, (5, 60, 10), dtype=np.int16)
+    mosaic = fits.PrimaryHDU(raw)
+    mosaic.header.update(BSCALE=0.25, BZERO=7992, DATE_OBS="2015-02-22T20:47:42.140", LAMREF=2796.352, OBSID="3801604195")
+    axes = (("Solar X", "arcsec", 200, 5, 20), ("Solar Y", "arcsec", 30, 30, -10), ("Wavelength", "Angstrom", 0.035, 3, 2796.352))
+    for i, (name, unit, step, pixel, value) in enumerate(axes, 1):
+        for key, card in zip(("CTYPE", "CUNIT", "CDELT", "CRPIX", "CRVAL"), (name, unit, step, pixel, value)):
+            mosaic.header[f"{key}{i}"] = card
+    others = [fits.ImageHDU(values) for values in (np.ones(5), np.zeros((60, 10)), np.zeros((60, 10), np.int16))]
+    path = tmp_path / "IRISMosaic_20150222_MgIIk.fits"
+    fits.HDUList([mosaic, *others]).writeto(path)
+    data = load_data(str(path))
+    assert (data.label, data.shape) == ("IRISMosaic_20150222_MgIIk", (5, 60, 10))
+    np.testing.assert_array_equal(data["Intensity"], raw * 0.25 + 7992)
+    wave, lat, lon = data.world_component_ids
+    assert [data.get_component(cid).units for cid in (wave, lat, lon)] == ["Angstrom", "arcsec", "arcsec"]
+    # the header's, where the second HDU is a reference profile
+    np.testing.assert_allclose(data[wave][:, 0, 0], 2796.352 + 0.035 * np.arange(-2, 3))
+    np.testing.assert_allclose(data[lon][0, 29], 20 + 200 * np.arange(-4, 6), atol=0.05)
+    aia = _sunpy_map(0, 0, 12, (200, 200), "aia", obstime="2015-02-22T20:47")
+    aia.update_components({aia.main_components[0]: np.broadcast_to(np.arange(200.0), (200, 200))})
+    app.data_collection.extend([data, aia])
+    link_iris(app.session, app.data_collection)
+    viewer = app.new_data_viewer(ImageViewer, data=data)
+    viewer.add_data(aia)
+    assert [layer.enabled for layer in viewer.layers] == [True, True]
+    drawn = aia.compute_fixed_resolution_buffer(
+        [2, 29, (0, 9, 10)], target_data=data, target_cid=aia.main_components[0]
+    )
+    np.testing.assert_allclose(drawn, np.round((20 + 200 * np.arange(-4, 6)) / 12 + 99.5), atol=1)
+    # and a session reads it from its file
+    for restored in twice(DataCollection([load_data(str(path))])):
+        np.testing.assert_array_equal(restored[0]["Intensity"], data["Intensity"])
+        np.testing.assert_allclose(restored[0][restored[0].world_component_ids[2]], data[lon])
 
 
 @pytest.mark.parametrize("frame", [0, -1])
