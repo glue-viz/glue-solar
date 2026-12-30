@@ -149,6 +149,41 @@ def test_a_failed_fit_shows_its_reason_alone(app, qtbot, monkeypatch, scan_path)
         assert tools._fit_artists == []  # not the curve of the fit before
 
 
+@pytest.mark.parametrize("line", [models.Gaussian1D(), models.Lorentz1D()])
+@pytest.mark.parametrize("unit", ["Angstrom", "km / s"])
+def test_the_report_gives_a_line_as_every_spectrums_maps_do(app, qtbot, monkeypatch, scan_path, line, unit):
+    """
+    A window with one spectrum, a noisy line, its own Mean: the Profile fit's velocity, width and integrated intensity, and the
+    error of each, and of its background, are irispy's in the maps of every spectrum.
+    """
+    monkeypatch.setattr(iris, "LAZY", False)
+    [raster] = raster_data([scan_path], ["Si IV 1403"])
+    cid = raster.main_components[0]
+    values, one, wavelengths = np.full(raster.shape, np.nan, np.float32), (2, 20), describe.wavelengths(raster)[0]
+    noise = np.random.default_rng(1).normal(0, 1, wavelengths.size)
+    values[one] = 12 + 60 * np.exp(-0.5 * ((wavelengths - 1402.9) / 0.4) ** 2) + noise
+    raster.update_components({cid: values})
+    app.data_collection.append(raster)
+    tools = profile(app, raster, unit)
+    fitter = GaussianConstantFitter(components=[_component(models.Const1D()), _component(line)])
+    monkeypatch.setattr(GaussianConstantFitter, "__init__", lambda self, **kw: vars(self).update(vars(fitter)))
+    x_range = (np.array([1400.5, 1405.5]) * u.AA).to_value(unit, u.doppler_optical(REST * u.AA))
+    fit(qtbot, tools, x_range)
+    report = dict(row.split(" = ") for row in tools.ui.text_log.toPlainText().splitlines() if " = " in row)
+    maps = run(app, qtbot, tools)
+    report = {name.strip(): value.split(" ") for name, value in report.items()}
+    velocity = report["center_1"][3:]  # after the center, '±', and its error
+    assert report["integrated_intensity_1"][3:] == ["Å", "×", "DN_IRIS_FUV"]
+    for name, (value, _, error, *_), places in (
+        ("velocity_1", velocity, 2),
+        ("fwhm_velocity_1", report["fwhm_velocity_1"], 2),
+        ("integrated_intensity_1", report["integrated_intensity_1"], 3),
+        ("amplitude_0", report["amplitude_0"], 3),
+    ):
+        assert float(value) == pytest.approx(maps[name][one], abs=2 * 10.0**-places), name
+        assert float(error) == pytest.approx(maps[f"{name} error"][one], rel=0.06), name
+
+
 def test_each_viewer_fits_the_window_with_its_own_fit(app, qtbot, scan_path, calls, once):
     """Of two Profile viewers of a window, each button takes its own viewer's fit, the second's the newer."""
     [raster] = raster_data([scan_path], ["Si IV 1403"])

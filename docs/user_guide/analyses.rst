@@ -141,14 +141,17 @@ C II 1334.53 Å and its 1335.66 and 1335.71 Å blend:
 2. Tie ``mean_2`` to ``mean_1`` by 1.1305, and ``mean_3`` to ``mean_1`` by 1.1756.
 3. Give each amplitude the lower bound 0, press "OK", drag over 1334.1 to 1336.2 Å and press "Fit".
 
-The report under the button starts with "Not converged", and why, where the fitter gave up: try
-another range, or give starts. The fit is drawn over the spectrum in a darker shade of its color,
-with each line on the background dashed; "Clear" removes them. A line without a start begins at one
-of the most prominent peaks. These are emission peaks only where each such line's amplitude has a
-lower bound of 0 or more, and absorption peaks only where each has an upper bound of 0 or less. Each
-line then starts at its peak among the samples nearer its center than any other line's, so give a
-blend's lines starts or ties. The fit can be made with the x unit in Å or ``km / s``, the starts,
-bounds and separations then in it.
+The report under the button gives each parameter, then each line's center and velocity, its
+``fwhm_velocity_i`` and its ``integrated_intensity_i``, as the maps of "Fit every spectrum" do. Each
+has its standard deviation, from the fit's covariance, unless a fixed or tied parameter enters it.
+The report starts with "Not converged", and why, where the fitter gave up: try another range, or
+give starts. The fit is drawn over the spectrum in a darker shade of its color, with each line on
+the background dashed; "Clear" removes them. A line without a start begins at one of the most
+prominent peaks. These are emission peaks only where each such line's amplitude has a lower bound of
+0 or more, and absorption peaks only where each has an upper bound of 0 or less. Each line then
+starts at its peak among the samples nearer its center than any other line's, so give a blend's
+lines starts or ties. The fit can be made with the x unit in Å or ``km / s``, the starts, bounds and
+separations then in it.
 
 **Saving a model.** "Save…" in Settings writes the components and every start, "Fixed", bound and
 tie to a file, and "Open…" reads one back. Its values are in the x unit it was made in.

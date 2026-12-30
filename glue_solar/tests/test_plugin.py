@@ -2774,6 +2774,11 @@ def test_profiles_save_as_drawn_to_ecsv(app, monkeypatch, tmp_path, irispy_test_
     assert suggested[-1] == "cube_6563_scans maximum profiles.ecsv"
 
 
+def reported(tools):
+    """The lines of the report on ``tools``, a Fit tab, without the error of each value."""
+    return re.sub(r" ± [^ ,\n]+", "", tools.text_log.toPlainText()).splitlines()
+
+
 def iris_fitter(*leaves):
     """The IRIS fitter of the components ``leaves``, astropy models."""
     return GaussianConstantFitter(components=[_component(leaf) for leaf in leaves])
@@ -2802,12 +2807,16 @@ def test_profile_fit_tab_fits_a_gaussian_on_a_constant(app, qtbot, monkeypatch, 
         tools.ui.button_fit.click()
         tools.wait_for_fit()
         qtbot.waitUntil(lambda: "km / s" in tools.text_log.toPlainText())
-        return tools.text_log.toPlainText().splitlines()
+        return reported(tools)
 
     # the fill left out, its center and its velocity from the rest wavelength, O I 1355.59767, or one set
-    assert fit()[-1] == "center_1 = 1355.620000, +4.94 km / s from 1355.59767 Å"
+    assert fit()[-3:] == [
+        "center_1 = 1355.620000, +4.94 km / s from 1355.59767 Å",
+        f"fwhm_velocity_1 = {0.04 * np.sqrt(8 * np.log(2)) / 1355.59767 * 299792.458:.2f} km / s",
+        f"integrated_intensity_1 = {40 * 0.04 * np.sqrt(2 * np.pi):.5g} Å",  # its values have no unit
+    ]
     data.meta["rest_wavelength"] = 1355.65
-    assert fit()[-1] == "center_1 = 1355.620000, -6.63 km / s from 1355.65 Å"
+    assert fit()[-3] == "center_1 = 1355.620000, -6.63 km / s from 1355.65 Å"
     del data.meta["rest_wavelength"]
     viewer.state.layers[0].visible = False  # no layer to fit: nothing reported, not a traceback
     tools.ui.text_log.clear()
@@ -2835,7 +2844,7 @@ def test_profile_fit_tab_fits_a_gaussian_on_a_constant(app, qtbot, monkeypatch, 
     fit_settings(monkeypatch, tools, compose)
     lines = fit()
     assert [line.split(" ")[0] for line in lines[3:8]] == ["amplitude_1", "fwhm_1", "intercept_0", "slope_0", "x_0_1"]
-    assert float(lines[-1].split()[2].strip(",")) == pytest.approx(1355.62, abs=1e-3)  # a Lorentzian's
+    assert float(lines[-3].split()[2].strip(",")) == pytest.approx(1355.62, abs=1e-3)  # a Lorentzian's
     x = 1355 + 0.025 * np.arange(49)
     y = 3 + 0.5 * (x - 1355) + 40 / (1 + ((x - 1355.62) / 0.03) ** 2)
     fitter = iris_fitter(models.Linear1D(), models.Lorentz1D())
@@ -2889,7 +2898,7 @@ def test_profile_viewers_keep_their_own_fitter_settings(app, qtbot, monkeypatch)
         tools.ui.button_fit.click()
         tools.wait_for_fit()
         qtbot.waitUntil(lambda: bool(tools.text_log.toPlainText()))
-        return tools.text_log.toPlainText().splitlines()
+        return reported(tools)
 
     def bound(dialog):
         _, _, lower, upper, *_ = dialog.rows["mean_1"]
@@ -2898,9 +2907,9 @@ def test_profile_viewers_keep_their_own_fitter_settings(app, qtbot, monkeypatch)
 
     first.fit_function = GaussianConstantFitter
     fit_settings(monkeypatch, first, bound)
-    assert float(fit(first)[-1].split()[2].strip(",")) == pytest.approx(1355.63, abs=1e-5)
+    assert float(fit(first)[-3].split()[2].strip(",")) == pytest.approx(1355.63, abs=1e-5)
     second.fit_function = GaussianConstantFitter
-    assert fit(second)[-1].startswith("center_1 = 1355.620000,")  # the other viewer's bound left out
+    assert fit(second)[-3].startswith("center_1 = 1355.620000,")  # the other viewer's bound left out
     second.fit_function = PolynomialFitter
     fit_settings(monkeypatch, second, lambda dialog: dialog.widgets["degree"].setValue(1))
     assert len(fit(second)[2:]) == 2  # a line's coefficients, not those of glue's default degree, 3
@@ -2942,7 +2951,7 @@ def test_the_iris_fit_leaves_saturated_samples_out(app, qtbot, monkeypatch):
         tools.ui.button_fit.click()
         tools.wait_for_fit()
         qtbot.waitUntil(lambda: "center_" in tools.text_log.toPlainText())
-        return tools.text_log.toPlainText().splitlines()
+        return reported(tools)
 
     monkeypatch.setattr(TRFLSQFitter, "__call__", recorded)
     saturated = line >= 16182
@@ -2955,10 +2964,10 @@ def test_the_iris_fit_leaves_saturated_samples_out(app, qtbot, monkeypatch):
     assert report()[-1] == f"{saturated.sum()} saturated samples left out"
     assert tools._iris_fits[data].amplitude_1.value == pytest.approx(4 * 16182, rel=1e-6)
     point.subset_state = PixelSubsetState(data, [slice(2, 3), slice(0, 1), slice(None)])
-    assert report()[-1].startswith("center_1 = 1355.600000")
+    assert report()[-2].startswith("center_1 = 1355.600000")
     np.testing.assert_allclose(seen[-1], x)
     viewer.state.layers[0].visible, viewer.state.layers[1].visible = True, False  # the window's
-    *_, center, note = report()
+    *_, center, _, note = report()
     assert center.startswith("center_1 = 1355.600000")
     assert note == f"{saturated.sum()} wavelengths include saturated pixels"
     np.testing.assert_allclose(seen[-1], x)
@@ -2999,7 +3008,7 @@ def _fit_two_lines(qtbot, monkeypatch, data, x_range):
         tools.ui.button_fit.click()
         tools.wait_for_fit()
         qtbot.waitUntil(lambda: "center_" in tools.text_log.toPlainText())
-        lines = [line.split(" = ") for line in tools.text_log.toPlainText().splitlines() if " = " in line]
+        lines = [line.split(" = ") for line in reported(tools) if " = " in line]
         reports.append({name.strip(): value for name, value in lines})  # glue pads the names
     fit_settings(monkeypatch, tools, lambda dialog: opened.append(dialog.rows["stddev_2"][4].currentText()))
     return *reports, opened, tools
@@ -3027,7 +3036,7 @@ def test_the_mg_ii_preset_fits_both_emission_peaks(qtbot, monkeypatch):
     tools.ui.button_fit.click()
     tools.wait_for_fit()
     qtbot.waitUntil(lambda: "center_2" in tools.text_log.toPlainText())
-    lines = [line.split(" = ") for line in tools.text_log.toPlainText().splitlines() if " = " in line]
+    lines = [line.split(" = ") for line in reported(tools) if " = " in line]
     report = {name.strip(): value.split(",")[0] for name, value in lines}
     assert [float(report[name]) for name in ("center_1", "center_2")] == pytest.approx([2796.275, 2796.575], abs=0.05)
 

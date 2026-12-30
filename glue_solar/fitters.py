@@ -21,6 +21,7 @@ from qtpy import QtWidgets
 from scipy import signal
 
 import astropy.units as u
+from astropy import constants
 from astropy.modeling import fitting, models
 
 from glue_solar import describe
@@ -269,8 +270,10 @@ class GaussianConstantFitter(AstropyFitter1D):
     peaks, of the sign the amplitude bounds of the lines so started agree on, if any, and its width that of its
     samples above half the peak, a Gaussian's standard deviation or a Lorentzian's full width at half maximum. An
     amplitude with no bounds keeps its start's sign, as a blend otherwise fits as one line up and one down. The
-    summary says why a fit did not converge and adds each center and its Doppler velocity from the layer's rest
-    wavelength, how many saturated samples were left out and how many kept include saturated pixels.
+    summary says why a fit did not converge and adds each line's center, its Doppler velocity and full width at half
+    maximum from the layer's rest wavelength and its integrated intensity, as irispy's ``maps_from_fit`` gives them,
+    each value's standard deviation, from the fit's covariance to first order, but for those a fixed or tied parameter
+    enters, how many saturated samples were left out and how many kept include saturated pixels.
     """
 
     label = "Gaussian + constant"
@@ -427,18 +430,43 @@ class GaussianConstantFitter(AstropyFitter1D):
 
     def summarize(self, fit_result, x, y, dy=None):
         model, fitter = fit_result  # glue-qt summarizes with a new fitter, its components at their defaults
-        rest, unit = model.meta.get("rest_wavelength"), model.meta.get("x_unit")
-        converged, text = f"{super().summarize(fit_result, x, y, dy)}\n".split("\n", 1)
+        rest, unit, leaves = model.meta.get("rest_wavelength"), model.meta.get("x_unit"), _leaves(model)
+        free = [name for name in model.param_names if not (model.fixed[name] or model.tied[name])]
+        covariance = fitter.fit_info["param_cov"]  # of the free parameters; None with no sample more than those
+
+        def error(**gradient):
+            """' ± ' and the standard deviation of what has ``gradient`` by parameter name."""
+            if covariance is None or not set(gradient) <= set(free):
+                return ""
+            slopes = np.array([gradient.get(name, 0) for name in free])
+            return f" ± {np.sqrt(slopes @ covariance @ slopes):.2g}"
+
+        converged, blank, *values = super().summarize(fit_result, x, y, dy).split("\n")
         if not fitter.fit_info["success"]:  # glue says 'Converged' of any fit
             converged = f"Not converged: {fitter.fit_info['message']}"
-        text = f"{converged}\n{text}"
-        for index, leaf in enumerate(_leaves(model)):
-            if isinstance(leaf, _LINES):
-                center = leaf.parameters[1]
-                text += f"\ncenter_{index} = {center:.6f}"
-                if rest is not None:
-                    velocity = (center * u.Unit(unit)).to_value(KM_S, u.doppler_optical(rest * u.AA))
-                    text += f", {velocity:+.2f} {KM_S} from {rest} Å"
+        values = [value + error(**{value.split(" ")[0]: 1}) for value in values]
+        text = "\n".join([converged, blank, *values, ""])
+        angstrom, units = 1, [unit, model.meta.get("y_unit")]  # the integrated intensity's, in Angstrom where known
+        if rest is not None:
+            doppler, units[0] = u.doppler_optical(rest * u.AA), "Å"
+            zero, one = ([0, 1] * u.Unit(unit)).to_value(u.AA, doppler)
+            angstrom = one - zero
+            speed = constants.c.to_value(KM_S) / rest * angstrom
+        for index, leaf in enumerate(leaves):
+            if not isinstance(leaf, _LINES):
+                continue
+            gaussian = isinstance(leaf, models.Gaussian1D)
+            to_fwhm, to_area = (np.sqrt(8 * np.log(2)), np.sqrt(2 * np.pi)) if gaussian else (1, np.pi / 2)
+            amplitude, center, width = (_name(name, index, leaves) for name in leaf.param_names)
+            height, middle, spread = *leaf.parameters[:2], abs(leaf.parameters[2])
+            text += f"\ncenter_{index} = {middle:.6f}{error(**{center: 1})}"
+            if rest is not None:
+                velocity, fwhm = (middle * u.Unit(unit)).to_value(KM_S, doppler), to_fwhm * speed
+                text += f", {velocity:+.2f}{error(**{center: speed})} {KM_S} from {rest} Å"
+                text += f"\nfwhm_velocity_{index} = {fwhm * spread:.2f}{error(**{width: fwhm})} {KM_S}"
+            area = to_area * angstrom
+            text += f"\nintegrated_intensity_{index} = {area * height * spread:.5g}"
+            text += f"{error(**{amplitude: area * spread, width: area * height})} {' × '.join(filter(None, units))}"
         if count := model.meta.get("saturated"):
             text += f"\n{count} saturated sample{'s' if count > 1 else ''} left out"
         if count := model.meta.get("partly_saturated"):  # their mean biased low
@@ -500,6 +528,7 @@ def _fit(self, fitter, xlim=None):
                 model.meta.update(
                     rest_wavelength=_doppler_rest(layer.layer, state.x_att),
                     x_unit=state.x_display_unit,
+                    y_unit=state.y_display_unit or layer.layer.data.get_component(layer.state.attribute).units,
                     function=state.function,
                     attribute=layer.state.attribute.label,
                     x_range=tuple(sorted(xlim)),
