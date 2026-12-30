@@ -3,8 +3,6 @@
 a 1400 Å slit-jaw image, as a map of their labels and a table of them, two new datasets.
 """
 
-import gc
-
 import numpy as np
 from glue.core.component import Component
 from glue.core.data import Data
@@ -231,8 +229,9 @@ def sji_bursts(data, sigma_factor=SIGMA_FACTOR, min_pixels=MIN_PIXELS):
         events["label"] += count
         events["frame"] += start
         tables.append(events)
-        del cube, found  # reference cycles, aged by irispy's work: else each slab's stay until a full collection
-        gc.collect(1)
+        vars(cube).clear()  # these are reference cycles: else each slab's values stay until Python collects them
+        vars(found).clear()
+        del cube, found
     parameters = {"bursts_sigma_factor": sigma_factor, "bursts_min_pixels": min_pixels}
     bursts = Data(label=f"{data.label} bursts", coords=_GlueWCS(data.coords._wcs))
     bursts.coords.follow(data)
