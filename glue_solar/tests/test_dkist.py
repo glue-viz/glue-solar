@@ -1756,12 +1756,12 @@ def test_a_full_stokes_dkist_raster_s_quicklook_scales_q_u_and_v_by_their_noise_
         other = visp_like(stokes=4)
         other.update_components({other.main_components[0]: values})
         assert other._noise == {k: pytest.approx(mad_std(values[k, :, :, -1])) for k in (1, 2, 3)}
-    # from up to 4 frames evenly spaced: of 4 repeats of 3 steps, repeats 1 and 3 at step 1, where 16 frames' files
-    # took 0.28 s to open on TXIPCV
+    # from up to 4 frames evenly spaced: of 4 repeats of 3 steps, step 1 of each, where 16 frames' files took 0.28 s to
+    # open on TXIPCV
     repeated = visp_like(repeats=4, stokes=4)
     values = rng.normal(0, 1, repeated.shape)
     repeated.update_components({repeated.main_components[0]: values})
-    noise = {k: pytest.approx(min(mad_std(values[k, 1::2, 1::2, :, end]) for end in (0, -1))) for k in (1, 2, 3)}
+    noise = {k: pytest.approx(min(mad_std(values[k, :, 1, :, end]) for end in (0, -1))) for k in (1, 2, 3)}
     assert repeated._noise == noise
 
 
@@ -2678,8 +2678,18 @@ def test_a_dkist_dataset_s_noise_level_is_taken_again_once_another_transfer_brin
         data = load_data(str(asdf_alone(tmp_path, "large_visp")))  # of Stokes parameter, step, wavelength and slit
     assert data._noise == {1: 0, 2: 0, 3: 0}  # of no value
     values = np.random.default_rng(0).normal(0, 1, data.shape) * np.array([10, 1, 1.5, 2])[:, None, None, None]
-    for name, frame in zip(data._dataset.files.fileuri_array.ravel(), values.reshape(-1, 1, *data.shape[2:])):
-        fits.PrimaryHDU(frame).writeto(tmp_path / name)
+    names = np.asarray(data._dataset.files.fileuri_array).reshape(data.shape[:2])
+
+    def arrive(steps):
+        for index in np.ndindex(len(names), len(steps)):
+            frame = index[0], steps[index[1]]
+            fits.PrimaryHDU(values[frame][None]).writeto(tmp_path / names[frame])
+
+    # of the steps there, the first two, where it took 4 of the 20 that were not: 0, which drew Q, U and V flat
+    arrive([0, 1])
+    noise = {k: pytest.approx(min(mad_std(values[k, :2, end]) for end in (0, -1))) for k in (1, 2, 3)}
+    assert data._noise == noise
+    arrive(range(2, 20))
     # of 4 of its 20 steps, as of files present from the start
     noise = {k: pytest.approx(min(mad_std(values[k, 2::5, end]) for end in (0, -1))) for k in (1, 2, 3)}
     assert data._noise == noise

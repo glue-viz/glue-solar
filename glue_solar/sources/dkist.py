@@ -537,25 +537,27 @@ class DKISTData(Data):
         The noise level of Stokes Q, U and V, by index, by an SST cube's rule (`~glue_solar.sources.sst._Cube._noise`):
         the standard deviation of each at the quieter end of its wavelengths, as an artifact or a line at one end only
         raises it, as at AIOMGG's first, from the median absolute deviation of about 10,000 values there, evenly spaced
-        along the other axes of up to 4 frames, whose files the GUI thread opens (16 took 0.28 s on TXIPCV), NaN, such
-        as all of DL-NIRSP's first wavelength, left out; 0 if all are NaN at both ends.
+        along the other axes of up to 4 frames whose files are present, which the GUI thread opens (16 took 0.28 s on
+        TXIPCV), NaN, such as all of DL-NIRSP's first wavelength, left out; 0 if all are NaN at both ends.
         """
         types = self.coords.world_axis_physical_types
         s, w = (self.coords.world_n_dim - 1 - types.index(kind) for kind in ("phys.polarization.stokes", "em.wl"))
-        lead, other = self._present.ndim, [a for a in range(self.ndim) if a not in (s, w)]  # its frames' axes first
-        view = [0] * self.ndim
+        present, lead = np.argwhere(self._present), self._present.ndim  # its frames' axes first
+        view, other = [0] * self.ndim, [a for a in range(lead, self.ndim) if a not in (s, w)]
         for a in other:
-            along = [b for b in other if (b < lead) == (a < lead)]
-            step = max(1, round(self.shape[a] / (4 if a < lead else 2500) ** (1 / len(along))))
+            step = max(1, round(self.shape[a] / 2500 ** (1 / len(other))))
             view[a] = slice(step // 2, None, step)
-        cid, ends = self.main_components[0], []
-        for view[w] in (0, self.shape[w] - 1):
+
+        def noise(k, end):
+            view[s], view[w], frames = k, end, present
+            for a in {s, w} & set(range(lead)):
+                frames = frames[frames[:, a] == view[a]]
+            picks = np.unique((np.arange(4) + 0.5) * len(frames) // 4).astype(int)[: len(frames)]
+            values = [self[self.main_components[0], (*frame, *view[lead:])].ravel() for frame in frames[picks]]
             with warnings.catch_warnings(action="ignore", category=RuntimeWarning):  # 'All-NaN slice encountered'
-                noise = {
-                    k: float(np.nan_to_num(mad_std(self[cid, (*view[:s], k, *view[s + 1 :])], ignore_nan=True)))
-                    for k in (1, 2, 3)
-                }
-            ends.append(noise)
+                return float(np.nan_to_num(mad_std(np.concatenate([[np.nan], *values]), ignore_nan=True)))
+
+        ends = [{k: noise(k, end) for k in (1, 2, 3)} for end in (0, self.shape[w] - 1)]
         return {k: min((end[k] for end in ends if end[k]), default=0.0) for k in (1, 2, 3)}
 
     def register_to_hub(self, hub):
