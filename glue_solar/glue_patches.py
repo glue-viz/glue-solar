@@ -169,17 +169,19 @@ def _all_pix2world(self, pixels, origin):
     astropy's ``WCS._all_pix2world``, NaN on a lookup (-TAB) table's axes at a pixel with a NaN on any of them, as
     astropy 8.0 gave: astropy 8.1's wcslib looks one up in the table, which crashes on x86-64 (astropy/astropy#20919).
     SST cubes have such tables, and the maps `~glue_solar.sources.iris.export_iris_fits` writes. Always on, since a
-    crash cannot be probed.
+    crash cannot be probed. ``wcs_pix2world``, which nothing here calls, still crashes.
     """
     lost = np.isnan(pixels)
     if not lost.any() or not (tables := self.wcs.tab):
         return _original_all_pix2world(self, pixels, origin)
-    off = np.zeros_like(lost)
+    # the world axes each NaN reaches, through the PC matrix and then a table
+    gone, off = (lost[:, None] & WCS.axis_correlation_matrix.fget(self)).any(axis=2), np.zeros((len(lost), 1), dtype=bool)
     for table in tables:
         axes = list(table.map)
-        off[:, axes] = lost[:, axes].any(axis=1, keepdims=True)
-    world = _original_all_pix2world(self, np.where(off, 0, pixels), origin)
-    world[off] = np.nan
+        gone[:, axes] = gone[:, axes].any(axis=1, keepdims=True)
+        off |= gone[:, axes[:1]]
+    world = _original_all_pix2world(self, np.where(off & lost, 0, pixels), origin)
+    world[off & gone] = np.nan
     return world
 
 
