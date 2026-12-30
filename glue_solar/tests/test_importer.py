@@ -550,6 +550,13 @@ def test_ticks_the_filter_hides_still_load(dialog, qtbot):
     assert len(dialog.selected()) == 5
 
 
+def test_a_clicked_entry_of_an_observation_the_filter_hides_does_not_load(dialog, qtbot):
+    _row(dialog, OBS_A[2]).child(0).setSelected(True)  # Qt leaves out a hidden row itself, not a hidden row's entry
+    assert len(dialog.selected()) == 1
+    assert _filtered(dialog, qtbot, "2832") == [OBS_B[2]]
+    assert dialog.selected() == []
+
+
 def test_return_in_a_field_loads_nothing(dialog):
     dialog.show()
     QTest.keyClick(dialog.filter, Qt.Key_Return)

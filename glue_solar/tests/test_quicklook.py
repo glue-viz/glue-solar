@@ -3660,6 +3660,7 @@ def test_a_region_on_any_viewer_is_a_new_subset_beside_the_point(bare_app, scans
         assert (point.subset_state, collection.subset_groups) == (moved, before)
         assert bare_app.session.edit_subset_mode.edit_subset == [point]
         stack.redo()
+        assert bare_app.session.edit_subset_mode.edit_subset == [point]  # or the next region would take this one's place
     assert [group.label for group in collection.subset_groups] == ["Point", "Region 1", "Region 2"]
     # and one picked to edit changes, there as on any viewer of glue's
     region = collection.subset_groups[1]
@@ -5779,6 +5780,17 @@ def key(viewer, name):
     """Press the key ``name``, such as 'escape', on the viewer's image, which has the keyboard after a click there."""
     canvas = viewer.figure.canvas
     canvas.callbacks.process("key_press_event", KeyEvent("key_press_event", canvas, name))
+
+
+def test_the_raster_takes_the_time_back_as_the_point_follows_the_mouse(bare_app, qtbot, irispy_test_files):
+    raster, sji = sit_and_stare(irispy_test_files)
+    viewers = quicklook(bare_app, [raster, sji])
+    [sji_viewer] = viewers["sji"]
+    lead(sji_viewer)
+    sji_viewer.state.slices = (3, 0, 0)
+    follow(viewers["map"])
+    hover(qtbot, viewers["map"], 78, 10)
+    qtbot.waitUntil(lambda: sji_viewer.state.slices[0] == nearest_frame(sji, raster_time(raster, (78,))) != 3)
 
 
 def test_what_moves_on_hover_and_lock(bare_app, qtbot, irispy_test_files):
