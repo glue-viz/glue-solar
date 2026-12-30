@@ -18,7 +18,9 @@ a map of one scan with its coordinates, see :ref:`Exporting derived data
 
 The title of the viewer names the map it shows; pick another as the layer's "attribute". The maps
 fill the viewer, at 99 % limits and with a color bar. Velocities are blue toward us and red away, in
-the color map "Blue-Red", with limits as far each side of 0.
+the color map "Blue-Red", with limits as far each side of 0. So are Doppler images and red-blue
+asymmetries, blue or red where that wing of the line is the brighter. Bursts, and a map of flags
+such as ``quality``, are white wherever they are not 0.
 
 Should an analysis refuse its data, glue says why and adds nothing. A setting it refuses is said over
 its dialog, which stays open with everything typed.
@@ -73,7 +75,8 @@ They are statistical only and unreliable below a signal-to-noise ratio of about 
 for a rebinned window, whose bins would each get the noise of one sample.
 
 **Doppler images**, as CRISPEX makes them, are the red wing less the blue wing, each interpolated at
-rest × (1 ± v / c): positive where the red wing is brighter, as for a redshift.
+rest × (1 ± v / c): positive where the red wing is brighter, as for a redshift of an emission line. In
+an absorption line, that is a blueshift.
 
 **Red-blue asymmetry** is irispy's red-blue asymmetry of the wavelengths within 1 Å of the rest
 wavelength. It is the mean of the red wing, 30 to 55 km / s above the peak, less that of the blue

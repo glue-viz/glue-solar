@@ -1637,12 +1637,12 @@ class QuicklookImageViewer(ImageViewer):
             bar.clearMessage()
 
     def _on_resize(self, *args):
-        """glue's fit of the limits to the axes' new shape, which keeps their area, so can crop what `_zoom` shows."""
+        """glue's fit of the limits to the axes' new shape, which keeps their area, so can crop what `zoom_to` shows."""
         zoom, state = vars(self).get("_solar_zoom"), self.state
         kept = zoom and zoom[1] == (state.x_min, state.x_max, state.y_min, state.y_max)  # not panned or zoomed
         super()._on_resize(*args)
         if kept:
-            _zoom(self, *zoom[0])
+            zoom_to(self, *zoom[0])
 
     def set_focus(self, state):  # glue-qt's call once it has turned the last active viewer's mouse mode off
         super().set_focus(state)
@@ -1768,7 +1768,7 @@ def _footprint_limits(viewer, raster):
     x, y = describe.frame_pixels(sji, [_first_frame(sji, raster), 0, 0], lon, lat)
     if not (np.isfinite(x).all() and np.isfinite(y).all()):
         return
-    _zoom(viewer, x, y, max(10.0, 0.1 * max(np.ptp(x), np.ptp(y))))
+    zoom_to(viewer, x, y, max(10.0, 0.1 * max(np.ptp(x), np.ptp(y))))
 
 
 def _tiles_limits(viewer):
@@ -1782,10 +1782,10 @@ def _tiles_limits(viewer):
         (ny, nx), lead = tile.shape[-2:], [0] * (tile.ndim - 2)
         corners = np.transpose([[*lead, y, x] for y in (-0.5, ny - 0.5) for x in (-0.5, nx - 0.5)])
         xy.append(describe.frame_pixels(shown, [0] * shown.ndim, *describe.lon_lat(tile, corners)))
-    _zoom(viewer, *np.concatenate(xy, axis=1), 0)
+    zoom_to(viewer, *np.concatenate(xy, axis=1), 0)
 
 
-def _zoom(viewer, x, y, margin):
+def zoom_to(viewer, x, y, margin):
     """
     Zoom an Image viewer to pixel positions ``x`` and ``y`` with ``margin``, at the axes' aspect, so that glue's equal
     aspect keeps the limits, and again at each resize until they move (`QuicklookImageViewer._on_resize`).
@@ -2211,7 +2211,7 @@ def _fill(app, tab, datasets, window=None, main=None, group=None, shown=()):
             new[row] = make(row._replace(at=at))
             if row.role == "sji":  # an AIA or SOT cube's: its whole image, once `_arrange` gives the panel its size too
                 rows, columns = row.data.shape[-2:]
-                _zoom(new[row], np.array([0, columns - 1]), np.array([0, rows - 1]), 0.5)
+                zoom_to(new[row], np.array([0, columns - 1]), np.array([0, rows - 1]), 0.5)
         images = [viewer for row, viewer in new.items() if row.x is not None]
         if group is not None:  # a slit-jaw-only quicklook has no point
             coord.own(group, images)
@@ -2305,7 +2305,7 @@ def _fill(app, tab, datasets, window=None, main=None, group=None, shown=()):
                 _footprint_limits(viewer, point.reference_data)
         if "wing" in viewers and (field := datasets[0]._field):
             for viewer in (viewers["map"], viewers["wing"]):  # the field, not a mosaic's frame
-                _zoom(viewer, *np.array(field[::-1], dtype=float), 0.5)
+                zoom_to(viewer, *np.array(field[::-1], dtype=float), 0.5)
         if "imager" in viewers:
             _tiles_limits(viewers["imager"])
     if not hasattr(tab, "_solar_quicklook"):  # not `_switch`'s, which fills it again

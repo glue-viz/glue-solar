@@ -1931,6 +1931,9 @@ def test_mosaic_stitches_a_dkist_mosaic_s_tiles_at_the_frame_shown_into_an_image
     # at 99.5 % limits, where glue's Min/Max, of a few hot pixels, showed it flat
     shown = app.viewers[0][-1].state
     assert (shown.reference_data, shown.layers[0].percentile) == (image, 99.5)
+    # and whole, at its square pixels: a wide viewer cut its top and bottom off
+    assert (shown.aspect, shown.y_min, shown.y_max) == ("equal", pytest.approx(-0.5), pytest.approx(35.5))
+    assert (shown.x_min + shown.x_max) / 2 == pytest.approx(9.5)
     # each tile's pixel at that frame reaches the mosaic where its value is, the mean of both where they overlap
     values = image[image.main_components[0]]
     for tile, y in ((center, 5), (north, 12), (center, 17)):

@@ -25,8 +25,7 @@ from astropy.wcs.wcsapi.wrappers import SlicedLowLevelWCS
 
 from glue_solar import describe
 from glue_solar.glue_patches import _application, refresh_layer_actions
-from glue_solar.lines import KM_S
-from glue_solar.quicklook import QuicklookImageViewer, _show, add_result, coordinator
+from glue_solar.quicklook import QuicklookImageViewer, _show, add_result, coordinator, zoom_to
 from glue_solar.sources.loaders.iris import (
     _AXIS_NAMES,
     _HPC,
@@ -217,21 +216,30 @@ def form(title):
     return dialog, QtWidgets.QFormLayout(dialog)
 
 
+def _signed(name):
+    """Whether the map ``name`` says which way by its sign: a velocity, not its width or error, or a red less blue wing."""
+    return ("velocity" in name or "blue" in name) and not any(word in name for word in ("width", "fwhm", "error"))
+
+
 def readable(layer, seen=()):
     """
-    Give each map chosen as the attribute of ``layer`` 99 % limits, and a velocity's as far each side of 0, blue toward
-    us; those then changed stay, as glue keeps each attribute's, and those of the maps ``seen``.
+    Give each map chosen as the attribute of ``layer`` 99 % limits; those of a signed one (`_signed`) as far each side
+    of 0, blue toward us or where the blue wing is brighter, and those of bursts' labels and quality flags from 0 to 1,
+    any but 0 white; those then changed stay, as glue keeps each attribute's, and those of the maps ``seen``.
     """
     seen = set(seen)
 
     def dress(cid):
-        velocity = layer.layer.get_component(cid).units == KM_S.to_string()
+        signed = _signed(cid.label)
         if cid not in seen:
             seen.add(cid)
             layer.percentile = 99
-            if velocity and layer.v_min < 0 < layer.v_max:  # else a width, or its error
-                layer.v_min, layer.v_max = -max(-layer.v_min, layer.v_max), max(-layer.v_min, layer.v_max)
-        if velocity and layer.v_min < 0 < layer.v_max:
+            if signed:
+                furthest = max(-layer.v_min, layer.v_max)
+                layer.v_min, layer.v_max = -furthest, furthest
+            elif layer.layer.get_component(cid).data.dtype.kind in "iu":  # nearly all 0, so 99 % of them are
+                layer.v_min, layer.v_max = 0, 1
+        if signed:
             layer.cmap = RdBu_r
         elif layer.cmap == RdBu_r:  # a session's is another object
             layer.cmap = layer.layer.style.preferred_cmap or colormaps.members[0][1]  # as glue
@@ -278,6 +286,9 @@ def view(data_collection, result):
                 # a raster's: its few steps are a sliver at square pixels
                 state.aspect = "auto"
                 state.reset_limits()
+            else:  # a DKIST mosaic, whole at its square pixels
+                ends = (np.array([-0.5, data.shape[att.axis] - 0.5]) for att in (state.x_att, state.y_att))
+                zoom_to(viewer, *ends, 0)
             state.layers[0].attribute = cid
             readable(state.layers[0])
             viewer.toolbar.tools["solar:color_bar"].activate()

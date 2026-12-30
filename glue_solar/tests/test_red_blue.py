@@ -76,7 +76,13 @@ def test_the_action_adds_irispys_maps_as_one_linked_dataset_in_a_viewer(
         "red_blue_step": 5.0,
     }
     [[viewer]] = app.viewers  # glue's Image viewer of its first map
-    assert viewer.state.layers[0].attribute is maps.main_components[0]
+    layer = viewer.state.layers[0]
+    assert layer.attribute is maps.main_components[0]
+    # its limits as far each side of 0, blue where the blue wing is brighter: they opened gray and uneven
+    furthest = np.abs(np.nanpercentile(maps["red_blue_asymmetry"], [0.5, 99.5])).max()
+    assert (layer.v_min, layer.v_max, layer.cmap.name) == (pytest.approx(-furthest), pytest.approx(furthest), "RdBu_r")
+    layer.attribute = maps.id["quality"]
+    assert (layer.v_min, layer.v_max, layer.cmap.name) == (0, 1, "gray")
     # on the raster's steps and slit pixels, its helioprojective coordinates linked with the others'
     assert maps.coords.world_axis_units == ("arcsec", "arcsec")
     for cid, raster_cid in zip(maps.world_component_ids, raster.world_component_ids):
