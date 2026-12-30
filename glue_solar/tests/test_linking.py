@@ -792,6 +792,20 @@ def test_a_sunpy_map_over_quicklook_panels_leaves_one_crosshair(app, sns):
     assert list(crosshairs.values()) == [{(30, 15)}, set()]
 
 
+def test_the_last_dataset_goes_from_a_viewer_whose_point_was_hidden(app):
+    # glue draws the point's layer, shown again, once more as its data go, when the viewer has no reference data left
+    data = Data(x=np.zeros((4, 5)), label="image")
+    app.data_collection.append(data)
+    viewer = app.new_data_viewer(ImageViewer, data=data)
+    select_point(viewer, 3, 2)
+    [point] = [artist for artist in viewer.layers if artist.layer is not data]
+    for visible in (False, True):
+        point.state.visible = visible
+        viewer.figure.canvas.draw()
+    app.data_collection.remove(data)
+    assert not viewer.layers
+
+
 def test_data_outside_the_iris_observations_link_only_on_request(app, sns):
     # data load, the analyses and a quicklook link IRIS data only, as each quicklook panel would otherwise invert
     # the other data's WCS; 'Link helioprojective coordinates' links the others too, their WCS locked

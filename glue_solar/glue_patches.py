@@ -565,7 +565,7 @@ def _update_data(self):
     """
     viewer, point = self._viewer_state, self.state.layer.subset_state
     try:
-        if not isinstance(point, PixelSubsetState):
+        if not isinstance(point, PixelSubsetState) or viewer.reference_data is None:  # as the last dataset goes
             raise IncompatibleAttribute()
         x, y = point.get_xy(viewer.reference_data, viewer.x_att.axis, viewer.y_att.axis)
     except IncompatibleAttribute:
