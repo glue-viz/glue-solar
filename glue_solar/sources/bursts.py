@@ -3,6 +3,8 @@
 a 1400 Å slit-jaw image, as a map of their labels and a table of them, two new datasets.
 """
 
+import gc
+
 import numpy as np
 from glue.core.component import Component
 from glue.core.data import Data
@@ -212,20 +214,33 @@ def sji_bursts(data, sigma_factor=SIGMA_FACTOR, min_pixels=MIN_PIXELS):
 
     if not _is_sji(data):
         raise ValueError(f"{data.label} is not an IRIS slit-jaw image.")
-    values = data[data.main_components[0], (slice(None),)]  # scaled float32, NaN where missing, read with a view
-    # shortcut: one irispy call on every frame, about 6 times the image's float32 at its peak (1.6 GB for the 400
-    # frames of 4000255147's SJI 1400); slabs of frames, their labels offset, if larger images need less
     unit = DN_UNIT.get(data.meta["TDESC1"], u.DN)  # the passband's, as irispy reads it
-    cube = SJICube(values, data.coords._wcs, unit=unit, mask=np.isnan(values), meta=data.meta)
-    labels, events = find_bright_image_events(cube, sigma_factor=sigma_factor, min_pixels=min_pixels)
+    labels, tables = np.zeros(data.shape, np.int32), []
+    # a slab of frames at a time, as irispy finds each frame's alone and takes about 6 times its input's float32; only
+    # which of a burst's equally bright pixels it gives as the brightest depends on the slab
+    frames = max(1, analysis.SLAB // (data.shape[1] * data.shape[2]))
+    for start in range(0, data.shape[0], frames):
+        rows = slice(start, start + frames), slice(None), slice(None)
+        values = data[data.main_components[0], rows]  # scaled float32, NaN where missing
+        wcs = SlicedLowLevelWCS(data.coords._wcs, rows)
+        # a dict: irispy's own meta keeps the shape of every frame
+        cube = SJICube(values, wcs, unit=unit, mask=np.isnan(values), meta=dict(data.meta))
+        found, events = find_bright_image_events(cube, sigma_factor=sigma_factor, min_pixels=min_pixels)
+        count = sum(len(table) for table in tables)  # numbered on through the frames, as irispy numbers them
+        labels[rows] = np.where(found.data > 0, found.data + count, 0)
+        events["label"] += count
+        events["frame"] += start
+        tables.append(events)
+        del cube, found  # reference cycles, aged by irispy's work: else each slab's stay until a full collection
+        gc.collect(1)
     parameters = {"bursts_sigma_factor": sigma_factor, "bursts_min_pixels": min_pixels}
     bursts = Data(label=f"{data.label} bursts", coords=_GlueWCS(data.coords._wcs))
     bursts.coords.follow(data)
     bursts.meta = {**data.meta, **parameters}
-    bursts.add_component(Component(labels.data), "label")
+    bursts.add_component(Component(labels), "label")
     _add_time(bursts, data[data.id["Time"], (slice(None), 0, 0)])
     meta = {key: data.meta[key] for key in ("OBSID", "STARTOBS") if key in data.meta}
-    table = _table(events, f"{data.label} burst events", {**meta, **parameters}, bursts)
+    table = _table(vstack(tables), f"{data.label} burst events", {**meta, **parameters}, bursts)
     return [bursts, table]
 
 

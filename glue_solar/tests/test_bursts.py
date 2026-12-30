@@ -3,6 +3,10 @@
 gets of irispy's labels and events, of a scan or a stack.
 """
 
+import gc
+import weakref
+
+import irispy.utils.bursts
 import numpy as np
 import pytest
 from glue.core import Data
@@ -19,6 +23,7 @@ import astropy.units as u
 from glue_solar import glue_patches
 from glue_solar.conftest import SCAN, find_irispy_test_file
 from glue_solar.regrid import rebin
+from glue_solar.sources import analysis
 from glue_solar.sources.bursts import si_iv_bursts, sji_bursts
 from glue_solar.sources.calibration import remove_dust
 from glue_solar.sources.loaders import iris
@@ -213,7 +218,16 @@ def test_a_slit_jaw_image_gives_irispys_labels_and_events_on_its_coordinates(
     collection.extend([raster, sji])
     keep_hpc_linked(collection)
     opened = answer(monkeypatch)
-    labels, table = run(app, qtbot, sji, 26)
+    given = []  # to irispy: slabs of frames, not all at once
+    with monkeypatch.context() as patch:
+        patch.setattr(analysis, "SLAB", 2 * sji.shape[1] * sji.shape[2])
+        patch.setattr(
+            irispy.utils.bursts,
+            "find_bright_image_events",
+            lambda cube, **kwargs: given.append(cube.shape[0]) or find_bright_image_events(cube, **kwargs),
+        )
+        labels, table = run(app, qtbot, sji, 26)
+    assert given == [2, 1]
     assert opened == [{"sigma_factor": 10.0, "min_pixels": 2}]
     [[viewer]] = app.viewers  # glue's Image viewer of the labels, none of the table
     assert viewer.state.layers[0].attribute is labels.main_components[0]
@@ -252,6 +266,26 @@ def test_a_slit_jaw_image_gives_irispys_labels_and_events_on_its_coordinates(
     values = dust[dust.main_components[0]]
     clean = SJICube(values, cube.wcs, unit=cube.unit, mask=np.isnan(values), meta=cube.meta)
     assert_irispys(labels, table, *find_bright_image_events(clean))
+
+
+def test_each_slab_of_a_slit_jaw_image_is_freed_before_the_next(monkeypatch, irispy_test_files):
+    sji = image_data(find_irispy_test_file(irispy_test_files, SJI_1400))
+    cubes, kept = [], []
+
+    def find(cube, **kwargs):
+        kept.append(sum(ref() is not None for ref in cubes))
+        found = find_bright_image_events(cube, **kwargs)
+        cubes.extend([weakref.ref(cube), weakref.ref(found[0])])
+        return found
+
+    monkeypatch.setattr(analysis, "SLAB", 1)  # a frame a slab
+    monkeypatch.setattr(irispy.utils.bursts, "find_bright_image_events", find)
+    gc.disable()  # else it may free them too
+    try:
+        sji_bursts(sji)
+    finally:
+        gc.enable()
+    assert kept == [0] * len(sji["Time"])
 
 
 def test_refusals_and_errors_show_why(app, monkeypatch, irispy_test_files):
