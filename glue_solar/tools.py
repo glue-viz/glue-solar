@@ -2527,12 +2527,10 @@ def _place_scale_bar(viewer, line, label):
         label.set_text(f"{length}{sign}")
 
 
-class _ScriptTool(PythonExportTool):
+class _SaveEntry:
     """
-    glue's 'Save Python script to reproduce plot', out of the save menu where glue-core 1.28.0's script stops with an
-    error: at a colormap matplotlib lacks, as those of IRIS and AIA, a wavelength band (`BandTool`), an axis label of
-    two lines, the limits of a time axis, a subset's profile, as the point's spectrum, or a histogram of IRIS counts left
-    in their file.
+    An entry of glue's save menu, shown while it is `offered`, as glue-qt 0.4.2 hides no entry of a menu by its tool's
+    ``enabled`` (`_ToolMenu`).
     """
 
     def __init__(self, viewer):
@@ -2542,14 +2540,25 @@ class _ScriptTool(PythonExportTool):
     def _watch_menu(self):
         toolbar = self.viewer.toolbar
         menu = toolbar.widgetForAction(toolbar.actions["save"]).menu()
-        # hidden itself, as glue-qt 0.4.2 hides no entry of a menu by its tool's ``enabled`` (`_ToolMenu`)
         self._entry = next(entry for entry in menu.actions() if entry.text() == self.action_text)
         menu.aboutToShow.connect(self._offer)
 
     def _offer(self):
+        self._entry.setVisible(self.offered())
+
+
+class _ScriptTool(_SaveEntry, PythonExportTool):
+    """
+    glue's 'Save Python script to reproduce plot', out of the save menu where glue-core 1.28.0's script stops with an
+    error: at a colormap matplotlib lacks, as those of IRIS and AIA, a wavelength band (`BandTool`), an axis label of
+    two lines, the limits of a time axis, a subset's profile, as the point's spectrum, or a histogram of IRIS counts left
+    in their file.
+    """
+
+    def offered(self):
         viewer, state = self.viewer, self.viewer.state
         drawn = [layer.state for layer in viewer.layers if layer.enabled and layer.visible]
-        runs = not (
+        return not (
             "\n" in f"{state.x_axislabel}{state.y_axislabel}"
             or any(isinstance(at, AggregateSlice) for at in getattr(state, "slices", None) or ())
             or any(isinstance(end, np.datetime64) for end in (state.x_min, state.y_min))
@@ -2559,14 +2568,13 @@ class _ScriptTool(PythonExportTool):
             or isinstance(viewer, HistogramViewer)
             and any(isinstance(layer.layer.data.get_component(state.x_att), RawComponent) for layer in drawn)
         )
-        self._entry.setVisible(runs)
 
 
 viewer_tool.members[PythonExportTool.tool_id] = _ScriptTool  # glue refuses to register a second tool of one name
 
 
 @viewer_tool
-class SaveSequenceTool(Tool):
+class SaveSequenceTool(_SaveEntry, Tool):
     """
     Save the figure at each index of one slider as PNG frames, an MP4 (where ffmpeg is) or a GIF, which glue lacks
     (#145, #265): a frame a turn of the event loop, after the time sync, so glue stays usable, with the viewer grayed
@@ -2577,6 +2585,10 @@ class SaveSequenceTool(Tool):
     tool_id = "solar:save_sequence"
     action_text = "Save frames or movie…"
     tool_tip = "Save the image at each index of a slider as PNG files or a movie"
+
+    def offered(self):
+        """Whether the viewer has a slider, which a map has not."""
+        return any(slider is not None for slider in self.viewer.options_widget().slice_helper._sliders)
 
     @messagebox_on_error("Could not save the frames or movie")
     def activate(self):
