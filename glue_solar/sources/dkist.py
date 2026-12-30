@@ -526,6 +526,21 @@ class DKISTData(Data):
                     data._samples.clear()  # its mosaic's tiles' too
                     data.__dict__.pop("_noise_cached", None)
 
+    def _missing(self, view):
+        """
+        How many of the FITS files that ``view`` reads are missing, those that arrived since not (`_look`), of how many.
+        Those that were there are looked for only once the first is gone, as with its folder or drive: glue asks at each
+        move of the mouse in Follow/lock, and a map reads up to thousands.
+        """
+        if self._dataset is None:  # made of no files
+            return 0, 0
+        view, folder = view[: self._present.ndim], Path(self._dataset.files.basepath)
+        present = np.atleast_1d(self._present[view])
+        names = np.atleast_1d(np.reshape(self._dataset.files.fileuri_array, self._present.shape)[view])
+        gone = present.any() and not (folder / names[present][0]).exists()
+        paths = [folder / name for name in (names.ravel() if gone else names[~present])]
+        return sum(str(path) in _ARRIVING or not path.exists() for path in paths), present.size
+
     def _sample(self, size):
         """At least ``size`` values of the frames, as `DKISTData` samples them."""
         self._look()

@@ -150,9 +150,11 @@ next to the ASDF file: a view reads only the parts of the files it shows.
 - Each axis shows one world coordinate: a slit raster's step axis its longitude, or its time if the
   pointing moves less than a pixel along the slit (sit-and-stare). Longitudes are from -180° to
   180°.
-- A frame whose FITS file is missing reads as NaN, and glue's Error Console says how many files
-  are there. A file that is part-written, as during a transfer, or corrupt reads as NaN too until
-  it is whole, and the Error Console names it.
+- A frame whose FITS file is missing, not downloaded or moved away since, reads as NaN and draws
+  blank, with "file missing" beside its time under the image, or how many of a map's files are, which
+  counts those moved away since only once the map's first file is gone too. glue's Error Console says
+  how many files are there as the dataset opens. A file that is part-written, as during a transfer, or
+  corrupt reads as NaN too until it is whole, and the Error Console names it.
 - A file that arrives once the dataset is open, as by a transfer started earlier, is read the next
   time its frame is drawn. It counts for the color limits the next time they are taken, as in a new
   viewer or at another choice of the layer's limits, and "Download these frames…" leaves it out.

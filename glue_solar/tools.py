@@ -502,6 +502,10 @@ class FrameTimeTool(Tool, HubListener):
         if not text:
             self.label.setText("")
             return
+        if isinstance(data, DKISTData):  # its frames of no file, which read as NaN, so draw nothing
+            missing, files = data._missing(view)
+            if missing:
+                text += " · file missing" if files == 1 else f" · {missing} of {files} files missing"
         exposure = data.find_component_id("Exposure time")
         if exposure is not None:
             seconds = unbroadcast(data[exposure, view])  # one per frame, as the time

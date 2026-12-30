@@ -48,7 +48,7 @@ from glue_solar import describe, glue_patches
 from glue_solar.conftest import find_irispy_test_file, int16_copy
 from glue_solar.quicklook import coordinator, quicklook
 from glue_solar.regrid import regrid_on_time
-from glue_solar.sources.dkist import DKISTWCS, DKISTData, _data, _glue_order, _SlitAt, _SlitPlace, dkist_data
+from glue_solar.sources.dkist import DKISTWCS, DKISTData, _close, _data, _glue_order, _SlitAt, _SlitPlace, dkist_data
 from glue_solar.sources.dkist_actions import frame_quality_dkist
 from glue_solar.sources.iris import link_iris
 from glue_solar.sources.loaders.iris import image_data
@@ -2433,6 +2433,25 @@ def drawn(viewer, x, y):
 
 
 @small_visp_dated_2044
+def test_files_moved_away_once_their_dataset_is_open_are_said_missing(app, tmp_path):
+    shutil.copytree(small_visp().parent, tmp_path / "open")
+    data = load_data(str(tmp_path / "open" / "test_visp.asdf"))
+    app.data_collection.append(data)
+    viewer = app.new_data_viewer(ImageViewer, data=data)
+    state, said = viewer.state, viewer.toolbar.tools["solar:frame_time"].label
+    assert "missing" not in said.text()
+    _close(data._files)  # each once read, as Windows moves no open file
+    (tmp_path / "open" / "1.fits").rename(tmp_path / "1.fits")
+    state.slices = (1, 0, 0)
+    assert " · file missing" in said.text()
+    state.slices = (2, 0, 0)
+    assert "missing" not in said.text()
+    (tmp_path / "open").rename(tmp_path / "moved")  # as with the drive they are on
+    state.x_att, state.y_att, state.slices = data.pixel_component_ids[0], data.pixel_component_ids[1], (0, 0, 12)
+    assert " · 3 of 3 files missing" in said.text()
+
+
+@small_visp_dated_2044
 def test_downloaded_frames_fill_in_an_open_viewer_as_their_files_arrive_and_a_session_restores_them(
     app, qtbot, monkeypatch, tmp_path
 ):
@@ -2448,6 +2467,8 @@ def test_downloaded_frames_fill_in_an_open_viewer_as_their_files_arrive_and_a_se
     state.x_att, state.y_att, state.slices = data.pixel_component_ids[0], data.pixel_component_ids[1], (0, 0, 12)
     white = (255, 255, 255, 255)
     assert drawn(viewer, 0, 5) == white  # its files are not here: NaN
+    said = viewer.toolbar.tools["solar:frame_time"].label
+    assert " · 3 of 3 files missing" in said.text()  # which the Error Console alone said
     _, transfer = download(app, qtbot, monkeypatch, data, {"last": 1})
     [call] = transfer.call_args_list
     assert [path.name for path in call.args[0]] == ["0.fits", "1.fits"]
@@ -2467,6 +2488,16 @@ def test_downloaded_frames_fill_in_an_open_viewer_as_their_files_arrive_and_a_se
     assert drawn(viewer, 0, 5) != white
     assert drawn(viewer, 1, 5) != white
     assert drawn(viewer, 2, 5) == white
+    assert " · 1 of 3 files missing" in said.text()
+    # a frame alone, once its file is here by another transfer too
+    state.x_att, state.slices = data.pixel_component_ids[2], (2, 0, 0)
+    assert " · file missing" in said.text()
+    shutil.copy(small_visp().parent / "2.fits", tmp_path)
+    state.slices = (0, 0, 0)
+    state.slices = (2, 0, 0)
+    assert "missing" not in said.text()
+    (tmp_path / "2.fits").unlink()
+    state.x_att, state.slices = data.pixel_component_ids[0], (0, 0, 12)
     layer, values = viewer.layers[0].state, np.asarray(data[cid])[:2]
     assert (layer.v_min, layer.v_max) == (values.min(), values.max())
     assert tuple(state.slices) == (0, 0, 12)

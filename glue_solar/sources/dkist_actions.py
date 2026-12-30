@@ -426,6 +426,8 @@ def _watch_download(data_collection, label, pending):
                         limits.update_values(force=True)  # but limits typed (glue's 'Custom')
                 if artist.layer.data in arrived:
                     artist.update()  # glue's NumericalDataChangedMessage would reset the viewer's sliders
+            if "solar:frame_time" in viewer.toolbar.tools:  # an Image viewer, which says what is missing
+                viewer.toolbar.tools["solar:frame_time"]._refresh()
         app.statusBar().showMessage(f"{label}: {total - len(pending)} of {total} files downloaded")
         if not pending:
             timer.stop()
