@@ -515,7 +515,8 @@ class FrameTimeTool(Tool, HubListener):
         self.enabled = data is not None and _time_component(data) is not None
         status = self.coordinator.time_status(self.viewer)
         unmatched = status is not None and status[0] == "no match"
-        veiled = unmatched and not self.coordinator.on_frame_clicked(self.viewer)  # which the user looks at
+        # but one the user clicked and looks at, or one being saved, whose series follows nothing
+        veiled = unmatched and not self.coordinator.on_frame_clicked(self.viewer) and self.viewer not in _SAVING
         if self._gray.get_visible() != veiled:
             self._gray.set_visible(veiled)
             self.viewer.figure.canvas.draw_idle()
@@ -2455,6 +2456,7 @@ class SaveSequenceTool(Tool):
         indices = range(first, last + 1)
         canvas = figure.canvas
         slices, size, manager = state.slices, figure.get_size_inches(), canvas.manager
+        frame_time = viewer.toolbar.tools[FrameTimeTool.tool_id]
         data = state.reference_data
         # playback, of the slider or of the time master it follows, would move the frame between a move and its save
         sync = coordinator(viewer._data)
@@ -2508,6 +2510,8 @@ class SaveSequenceTool(Tool):
                 if artist is not None:
                     artist.remove()
             state.slices = slices
+            if frame_time.viewer is not None:  # not closed
+                frame_time._refresh()  # with it again
             for layer in per_frame:
                 layer.stretch_global = False
             canvas.manager = manager
@@ -2564,6 +2568,7 @@ class SaveSequenceTool(Tool):
                     end()
 
         _SAVING[viewer] = end
+        frame_time._refresh()  # without the NO MATCH veil
         viewer.window_closed.connect(end)
         # and a resize from outside the grayed sub-window (glue's Gather Windows, or the main window's with it
         # maximized), before the canvas takes its size: the frames, a movie's, keep one size and view

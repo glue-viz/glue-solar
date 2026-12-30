@@ -17,7 +17,7 @@ from qtpy.QtGui import QCloseEvent
 
 import glue_solar
 from glue_solar.conftest import find_irispy_test_file
-from glue_solar.quicklook import quicklook
+from glue_solar.quicklook import coordinator, quicklook
 from glue_solar.sources.loaders.iris import image_data
 from glue_solar.tests.helpers import resized
 from glue_solar.tests.test_lazy import SJI
@@ -160,6 +160,24 @@ def test_a_panel_led_in_time_says_so_and_saves_no_frame_under_anothers_index(
     with Image.open(movie) as gif:
         assert (gif.n_frames, list(tmp_path.glob("*.gif")), movie.stat().st_mode) == (5, [movie], mode)
     assert (len(list(tmp_path.glob("raster_*.png"))), len(shown)) == (5, 3)
+
+
+def test_a_panel_led_in_time_saves_its_frames_without_the_no_match_veil(qtbot, monkeypatch, tmp_path, irispy_test_files):
+    app, (raster, sji) = bare_app_for(qtbot, monkeypatch), sit_and_stare(irispy_test_files)
+    viewers = quicklook(app, [raster, sji])  # the raster leads
+    [viewer] = viewers["sji"]
+    figure, gray = viewer.figure, viewer.toolbar.tools["solar:frame_time"]._gray
+    grayed, savefig = [], figure.savefig
+    monkeypatch.setattr(figure, "savefig", lambda *args, **kwargs: (grayed.append(gray.get_visible()), savefig(*args)))
+    viewers["spectrogram"].state.slices = (0, *viewers["spectrogram"].state.slices[1:])
+    qtbot.waitUntil(lambda: not coordinator(app.data_collection)._timer.isActive())
+    assert viewer.state.slices[0] == 0  # its match, to which a time sync would put it back
+    viewer.state.slices = (3, 0, 0)  # the first frame saved
+    assert gray.get_visible()
+    save(monkeypatch, viewer, tmp_path / "sji.png", "3 7")
+    qtbot.waitUntil(saved)
+    assert grayed == [False] * 5
+    assert (gray.get_visible(), viewer.state.slices[0]) == (True, 3)
 
 
 def test_a_movie_writer_that_cannot_start_ends_the_save(viewer, qtbot, monkeypatch, tmp_path):
