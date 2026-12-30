@@ -5,7 +5,8 @@ Viewer tools
 ============
 
 glue's `getting started guide <http://docs.glueviz.org/en/stable/getting_started/index.html>`__
-describes its own viewers and tools. A button's tooltip gives its key.
+describes its own viewers and tools. A button's tooltip gives its key, such as R for "Region": it works
+while the toolbar has the keyboard, as after a click on one of its buttons, not on the image.
 
 An image panel of a quicklook, and an analysis's map, has four tools, "Point", "Region", "Zoom" and
 "Home", and five menus:
@@ -170,7 +171,7 @@ Profile viewer
 Path diagrams
 -------------
 
-Choose "Path diagram" (:kbd:`L`), which takes the place of glue's "Slice Extraction". Click the
+Choose "Path diagram", which takes the place of glue's "Slice Extraction". Click the
 path's vertices on the image and press :kbd:`Enter`; :kbd:`Esc` clears the path. Each dataset shown
 gets a new dataset of its values along the path, each sample the value of the nearest pixel. The
 image's opens in a new viewer, in the image's colors and at 99.5 % limits, with the path along x:
@@ -220,8 +221,8 @@ image, toolbar or browser last clicked.
        Pressed again, it pauses. With no dataset leading, it plays the viewer's slider of the data's
        first axis.
    * - :kbd:`U`, :kbd:`L`
-     - "Measure" and "Path diagram", while the toolbar has the keyboard: click the toolbar first,
-       such as its handle at the left end.
+     - "Measure" and "Path diagram", while the toolbar has the keyboard, as every tool's key: click the
+       toolbar first, such as its handle at the left end.
    * - :kbd:`Enter`, :kbd:`Return`
      - In "Path diagram", makes the diagrams of the path drawn; in "Slope", adds the speed to the
        diagram's table. In the observation browser, presses "Load selected", except in a text field.

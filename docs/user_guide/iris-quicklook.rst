@@ -138,7 +138,7 @@ gives the wavelength panel the same range.
 Regions
 -------
 
-Draw a region with "Region" (:kbd:`R`), or a range, circle or polygon from the Tools menu, and the
+Draw a region with "Region", or a range, circle or polygon from the Tools menu, and the
 spectrum panel adds its spectrum, the mean until you pick another function: on a stack that of every
 scan the region covers, not of the one shown, as the panel says. A region on the map or a slit-jaw
 image also selects that place on the Sun in the other data; one on the spectrogram or the wavelength
@@ -325,7 +325,7 @@ For CRISPEX users
    * - Reference cube
      - Tick another window in the Panels list, or blink against it (see `Blinking`_).
    * - Average spectrum (``mnspec``)
-     - Drag "Y range" (:kbd:`Y`) over scans or exposures on the wavelength panel: each spectrum panel
+     - Drag "Y range" over scans or exposures on the wavelength panel: each spectrum panel
        adds their mean spectrum. For the whole raster, see "Mean spectrum" in `The spectrum panel`_.
    * - Spectral scaling of a window
      - Each spectrum panel has its own y range. For one scale, choose an arithmetic attribute such as
@@ -333,7 +333,7 @@ For CRISPEX users
    * - Doppler velocity axis
      - "Velocity axis", or ``km / s`` as the x unit (see `The spectrum panel`_).
    * - Timeslice along a drawn loop
-     - "Path diagram" (:kbd:`L`; see :ref:`Viewer tools <glue_solar_users_guide_viewer_tools_and_windows>`).
+     - "Path diagram" (see :ref:`Viewer tools <glue_solar_users_guide_viewer_tools_and_windows>`).
    * - Save as PNG or movie
      - "Save frames or movie…" in a panel's save menu.
    * - Photospheric context
