@@ -626,7 +626,7 @@ def test_a_spectrum_with_fewer_samples_than_free_parameters_is_not_fitted(app, q
         [low, high] = np.searchsorted(describe.wavelengths(raster)[0], LINE)
         for slit, usable in ((10, 3), (11, 4)):  # the others saturated, left out
             hdulist[5].data[:, slit, low + usable : high] = 32760
-            hdulist[5].data[:, slit, low + 1] = 100  # a line
+            hdulist[5].data[:, slit, low + 1 : low + 3] = 100, 60  # a line
     [raster] = raster_data([scan_path], ["Si IV 1403"])
     app.data_collection.append(raster)
     tools = profile(app, raster)

@@ -433,8 +433,31 @@ class GaussianConstantFitter(AstropyFitter1D):
                     parameter.value, -np.inf if lower is None else lower, np.inf if upper is None else upper
                 )
         x, y, dy = x[fitted], y[fitted], dy if dy is None else dy[fitted]
+        # in units of the largest value, and back: scipy stops where the squares' slope is under 1e-8, which is where it
+        # starts for an SST cube's values, of 1e-8
+        size = np.max(np.abs(y)) or 1
+        scaled = {
+            _name(name, index, self.components)
+            for index, (leaf, _) in enumerate(self.components)
+            for name in ([_of_role(leaf, "height")] if roles(leaf) else leaf.param_names)
+        }
+        bounds = {name: model.bounds[name] for name in scaled}
+        for name, limits in bounds.items():
+            parameter = getattr(model, name)
+            parameter.value /= size
+            parameter.bounds = [None if limit is None else limit / size for limit in limits]
+        weights = None if dy is None else size * self._sigma_to_weights(dy)
         # a Voigt takes up to some 600, not astropy's 100, as its height and widths make up for each other
-        return fitter(model, x, y, weights=self._sigma_to_weights(dy), maxiter=1000 if voigt else 100), fitter
+        model = fitter(model, x, y / size, weights=weights, maxiter=1000 if voigt else 100)
+        for name, limits in bounds.items():
+            parameter = getattr(model, name)
+            parameter.value *= size
+            parameter.bounds = limits
+        if fitter.fit_info["param_cov"] is not None:  # of the free parameters
+            free = [name for name in model.param_names if not (model.fixed[name] or model.tied[name])]
+            units = np.array([size if name in scaled else 1 for name in free])
+            fitter.fit_info["param_cov"] *= np.outer(units, units)
+        return model, fitter
 
     def parameter_guesses(self, x, y, dy):
         level, spacing = np.median(y), np.ptp(x) / (len(x) - 1)

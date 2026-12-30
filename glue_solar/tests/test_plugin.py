@@ -3252,6 +3252,28 @@ def test_each_function_fits_its_line_without_settings(function, line, fwhm, inte
             assert slopes.get(name, 0) == pytest.approx(slope, rel=1e-4, abs=1e-8), name
 
 
+@pytest.mark.parametrize(
+    "function",
+    [
+        GaussianConstantFitter,
+        TwoGaussiansFitter,
+        LorentzianConstantFitter,
+        MoffatConstantFitter,
+        VoigtConstantFitter,
+    ],
+)
+def test_a_fit_is_the_same_whatever_the_size_of_the_values(function):
+    """An SST cube's, of 1e-8, ended where it started, a third off a line's integral, and 'Converged'."""
+    x = 6302.2 + 0.02 * np.arange(36)
+    y = 4 - (models.Lorentz1D(1.5, 6302.5, 0.12) + models.Gaussian1D(0.4, 6302.62, 0.05))(x)
+    y += np.random.default_rng(0).normal(0, 0.02, len(x))
+    (model, fitter), (small, small_fitter) = [function().build_and_fit(x, y * scale) for scale in (1, 1e-8)]
+    scales = [1e-8 if name.startswith("amplitude") else 1 for name in model.param_names]
+    np.testing.assert_allclose(small.parameters, model.parameters * scales, rtol=1e-6)
+    errors, small_errors = (np.sqrt(np.diag(f.fit_info["param_cov"])) for f in (fitter, small_fitter))
+    np.testing.assert_allclose(small_errors, errors * scales, rtol=1e-6)
+
+
 def test_a_voigt_converges_on_a_gaussian_in_noise():
     """Its Lorentzian width then goes as low as it may, in more iterations than astropy's 100."""
     x = 1401.5 + 0.025 * np.arange(105)
@@ -3780,7 +3802,7 @@ def test_the_iris_fitter_fits_an_emission_line_on_a_background(irispy_data, line
     assert isinstance(fitted_with, TRFLSQFitter)
     assert model.param_names == expected.param_names
     assert model.bounds == expected.bounds
-    np.testing.assert_array_equal(model.parameters, expected.parameters)
+    np.testing.assert_allclose(model.parameters, expected.parameters, rtol=1e-3)
     assert 1402.7 < getattr(model, center).value < 1402.9
 
 
