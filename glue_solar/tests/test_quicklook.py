@@ -4594,6 +4594,29 @@ def test_what_a_region_moves(bare_app, qtbot, scans, irispy_test_files):
             assert bare_app.session.edit_subset_mode.edit_subset == [point]
 
 
+def test_a_click_on_a_slit_jaw_image_does_not_gray_it(bare_app, qtbot, tmp_path, irispy_test_files):
+    # its frame stays, whatever the time of the raster's step there, and says how far it is
+    path = repointed(tmp_path / SNS.format("raster_t000_r00000"), irispy_test_files, step=0.3)
+    [raster] = raster_data([path], ["Si IV 1403"])
+    _, sji = sit_and_stare(irispy_test_files)
+    viewers = quicklook(bare_app, [raster, sji])
+    [sji_viewer] = viewers["sji"]
+    gray, times = sji_viewer.toolbar.tools["solar:frame_time"]._gray, raster[raster.id["Time"]][:, 0, 0]
+    step = next(step for step, when in enumerate(times) if step > 10 and nearest_frame(sji, when) is None)
+    select_point(viewers["map"], step, 25)  # no frame near its time: grayed
+    qtbot.waitUntil(lambda: "NO MATCH" in readout(sji_viewer))
+    assert gray.get_visible()
+    (x, y), (step, slit) = clicked(sji_viewer, raster, 30, 25)
+    select_point(sji_viewer, x, y)
+    qtbot.waitUntil(lambda: viewers["spectrogram"].state.slices[0] == step)
+    frame = sji_viewer.state.slices[0]
+    offset = (sji[sji.id["Time"]][frame, 0, 0] - times[step]) / np.timedelta64(1, "s")
+    assert f"NO MATCH Δt = {offset:+.1f} s" in readout(sji_viewer)
+    assert not gray.get_visible()
+    slide(sji_viewer, 0, sji.shape[0] - 1)  # another frame, not clicked
+    qtbot.waitUntil(gray.get_visible)
+
+
 def test_regions_leave_a_slit_jaw_click_the_point_window_and_the_time_controls(
     bare_app, qtbot, monkeypatch, tmp_path, irispy_test_files
 ):

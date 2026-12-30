@@ -514,8 +514,9 @@ class FrameTimeTool(Tool, HubListener):
         self.enabled = data is not None and _time_component(data) is not None
         status = self.coordinator.time_status(self.viewer)
         unmatched = status is not None and status[0] == "no match"
-        if self._gray.get_visible() != unmatched:
-            self._gray.set_visible(unmatched)
+        veiled = unmatched and not self.coordinator.on_frame_clicked(self.viewer)  # which the user looks at
+        if self._gray.get_visible() != veiled:
+            self._gray.set_visible(veiled)
             self.viewer.figure.canvas.draw_idle()
         self.label.setStyleSheet("color: gray" if unmatched else "")
         view = _shown_slice(state)
