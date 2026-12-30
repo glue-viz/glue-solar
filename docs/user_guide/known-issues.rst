@@ -21,8 +21,6 @@ Loading
 
 - **Files in use:** don't overwrite, move or unplug a file while its data are loaded. They are read
   from it as they are viewed, and glue can crash.
-- **SST cubes:** open maps before SST cubes, and cubes without Stokes before those with. Otherwise
-  glue shows an error as they load, although the data load.
 - **Mosaics of many tiles:** linking the tiles of a large mosaic, such as DL-NIRSP's, takes a while,
   and so does each draw of them all in one Image viewer. Show only the tiles you need in a viewer.
 

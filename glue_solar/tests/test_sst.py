@@ -21,6 +21,7 @@ from glue.core.data_factories import load_data
 from glue.core.exceptions import IncompatibleAttribute
 from glue.core.roi import RectangularROI
 from glue.core.subset import RoiSubsetState, SliceSubsetState
+from glue.plugins.wcs_autolinking.wcs_autolinking import IncompatibleWCS, WCSLink
 from glue.viewers.image.pixel_selection_subset_state import PixelSubsetState
 from glue.viewers.image.state import ImageLayerState
 from glue_qt.app import GlueApplication
@@ -509,12 +510,27 @@ def test_a_table_of_more_points_than_the_field_s_corners_takes_wcslib_s_inverse(
 
 def test_glue_s_autolinker_leaves_the_table_s_celestial_axes_whole(tmp_path):
     # glue's autolinker took the celestial axes of a cube and a map, which wcslib cut out of the cube's table and
-    # crashed (SIGSEGV); with the cube first, glue's slicing of the two still fails, with a ValueError
+    # crashed (SIGSEGV)
     write_sst_cube(tmp_path / "cube.fits")
     cube = sst_data(tmp_path / "cube.fits")
     assert not cube.coords.has_celestial
     header = {"CTYPE1": "HPLN-TAN", "CTYPE2": "HPLT-TAN", "CUNIT1": "arcsec", "CUNIT2": "arcsec", "CRVAL1": -55}
     find_possible_links(DataCollection([Data(x=np.zeros((4, 5)), coords=WCS(header)), cube]))
+
+
+def test_glue_suggests_links_whatever_the_order_the_cubes_and_maps_are_opened_in(tmp_path):
+    # a cube before a map raised ValueError out of glue's autolinker, and one with Stokes before one without IndexError,
+    # and it suggested no link of any pair
+    write_sst_cube(tmp_path / "stokes.fits", shape=(3, 4, 5, 12, 16))
+    write_sst_cube(tmp_path / "cube.fits")
+    stokes, cube = (sst_data(tmp_path / name) for name in ("stokes.fits", "cube.fits"))
+    header = {"CTYPE1": "HPLN-TAN", "CTYPE2": "HPLT-TAN", "CUNIT1": "arcsec", "CUNIT2": "arcsec", "CRVAL1": -55}
+    maps = [Data(x=np.zeros((4, 5)), coords=WCS(header)) for _ in range(2)]
+    for first, second in ((stokes, cube), (stokes, maps[0]), (cube, maps[0])):
+        with pytest.raises(IncompatibleWCS):
+            WCSLink(first, second)
+    [links] = find_possible_links(DataCollection([stokes, cube, *maps])).values()
+    assert [(link.data1, link.data2) for link in links] == [tuple(maps)]
 
 
 def test_a_session_and_the_last_session_restore_a_cube_and_its_viewer(qtbot, monkeypatch, tmp_path):

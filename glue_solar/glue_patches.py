@@ -950,6 +950,9 @@ def wcs_link_init(self, data1=None, data2=None, cids1=None, cids2=None):
             return _original_wcs_link_init(self, data1, data2, cids1, cids2)
         except AttributeError:  # an astropy WCS attribute
             pass
+        # glue keeps one list of axes for both datasets where they have no celestial axes, as an SST cube and a map
+        except (IndexError, ValueError) as error:
+            raise IncompatibleWCS(f"Can't create WCS link between {data1.label} and {data2.label}") from error
     types = set(data1.coords.world_axis_physical_types) & set(data2.coords.world_axis_physical_types) - {None}
     while types:
         axes = [_wcs_link_axes(data.coords, types) for data in pair]
