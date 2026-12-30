@@ -173,6 +173,7 @@ def test_ticked_raster_windows_of_an_observation_are_read_together_file_by_file(
     entries = [row.child(i) for i in range(row.childCount()) if "raster file(s)" in row.child(i).text(0)][:2]
     for entry in entries:
         entry.setCheckState(0, Qt.Checked)
+    dialog.stack.setChecked(False)
     load_selected(qtbot, dialog)
     windows = [name for _, _, name, _ in dialog.loaded]
     assert reads == [(scan, windows) for scan in scans]
@@ -304,13 +305,16 @@ def test_a_failure_once_the_files_are_read_reads_none_again(dialog, qtbot, monke
     dialog.stack.setChecked(True)
 
     def fail(*args):
-        raise ValueError("the scans differ")
+        raise ValueError("The scans differ.")
 
     monkeypatch.setattr(iris, "_stack_data", fail)
     reads = counted_reads(monkeypatch)
     load_selected(qtbot, dialog)
     assert len(reads) == 3  # each file once and both together: none again to find the one that fails
-    assert dialog.status.text() == "Loading Mg II k 2796 from 2 raster files failed: the scans differ"
+    assert dialog.status.text() == (
+        "Loading Mg II k 2796 from 2 raster files failed: The scans differ. "
+        "Untick 'Stack sequential raster scans' to load each scan by itself."
+    )
 
 
 def test_closing_the_dialog_drops_the_load(dialog, qtbot, monkeypatch):
@@ -333,7 +337,7 @@ def test_closing_the_dialog_drops_the_load(dialog, qtbot, monkeypatch):
 
 @pytest.mark.parametrize(
     ("quicklook", "shown"),
-    [(True, ["SJI 1400 {}", "C II 1336 {} scan 0", "Mg II k 2796 {} scan 0"]), (False, ["SJI 1400 {}"])],
+    [(True, ["SJI 1400 {}", "C II 1336 {} stack", "Mg II k 2796 {} stack"]), (False, ["SJI 1400 {}"])],
 )
 def test_color_limits_of_what_browse_iris_shows_are_counted_in_the_background(qtbot, monkeypatch, iris_tree, quicklook,
                                                                               shown):
@@ -354,8 +358,8 @@ def test_color_limits_of_what_browse_iris_shows_are_counted_in_the_background(qt
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *args, **kwargs: str(iris_tree))
     monkeypatch.setattr(QtIRISImporter, "exec", load)
     browse_iris(SimpleNamespace(application=None), None)
-    assert len(loaded) == 6  # the slit-jaw image, scans 0 and 1 of two raster windows, and the AIA cutout
-    # the quicklook's slit-jaw image and scan 0 of each window, which has a λ–time panel, or the Image viewer's
+    assert len(loaded) == 4  # the slit-jaw image, the stacks of two raster windows, and the AIA cutout
+    # the quicklook's slit-jaw image and the stack of each window, which has a λ–time panel, or the Image viewer's
     # slit-jaw image: no viewer has asked
     counted = [data.label for data in loaded if data.get_component(data.main_components[0])._counts is not None]
     assert counted == [name.format("2025-03-28 22:56") for name in shown]
@@ -375,7 +379,7 @@ def test_browse_iris_lets_its_dialog_go(app, qtbot, monkeypatch, iris_tree):
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *args, **kwargs: str(iris_tree))
     monkeypatch.setattr(QtIRISImporter, "exec", load)
     browse_iris(app.session, app.data_collection)
-    assert len(app.data_collection) == 6
+    assert len(app.data_collection) == 4
     QApplication.sendPostedEvents(None, QEvent.DeferredDelete)
     assert not app.findChildren(QtIRISImporter)  # the dialog, holding what it loaded, is gone
 
@@ -636,16 +640,16 @@ def _boxes(dialog):
 
 
 def test_tick_boxes_open_as_the_last_browser_left_them(dialog, qtbot, iris_tree):
-    assert _boxes(dialog) == (True, False, True)
+    assert _boxes(dialog) == (True, True, True)
     dialog.recursive.setChecked(False)
     scanned(qtbot, dialog)
-    dialog.stack.setChecked(True)
+    dialog.stack.setChecked(False)
     dialog.quicklook.setChecked(False)
 
     again = QtIRISImporter(iris_tree)
     qtbot.addWidget(again)
     scanned(qtbot, again)
-    assert _boxes(again) == (False, True, False)
+    assert _boxes(again) == (False, False, False)
     assert _row(again, OBS_A[2]).text(5) == "1 — SJI_1400"  # its first scan searches the one folder
 
 
@@ -1103,10 +1107,11 @@ def test_a_file_without_a_window_of_the_first_is_named(stack_paths):
         raster_data(stack_paths)
 
 
-def test_scans_whose_wavelengths_differ_are_refused_as_a_stack_naming_the_first(stack_paths):
+def test_scans_whose_wavelengths_differ_are_refused_as_a_stack_naming_the_first(qtbot, stack_paths):
     """
     3860258481's three scans, the second's Si IV 1403 a third of a sample redder, are not stacked, as irispy combines
-    no scans of different grids; they load scan by scan, and their other windows stack.
+    no scans of different grids, and the browser says how to load them; they load scan by scan, and their other windows
+    stack.
     """
     with fits.open(stack_paths[1], mode="update") as hdulist:
         hdulist[5].header["CRVAL1"] += hdulist[5].header["CDELT1"] / 3
@@ -1115,6 +1120,12 @@ def test_scans_whose_wavelengths_differ_are_refused_as_a_stack_naming_the_first(
         raster_data(stack_paths, ["Si IV 1403"], stack=True)
     assert [data.ndim for data in raster_data(stack_paths, ["Si IV 1403"])] == [3] * 3
     assert raster_data(stack_paths, ["C II 1336"], stack=True)[0].ndim == 4
+    dialog = QtIRISImporter(stack_paths[0].parent)
+    qtbot.addWidget(dialog)
+    scanned(qtbot, dialog)
+    _row(dialog, "3860258481").setCheckState(0, Qt.Checked)
+    load_selected(qtbot, dialog)
+    assert dialog.status.text().endswith("Untick 'Stack sequential raster scans' to load each scan by itself.")
 
 
 class _CountedWCS(BaseWCSWrapper):

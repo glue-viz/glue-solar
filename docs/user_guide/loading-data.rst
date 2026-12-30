@@ -56,10 +56,12 @@ To narrow the list:
    :width: 800
    :alt: Two raster windows of a multi-scan observation ticked, with "Stack sequential raster scans"
 
-**Stacking scans.** Tick "Stack sequential raster scans" to load each window's scans as one cube,
-indexed by scan, raster step, slit pixel and wavelength, without resampling. The scan slider picks a
-scan, and each scan keeps its own coordinates and times. Scans that differ in shape or wavelengths,
-or that hold the same exposure, are not stacked: the browser says so and loads nothing.
+**Stacking scans.** With "Stack sequential raster scans" ticked, as it is at first, each window's
+scans load as one cube, indexed by scan, raster step, slit pixel and wavelength, without resampling.
+The scan slider picks a scan, and each scan keeps its own coordinates and times. Scans that differ in
+shape or wavelengths, or that hold the same exposure, are not stacked: the browser says so and loads
+nothing. Untick the box to load each scan as a dataset of its own, which takes glue long to link for
+many scans.
 
 What a dataset holds
 --------------------

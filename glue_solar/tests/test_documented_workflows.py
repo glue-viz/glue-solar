@@ -96,10 +96,11 @@ def test_browser_stacks_scans_into_4d_data_with_per_pixel_time(qtbot, irispy_tes
     )
     entries = [observation.child(i) for i in range(observation.childCount())]
     next(entry for entry in entries if entry.text(0).startswith("C II 1336")).setCheckState(0, Qt.Checked)
+    dialog.stack.setChecked(False)
     load_selected(qtbot, dialog)
     assert [data.ndim for data in dialog.datasets] == [3] * len(scans)
 
-    dialog.stack.setChecked(True)
+    dialog.stack.setChecked(True)  # as the browser opens
     load_selected(qtbot, dialog)
     [stack] = dialog.datasets
     assert stack.ndim == 4

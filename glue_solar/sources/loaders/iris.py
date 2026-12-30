@@ -1282,7 +1282,9 @@ def _load(load, observations, picks, stack, shown, stop, report):
         except Exception as error:  # noqa: BLE001 - third-party reader errors must stay inside the dialog
             named = getattr(error, "_iris_file", f"{len(obs.rasters)} raster files")  # else they failed together
             failing = named if kind == "raster" else getattr(obs, kind)[name].name
-            return load, [], f"Loading {name} from {failing} failed: {error}"
+            refused = kind == "raster" and stack and isinstance(error, ValueError) and not hasattr(error, "_iris_file")
+            untick = " Untick 'Stack sequential raster scans' to load each scan by itself." if refused else ""
+            return load, [], f"Loading {name} from {failing} failed: {error}{untick}"
         loaded.append((obs, kind, name, datasets))
     for data in shown(loaded) if shown else ():
         component = data.get_component(data.main_components[0])
