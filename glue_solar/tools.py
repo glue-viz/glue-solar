@@ -1282,15 +1282,19 @@ def _heliographic(data):
 def _observer_distance(data):
     """
     The observer's distance from the Sun of ``data``, in m: its ``DSUN_OBS``, else Earth's at its ``DATE-OBS``, as
-    SSTRED files have no ``DSUN_OBS``, or ``STARTOBS``, the only time IRIS analyses' maps keep; None without any. That of
-    heliographic angles, seen from the Sun's center, is its radius.
+    SSTRED files have no ``DSUN_OBS``, or ``STARTOBS``, the only time IRIS analyses' maps keep, or ``DATE-AVG``, as a
+    stitched DKIST mosaic's, or its first ``Time``, as DKIST datasets have it alone; None without any. That of heliographic
+    angles, seen from the Sun's center, is its radius.
     """
     if _heliographic(data):
         return R_sun.to_value(u.m)
     meta = data.meta
     if distance := meta.get("DSUN_OBS"):
         return distance
-    date = meta.get("DATE-OBS") or meta.get("STARTOBS")
+    date = meta.get("DATE-OBS") or meta.get("STARTOBS") or meta.get("DATE-AVG")
+    if not date and (time := _time_component(data)) is not None:
+        first = data[time, (0,) * data.ndim]
+        date = None if np.isnat(first) else first
     return get_earth(date).radius.to_value(u.m) if date else None
 
 
