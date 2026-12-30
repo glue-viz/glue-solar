@@ -28,6 +28,7 @@ from glue.core.message import (
 )
 from glue.core.roi import PolygonalROI
 from glue.core.subset import RangeSubsetState, RoiSubsetState, SliceSubsetState, SubsetState
+from glue.core.subset_group import GroupedSubset
 from glue.core.units import UnitConverter
 from glue.utils import as_list, compute_statistic
 from glue.viewers.common.tool import DropdownTool
@@ -1449,16 +1450,37 @@ def _new_group(session, collection, **kwargs):
     return group
 
 
+def _put_back(session, collection, group):
+    """
+    Give ``collection`` back ``group``, a subset group removed from it, with its name, style and subsets, which commands
+    and a spectrum's `_Refit` hold; the edit subset stays, as with `_new_group`.
+    """
+    mode = session.edit_subset_mode
+    edit, own = mode.edit_subset, {subset.data: subset for subset in group.subsets}
+    group.subsets = [own.get(data) or GroupedSubset(data, group) for data in collection]
+    with collection.hub.delay_callbacks():  # as glue's ``new_subset_group``, which makes a group of its own only
+        collection._subset_groups.append(group)
+        group.register_to_hub(collection.hub)
+        for subset in group.subsets:
+            subset.data.add_subset(subset)
+    mode.edit_subset = edit
+
+
 class _NewSubset(Command):
     """
     A new subset group, 'Region 1' and on, the edit subset left as it is; undo removes the group, which glue's undo
-    leaves emptied, and keeps the edit subset, which glue-qt's removal empties.
+    leaves emptied, and keeps the edit subset, which glue-qt's removal empties; redo puts it back as it was named and
+    styled since.
     """
 
     kwargs = ["data_collection", "subset_state"]
     label = "new subset"
+    group = None
 
     def do(self, session):
+        if self.group is not None:
+            _put_back(session, self.data_collection, self.group)
+            return
         taken = {group.label for group in self.data_collection.subset_groups}
         label = next(name for name in map("Region {}".format, count(1)) if name not in taken)
         self.group = _new_group(session, self.data_collection, label=label, subset_state=self.subset_state.copy())

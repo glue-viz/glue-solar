@@ -3583,12 +3583,16 @@ def test_a_raster_region_is_a_new_subset(bare_app, monkeypatch, irispy_test_file
     assert len(collection.subset_groups) == 2
     assert point.subset_state is state
     assert mode.edit_subset == [point]
+    region = collection.subset_groups[1]
+    assert region.label == "Region 1"
+    region.label, region.style.color = "Umbra", "#112233"  # as in glue's data collection, which Undo leaves
     bare_app.session.command_stack.undo()
     assert collection.subset_groups == (point,)
     assert point.subset_state is state
     assert mode.edit_subset == [point]
     bare_app.session.command_stack.redo()
     [_, region] = collection.subset_groups
+    assert (region.label, region.style.color) == ("Umbra", "#112233")
     assert mode.edit_subset == [point]
     # a subset like any other: on the raster panels, the slit-jaw images and the spectrum
     for viewer in [viewers[role] for role in RASTER_PANELS] + viewers["sji"] + [viewers["spectrum"]]:
@@ -3623,11 +3627,17 @@ def test_a_raster_region_edits_only_a_region_picked_to_edit(bare_app, irispy_tes
     expected = roi_to_subset_state(first, x_att=step, y_att=slit) | roi_to_subset_state(second, x_att=step, y_att=slit)
     np.testing.assert_array_equal(raster.get_mask(region.subset_state), raster.get_mask(expected))
     np.testing.assert_array_equal(sji.get_mask(region.subset_state, view=(0,)), sji.get_mask(expected, view=(0,)))
-    # undoing both leaves no removed subset to edit
+    # undoing both leaves no removed subset to edit, and redoing both changes the region again, not the point
+    edited, state = region.subset_state, point.subset_state
     bare_app.session.command_stack.undo()
     bare_app.session.command_stack.undo()
     assert collection.subset_groups == (point,)
     assert mode.edit_subset == []
+    mode.edit_subset = [point]
+    bare_app.session.command_stack.redo()
+    bare_app.session.command_stack.redo()
+    assert collection.subset_groups == (point, region)
+    assert (region.subset_state, point.subset_state) == (edited, state)
 
 
 def test_a_region_on_any_viewer_is_a_new_subset_beside_the_point(bare_app, scans):
