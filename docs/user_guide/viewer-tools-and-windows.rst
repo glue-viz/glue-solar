@@ -49,9 +49,9 @@ in "Time", and those at the point in "Analyze".
      - Esc
    * - Pencil → "Measure"
      - Drag a line: the status bar gives its length in pixels, arcsec and km, in the plane of the sky.
-       Data without ``DSUN_OBS``, such as SST cubes and DKIST images, take Earth's distance from the
+       Data without ``DSUN_OBS``, such as SST cubes and DKIST data, take Earth's distance from the
        Sun. On a heliographic map, such as a synoptic one, it gives degrees and km on the Sun's
-       surface. On a DKIST raster's map, whose steps are also times, it gives pixels alone.
+       surface. Along time or wavelength it gives pixels alone.
      - U
    * - Pencil → "Path diagram"
      - Click a path and press Enter for the data along it (see `Path diagrams`_).
@@ -107,7 +107,7 @@ in "Time", and those at the point in "Analyze".
      -
    * - View → "Physical aspect"
      - Show the image in its proportions on the sky: a raster with 2″ steps shows each 12 times as
-       wide as its 0.17″ slit pixels.
+       wide as its 0.17″ slit pixels. Not offered along time or wavelength.
      -
    * - View → "Color bar"
      - Show a color bar right of the image.

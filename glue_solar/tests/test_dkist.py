@@ -1319,6 +1319,50 @@ def test_dkist_data_measure_in_km_and_give_a_track_s_speed(app):
     assert tool.label.text() == f"Speed {km / 27:.2f} km / s"  # 3 frames of 9 s
 
 
+@pytest.mark.parametrize("kind", ["steps", "repeats", "measurements"])
+def test_a_dkist_raster_s_map_has_its_steps_and_slit_pixels_lengths(app, kind):
+    # its steps are times too, which left its map no sky lengths: Measure gave pixels alone, and 'Physical aspect' square
+    # pixels
+    from glue_solar.tools import sky_length
+
+    if kind == "steps":
+        data, moving, step, slit = slit_raster(2), None, 0, 1  # 2" steps along a slit of 0.5" pixels
+    else:
+        axes = ("repeat", "step", "wave", "slit") if kind == "repeats" else ("step", "repeat", "slit", "wave")
+        data, _ = repeated_raster(("stokes", *axes))  # 0.5" steps and pixels
+        moving, step, slit = (1 + axes.index(name) for name in ("repeat", "step", "slit"))
+    app.data_collection.append(data)
+    viewer = app.new_data_viewer(ImageViewer, data=data)
+    state, menu = viewer.state, viewer.toolbar.tools["solar:view"]
+    entry = viewer.toolbar.actions["solar:physical_aspect"]
+
+    def shown(x, y):
+        state.x_att, state.y_att = data.pixel_component_ids[x], data.pixel_component_ids[y]
+        menu._check()  # as it opens
+        return entry.isVisible()
+
+    assert shown(step, slit)
+    along, down = (2, 0.5) if kind == "steps" else (0.5, 0.5)  # arcsec
+    assert sky_length(viewer, [0, 2], [1, 1])[1] == pytest.approx(2 * along, rel=1e-5)
+    assert sky_length(viewer, [1, 1], [0, 4])[1] == pytest.approx(4 * down, rel=1e-5)
+    _, arcsec, km = sky_length(viewer, [0, 2], [0, 4])
+    assert arcsec == pytest.approx(np.hypot(2 * along, 4 * down), rel=1e-5)
+    entry.trigger()
+    pixels = (state.y_max - state.y_min) / (state.x_max - state.x_min) / viewer.axes_ratio  # each as wide as this high
+    assert pixels == pytest.approx(along / down, rel=1e-3)
+    entry.trigger()
+    # not where an axis is a time or a wavelength, nor the repeats or measurements, 0.01" apart
+    for other in {moving, *describe.spectral_axes(data)} - {None}:
+        assert not shown(other, slit)
+        assert sky_length(viewer, [0, 1], [1, 1])[1:] == (None, None)
+    if kind == "steps":  # nor the exposures of a sit-and-stare raster, 0.01" apart
+        data = slit_raster(0.01)
+        app.data_collection.append(data)
+        viewer.add_data(data)
+        state.reference_data = data
+        assert not shown(step, slit)
+
+
 def test_a_dkist_raster_s_quicklook_shows_its_context_imager_s_mosaic_slit_and_point_synced_both_ways(
     qtbot, monkeypatch
 ):

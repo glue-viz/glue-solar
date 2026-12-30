@@ -900,8 +900,8 @@ class BandTool(Tool):
 def _sky_coords(viewer):
     """
     The WCSAxes longitude and latitude, of any celestial frame, of the Image viewer's displayed axes, or None unless
-    the axes show these two alone and neither is the exposures of a sit-and-stare raster, which the pointing and the
-    solar rotation move by a fraction of a slit pixel.
+    these are the two axes' own coordinates in glue and neither is the exposures of a sit-and-stare raster, which the
+    pointing and the solar rotation move by a fraction of a slit pixel.
     """
     state = viewer.state
     data = state.reference_data
@@ -909,8 +909,12 @@ def _sky_coords(viewer):
         return None
     if describe.is_sit_and_stare(data) and 0 in (state.x_att.axis, state.y_att.axis):  # an index, as its ticks show
         return None
-    angles = {coord.coord_type: coord for coord in viewer.axes.coords if coord.coord_index is not None}
-    if sorted(angles) != ["latitude", "longitude"]:  # also no wavelength or time beside them
+    # each axis's own: a wavelength or time where the axis is one, and an angle where a DKIST raster scans, though its
+    # time varies along it too (`_glue_order`)
+    coords = list(viewer.axes.coords)[::-1]
+    shown = (coords[state.x_att.axis], coords[state.y_att.axis])
+    angles = {coord.coord_type: coord for coord in shown if coord.coord_index is not None}
+    if sorted(angles) != ["latitude", "longitude"]:
         return None
     return angles["longitude"], angles["latitude"]
 
@@ -938,7 +942,8 @@ def _arcsec_ratio(viewer):
 class PhysicalAspectTool(Tool):
     """
     glue's 'Square Pixels' scaled by `_arcsec_ratio`, so an arcsec spans as far along x as y (#103): through glue's
-    private aspect hooks, glue keeps it through resizes, zooms and slices. Square pixels off the sky.
+    private aspect hooks, glue keeps it through resizes, zooms and slices. Not offered off the sky, where one that is on
+    already gives square pixels.
     """
 
     icon = "glue_move_x"
@@ -964,6 +969,10 @@ class PhysicalAspectTool(Tool):
     def checked(self):
         """Whether the image shows in its proportions on the sky, as the View menu entry's check mark says."""
         return self.ratio is not None
+
+    def offered(self):
+        """Whether the axes shown have an aspect on the sky, or it is on, which the View menu checks."""
+        return self.checked or _arcsec_ratio(self.viewer) is not None
 
     def _limits(self):
         state = self.viewer.state

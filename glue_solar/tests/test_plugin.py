@@ -953,8 +953,8 @@ def test_toolbar_menus_hold_the_mouse_modes_and_display_tools(app, qtbot, monkey
     toolbar.active_tool = "image:point_selection"
     pixel = toolbar.active_tool
     for tool_id in ImageViewer.subtools["solar:view"]:
-        if tool_id in ("solar:raster_overlays", "solar:field_of_view", "solar:dkist_footprints"):
-            continue  # offered with data of the viewer's observation or DKIST data, as their tests check
+        if tool_id in ("solar:physical_aspect", "solar:raster_overlays", "solar:field_of_view", "solar:dkist_footprints"):
+            continue  # offered on the sky, or with data of the viewer's observation or DKIST data, as their tests check
         tool, entry = toolbar.tools[tool_id], toolbar.actions[tool_id]
         assert entry.isCheckable()
         for _ in range(2):
@@ -1345,7 +1345,7 @@ def test_physical_aspect_is_the_same_all_along_a_raster(app, irispy_test_files):
 
 
 @pytest.mark.parametrize("case", ["sit-and-stare exposures", "slit-jaw x–t", "no WCS"])
-def test_physical_aspect_gives_square_pixels_off_the_sky(app, irispy_test_files, case):
+def test_physical_aspect_is_not_offered_off_the_sky(app, irispy_test_files, case):
     def bundled(name):
         return find_irispy_test_file(irispy_test_files, name)
 
@@ -1361,10 +1361,18 @@ def test_physical_aspect_gives_square_pixels_off_the_sky(app, irispy_test_files,
     viewer = app.new_data_viewer(ImageViewer, data=data)
     state = viewer.state
     state.x_att, state.y_att = data.pixel_component_ids[x], data.pixel_component_ids[y]
-    state.aspect = "auto"
-    viewer.toolbar.actions["solar:physical_aspect"].trigger()
-    assert state.aspect == "equal"
-    assert (state.y_max - state.y_min) / (state.x_max - state.x_min) == pytest.approx(viewer.axes_ratio, rel=1e-3)
+    menu, entry = viewer.toolbar.tools["solar:view"], viewer.toolbar.actions["solar:physical_aspect"]
+    menu._check()  # as it opens
+    assert not entry.isVisible()
+    if case == "slit-jaw x–t":  # an image, but off the sky again while it is on: square pixels, until switched off
+        state.y_att = data.pixel_component_ids[1]
+        menu._check()
+        assert entry.isVisible()
+        entry.trigger()
+        state.y_att = data.pixel_component_ids[0]
+        menu._check()
+        assert entry.isVisible()
+        assert (state.y_max - state.y_min) / (state.x_max - state.x_min) == pytest.approx(viewer.axes_ratio, rel=1e-3)
 
 
 @pytest.mark.parametrize("source", ["synoptic map", "raster"])

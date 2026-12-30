@@ -284,8 +284,9 @@ def test_the_menus_offer_what_can_act_on_the_data(bare_app, scans, irispy_test_f
         assert viewers["map"].toolbar.tools[tool_id].tool_id == tool_id
     point = ["Clear point", POINT_CURVES]
     blink = ["Set blink partner here"]  # and "Blink" once a partner is set
-    view = ["Hide axes", "Per-frame limits", "Physical aspect", "Color bar", "Cursor readout"]
-    banded = ["Frame time", *view[:2], "Wavelength band…", *view[2:]]
+    view = ["Hide axes", "Per-frame limits", "Color bar", "Cursor readout"]
+    sky = [*view[:2], "Physical aspect", *view[2:]]  # not along a sit-and-stare raster's exposures or a wavelength
+    banded, sky_banded = (["Frame time", *entries[:2], "Wavelength band…", *entries[2:]] for entries in (view, sky))
 
     def overlaid(entries):
         """``entries`` with "Raster overlays", offered where a raster of the viewer's observation is loaded."""
@@ -301,16 +302,16 @@ def test_the_menus_offer_what_can_act_on_the_data(bare_app, scans, irispy_test_f
     # data's first axis has one
     on_map = [*time, POINT_CURVES, *cuts, *on_raster, "Clear point", *blink, *overlaid(banded)]
     assert offered(viewers["map"]) == on_map
-    for panel, analyses in ((viewers["spectrogram"], on_raster), (viewers["sji"][0], on_sji)):
-        shown = [POINT_CURVES, *analyses, "Clear point", *blink, *overlaid(["Frame time", *view])]
+    for panel, analyses, own in ((viewers["spectrogram"], on_raster, view), (viewers["sji"][0], on_sji, sky)):
+        shown = [POINT_CURVES, *analyses, "Clear point", *blink, *overlaid(["Frame time", *own])]
         assert offered(panel) == [*time, "Loop…", *shown]
     shown = [POINT_CURVES, *on_raster, "Clear point", *blink, *overlaid(["Frame time", *view])]
     assert offered(viewers["wavelength"]) == [*time, *shown]
     stack_map, scan_map = image(bare_app, stack, 1, 2), image(bare_app, scan, 0, 1)
-    assert offered(stack_map) == [*time, "Loop…", *point, *blink, *overlaid(banded)]
-    assert offered(scan_map) == [*time, *point, *blink, *overlaid(banded)]
+    assert offered(stack_map) == [*time, "Loop…", *point, *blink, *overlaid(sky_banded)]
+    assert offered(scan_map) == [*time, *point, *blink, *overlaid(sky_banded)]
     # no raster of its observation on a SOT cube
-    assert offered(image(bare_app, sot, 2, 1)) == [*time, "Loop…", *point, *blink, "Frame time", *view]
+    assert offered(image(bare_app, sot, 2, 1)) == [*time, "Loop…", *point, *blink, "Frame time", *sky]
     # nothing of an observation or a time on a plain array
     assert offered(plain) == ["Clear point", *blink, *view]
     menu_action(plain, "Set blink partner here").trigger()
