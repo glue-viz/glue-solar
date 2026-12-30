@@ -248,11 +248,9 @@ def _setup():
             tools.RasterOverlaysTool,
             tools.FieldOfViewTool,
             tools.DKISTFootprintsTool,
+            tools.CursorReadoutTool,
         ],
     }
-    # glue-qt with its own readout (glue-viz/glue-qt#74, draft) does not need ours
-    if not hasattr(ImageViewer, "cursor_status"):
-        menus[tools.ViewTool].append(tools.CursorReadoutTool)
     # Right after glue's Home, Pan and Zoom, so that a narrow viewer moves glue's region tools, Pixel, Contrast/Bias and
     # the Profile viewer button behind the toolbar's » button first; without glue-qt's Slice Extraction ("slice"), as
     # Path diagram replaces it: glue loads its plugin before or after this one, in its entry points' order, so

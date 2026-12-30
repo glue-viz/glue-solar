@@ -174,8 +174,7 @@ def test_setup_registers_hooks():
     assert ImageViewer.subtools["solar:modes"] == ["solar:measure", "solar:path", "solar:path_crosshair", "solar:slope"]
     view = ["solar:frame_time", "solar:hide_axes", "solar:per_frame_limits", "solar:band", "solar:physical_aspect"]
     view += ["solar:color_bar", "solar:raster_overlays", "solar:field_of_view", "solar:dkist_footprints"]
-    if not hasattr(ImageViewer, "cursor_status"):
-        view.append("solar:cursor_readout")
+    view += ["solar:cursor_readout"]
     assert ImageViewer.subtools["solar:view"] == view
     shown = ImageViewer.tools + [tool for tools in ImageViewer.subtools.values() for tool in tools]
     shortcuts = [viewer_tool.members[tool].shortcut for tool in shown]
@@ -713,8 +712,6 @@ def test_readout_gives_every_wavelength_in_angstrom_and_the_time_once(app, tmp_p
 
 
 def test_cursor_readout_shows_position_and_value(app, qtbot, irispy_test_files):
-    if hasattr(ImageViewer, "cursor_status"):
-        pytest.skip("this glue-qt shows the position under the mouse itself")
     sji = find_irispy_test_file(irispy_test_files, "iris_l2_20210905_001833_3620258102_SJI_1400_t000.fits")
     sji = load_data(str(sji))
     app.data_collection.append(sji)
@@ -2240,10 +2237,9 @@ def test_band_shows_the_mean_about_the_wavelength_slider(app, monkeypatch):
     assert viewer.toolbar.tools["solar:band"].checked
     assert redrawn == ["slices"]  # at once, not at the next move of a slider
     np.testing.assert_allclose(*shown())
-    if "solar:cursor_readout" in viewer.toolbar.tools:  # the map's value under the mouse, not its center wavelength's
-        viewer.axes.figure.canvas.draw()
-        text = viewer.toolbar.tools["solar:cursor_readout"].describe(1, 2)
-        assert text.startswith(f"{np.nanmean(flux[1, 1, 2, 5:10]):.6g} (band) | ")
+    viewer.axes.figure.canvas.draw()
+    text = viewer.toolbar.tools["solar:cursor_readout"].describe(1, 2)  # the map's value, not its center wavelength's
+    assert text.startswith(f"{np.nanmean(flux[1, 1, 2, 5:10]):.6g} (band) | ")
     # it follows the slider, as A and S and a drag move it, cut at the end of the axis, and stays on a scan move
     sliders = viewer.options_widget().slice_helper._sliders
     for move in (
