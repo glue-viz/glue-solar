@@ -59,6 +59,7 @@ from glue.viewers.matplotlib.toolbar_mode import PathMode, ToolbarModeBase
 from glue_qt.utils.decorators import messagebox_on_error
 from glue_qt.viewers.histogram import HistogramViewer
 from glue_qt.viewers.image import ImageViewer
+from glue_qt.viewers.image.profile_viewer_tool import ProfileViewerTool
 from glue_qt.viewers.profile import ProfileViewer
 from glue_qt.viewers.table import TableViewer
 from matplotlib import animation, cm, rc_context, rcParams
@@ -121,6 +122,17 @@ _PIXEL_COORDS = {"type": ("scalar", "scalar"), "wrap": (None, None), "unit": (u.
 _SLIDER_REBUILDS = ("reference_data", "x_att", "y_att")
 # Beside another coordinate, an angle changing by less than this fraction of the other across a panel has no tick labels
 _FLAT = 0.05
+_original_open_profile = ProfileViewerTool.activate
+
+
+def open_profile(self):
+    """glue-qt's Profile viewer button, whose viewer is laid out in the tab of a quicklook as its other results are."""
+    tab = self.viewer.parent().mdiArea()
+    before = tab.subWindowList()
+    _original_open_profile(self)  # which opens none if its note is canceled, or closes one without data
+    for sub in tab.subWindowList():
+        if sub not in before and hasattr(tab, "_solar_quicklook") and not sub.widget()._closed:
+            add_result(sub.widget())
 
 
 def _throttle_slice_sliders(viewer, lead):

@@ -6506,6 +6506,29 @@ def test_an_analysis_opens_its_maps_in_the_tab_it_was_started_from(bare_app, qtb
     assert len(results(shown)) == 2
 
 
+def test_a_profile_viewer_opens_below_the_panels(bare_app, qtbot, monkeypatch, irispy_test_files):
+    # Tools' lay over the first panel
+    raster, sji = sit_and_stare(irispy_test_files)
+    viewers, tab = quicklook(bare_app, [raster, sji]), bare_app.current_tab
+    tool = viewers["map"].toolbar.tools["profile-viewer"]
+    answers = {"glue_qt.viewers.image.profile_viewer_tool.warn": False, "glue_qt.viewers.profile.ProfileViewer.warn": False}
+    for name in answers:  # its note, and glue's 'Add large data set?'
+        monkeypatch.setattr(name, lambda *args, name=name, **kwargs: answers[name])
+    for name in answers:  # canceled at the one, then at the other
+        tool.activate()
+        assert not glue_solar.quicklook._results(tab)
+        answers[name] = True
+    tool.activate()
+    profile = bare_app.viewers[-1][-1]
+    assert (type(profile), profile.state.reference_data) == (ProfileViewer, raster)
+    assert glue_solar.quicklook._results(tab) == [profile]
+    assert profile.parent().y() > max(viewer.parent().y() for viewer in glue_solar.quicklook._viewers(viewers))
+    # another Image viewer's is left where glue puts it
+    bare_app.new_tab()
+    image(bare_app, raster, 0, 1).toolbar.tools["profile-viewer"].activate()
+    assert not glue_solar.quicklook._results(bare_app.current_tab)
+
+
 def test_a_result_moved_to_another_tab_closes_after_its_first_tab(bare_app, qtbot, irispy_test_files):
     # its close then stopped at the tab deleted, and each result closed left a timer in its tab
     raster, sji = sit_and_stare(irispy_test_files)
