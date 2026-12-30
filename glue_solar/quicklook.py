@@ -1806,6 +1806,12 @@ def _footprint_limits(viewer, raster):
     zoom_to(viewer, x, y, max(10.0, 0.1 * max(np.ptp(x), np.ptp(y))))
 
 
+def _whole_image(viewer):
+    """Zoom an Image viewer to the whole of its frames."""
+    rows, columns = viewer.state.reference_data.shape[-2:]
+    zoom_to(viewer, np.array([0, columns - 1]), np.array([0, rows - 1]), 0.5)
+
+
 def _tiles_limits(viewer):
     """Zoom the Image viewer of a DKIST mosaic's tile to every tile it shows, at their first frames."""
     shown = viewer.state.reference_data
@@ -2245,8 +2251,7 @@ def _fill(app, tab, datasets, window=None, main=None, group=None, shown=()):
                 at = tuple(index if s.start is None else s.start for s, index in zip(state.slices, at))
             new[row] = make(row._replace(at=at))
             if row.role == "sji":  # an AIA or SOT cube's: its whole image, once `_arrange` gives the panel its size too
-                rows, columns = row.data.shape[-2:]
-                zoom_to(new[row], np.array([0, columns - 1]), np.array([0, rows - 1]), 0.5)
+                _whole_image(new[row])
         images = [viewer for row, viewer in new.items() if row.x is not None]
         if group is not None:  # a slit-jaw-only quicklook has no point
             coord.own(group, images)
@@ -2338,6 +2343,8 @@ def _fill(app, tab, datasets, window=None, main=None, group=None, shown=()):
         for viewer in viewers.get("sji", ()):
             if point is not None and describe.placeable(viewer.state.reference_data):
                 _footprint_limits(viewer, point.reference_data)
+            else:  # glue's limits, which keep their area as `_arrange` narrows the panel, cut the frame's sides
+                _whole_image(viewer)
         if "wing" in viewers and (field := datasets[0]._field):
             for viewer in (viewers["map"], viewers["wing"]):  # the field, not a mosaic's frame
                 zoom_to(viewer, *np.array(field[::-1], dtype=float), 0.5)

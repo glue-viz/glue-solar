@@ -6406,6 +6406,19 @@ def test_slit_jaw_panels_stay_square_without_a_spectrum(bare_app, qtbot, irispy_
         assert canvas.width() == pytest.approx(canvas.height(), abs=2)
 
 
+def test_slit_jaw_images_alone_show_the_whole_of_their_frames(bare_app, irispy_test_files):
+    # panels far narrower than tall cut their sides
+    jaws = [slit_jaws(irispy_test_files)[0] for _ in range(6)]
+    for channel, jaw in enumerate(jaws):
+        jaw.meta["TDESC1"] = f"SJI_{channel}"
+    bare_app.resize(1440, 900)
+    bare_app.show()
+    for viewer in quicklook(bare_app, jaws)["sji"]:
+        state, (rows, columns) = viewer.state, viewer.state.reference_data.shape[1:]
+        assert max(state.x_min, state.y_min) <= -0.49
+        assert min(state.x_max - columns, state.y_max - rows) >= -0.51
+
+
 def test_results_open_in_rows_of_their_own_below_the_panels(bare_app, qtbot, irispy_test_files):
     # each opened over the panels, a line map over the spectrum
     raster, sji = sit_and_stare(irispy_test_files)
