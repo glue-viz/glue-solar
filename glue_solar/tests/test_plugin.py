@@ -1581,6 +1581,17 @@ def test_path_diagrams_of_a_slit_jaw_image_and_a_raster_on_it(app, irispy_test_f
     assert np.datetime_as_string(when, unit="ms") in diagrams.axes.format_coord(10, 40)
 
 
+def test_a_path_s_diagram_on_data_its_viewer_does_not_show_has_their_band_s_stretch(app, irispy_test_files):
+    # as "Path on other data…" opens it: linear, a slit-jaw 1330's was all but black
+    sji = image_data(find_irispy_test_file(irispy_test_files, SIT_AND_STARE.format("SJI_1400_t000")))
+    raster_file = find_irispy_test_file(irispy_test_files, SIT_AND_STARE.format("raster_t000_r00000"))
+    [raster] = raster_data([raster_file], ["Mg II k 2796"])
+    app.data_collection.extend([sji, raster])
+    [path] = _draw_path(app.new_data_viewer(ImageViewer, data=sji), [5, 30], [3, 35])
+    diagram = tools._open_diagram(app.new_data_viewer(ImageViewer, data=raster), path)
+    assert diagram.state.layers[0].stretch == "log"
+
+
 def test_path_diagram_of_a_stack_on_a_slit_jaw_image(app, tmp_path, irispy_test_files):
     sji = image_data(find_irispy_test_file(irispy_test_files, SIT_AND_STARE.format("SJI_1400_t000")))
     stack, alone = drifting_stack(tmp_path, irispy_test_files)

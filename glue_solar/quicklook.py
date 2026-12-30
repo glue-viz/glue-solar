@@ -1868,12 +1868,12 @@ def _image(app, cls, data, x, y, slices, title, aspect):
     state.reset_limits()  # glue pads the limits of a new viewer
     state.title = title
     state.show_axes = False  # as 'Hide axes' does, so no draw places ticks; 'Hide axes' on any panel shows them
-    state.layers[0].stretch = _stretch(data)
+    state.layers[0].stretch = band_stretch(data)
     state.layers[0].percentile = PERCENTILE
     return viewer
 
 
-def _stretch(data):
+def band_stretch(data):
     """
     The default stretch of the band of ``data``, a raster window or a slit-jaw image: log in the FUV, sqrt about
     Mg II k and h, linear for the other NUV windows and slit-jaw 2832, and for anything else.

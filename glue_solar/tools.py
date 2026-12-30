@@ -105,6 +105,7 @@ from glue_solar.quicklook import (
     _wing,
     _world_text,
     add_result,
+    band_stretch,
     coordinator,
 )
 from glue_solar.sources import analysis
@@ -1665,12 +1666,12 @@ def _diagrams(collection, placed, made=()):
 def _open_diagram(viewer, path):
     """
     Open the diagram ``path`` in a new viewer (`add_result`), and return it: at 99.5 % limits and with the stretch
-    ``viewer`` shows its data with, if it does, as at glue's Min/Max, of a few hot pixels, it was all but black.
+    ``viewer`` shows its data with, else a quicklook's, as at glue's Min/Max, of a few hot pixels, it was all but black.
     """
-    opened = open_slice_viewer_for(viewer, ImageViewer, [path])
+    opened, data = open_slice_viewer_for(viewer, ImageViewer, [path]), path.original_data
     look = opened.state.layers[0]
     look.percentile = PERCENTILE
-    look.stretch = next((s.stretch for s in viewer.state.layers if s.layer is path.original_data), look.stretch)
+    look.stretch = next((s.stretch for s in viewer.state.layers if s.layer is data), band_stretch(data))
     add_result(opened)
     return opened
 
