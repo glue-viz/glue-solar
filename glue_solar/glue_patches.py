@@ -987,12 +987,10 @@ def wcs_link_init(self, data1=None, data2=None, cids1=None, cids2=None):
         for pixel in ([n // 2 for n in sizes], [0] * len(sizes), [n - 1 for n in sizes]):
             try:
                 found = np.atleast_1d(there(*pixel))
-                if not np.isfinite(found).all():
-                    continue
-                back(*found)
+                if np.isfinite(found).all() and np.isfinite(back(*found)).all():
+                    return True
             except Exception:  # noqa: BLE001 - glue's test: any failure
                 continue
-            return True
         return False
 
     strict = STRICT_INVERSE.set(True)

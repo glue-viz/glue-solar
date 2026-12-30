@@ -671,6 +671,11 @@ def test_dkist_datasets_of_different_dimensions_link_pixel_to_pixel(tmp_path):
     assert point(stokes_i, (200, 1000), visp) == [None, 200, None, 1000]
     assert glue_patches.needs_wcs_link_workaround() == (WCSLink.__init__ is glue_patches.wcs_link_init)
     assert not glue_patches.needs_wcs_link_workaround(glue_patches.wcs_link_init)
+    # a pair one of which gives no pixel back, NaN at every place, linked on the other way alone
+    visp.coords.world_to_pixel_values = lambda *world: tuple(np.full(np.shape(world[0]), np.nan) for _ in visp.shape)
+    for pair in ((visp, stokes_i), (stokes_i, visp)):
+        with pytest.raises(IncompatibleWCS):
+            WCSLink(*pair)
 
 
 @pytest.mark.remote_data
