@@ -579,6 +579,19 @@ def test_an_image_buffer_of_a_dkist_dataset_reads_only_the_files_of_the_pixels_i
 
 
 @small_visp_dated_2044
+def test_pixels_that_differ_from_frame_to_frame_are_read_from_each_file_alone(monkeypatch):
+    # as a VBI tile over a ViSP map, whose steps' times take other frames: the box of all the pixels was read of each
+    from glue_solar.sources import dkist
+
+    data = load_data(str(small_visp()))
+    expected, section, read = np.asarray(data["data"]), dkist._section, []
+    monkeypatch.setattr(dkist, "_section", lambda *args: read.append(section(*args)) or read[-1])
+    pixels = np.array([[0, 2], [0, 2]]), np.array([[0, 8], [1, 9]]), np.array([[3, 21], [4, 20]])
+    np.testing.assert_array_equal(data.get_data(data.main_components[0], view=pixels), expected[pixels])
+    assert [part.shape for part in read] == [(2, 2), (2, 2)]
+
+
+@small_visp_dated_2044
 def test_a_dkist_image_viewer_redraws_without_evaluating_its_coordinates_again(app, monkeypatch):
     data = load_data(str(small_visp()))
     app.data_collection.append(data)

@@ -379,16 +379,36 @@ class _Files:
         """The values at ``view``, as NumPy indexes an array; None for a view of other kinds."""
         view, n = view if isinstance(view, tuple) else (view,), len(self.shape)
         if len(view) == n and all(isinstance(v, np.ndarray) and v.dtype.kind in "iu" for v in view):
-            # the pixels glue's Image buffer samples (`_EXACT`): the distinct ones read, then picked
-            picks = [np.arange(size)[unbroadcast(v)] for v, size in zip(view, self.shape)]
-            axes = [np.unique(pick) for pick in picks]
-            values = self._outer(axes)[tuple(np.searchsorted(a, pick) for a, pick in zip(axes, picks))]
+            # the pixels glue's Image buffer samples (`_EXACT`)
+            picks = np.broadcast_arrays(*(np.arange(size)[unbroadcast(v)] for v, size in zip(view, self.shape)))
+            values = self._at([pick.ravel() for pick in picks]).reshape(picks[0].shape)
             return np.broadcast_to(values, np.broadcast_shapes(*(v.shape for v in view)))
         if len(view) <= n and all(isinstance(v, (slice, np.integer)) or type(v) is int for v in view):
             view += (slice(None),) * (n - len(view))
             values = self._outer([np.atleast_1d(np.arange(size)[v]) for v, size in zip(view, self.shape)])
             return values[tuple(slice(None) if isinstance(v, slice) else 0 for v in view)]
         return None
+
+    def _at(self, picks):
+        """
+        The values at pixels, ``picks`` an array of their indices per array axis, from each file the box of those in it: a
+        VBI tile drawn over a raster's map takes other pixels of each frame.
+        """
+        k, values = self.paths.ndim, np.full(picks[0].size, np.nan, self.dtype)
+        files = np.ravel_multi_index(picks[:k], self.paths.shape) if k else np.zeros(values.size, int)
+        order = np.argsort(files, kind="stable")
+
+        def read(samples):
+            frame = [pick[samples] for pick in picks[k:]]
+            low = [int(a.min()) for a in frame]
+            key = self.lead + tuple(slice(start, int(a.max()) + 1) for start, a in zip(low, frame))
+            part = _section(self.paths.flat[files[samples[0]]], self.target, key, self)
+            if part is not None:
+                values[samples] = part[tuple(a - start for a, start in zip(frame, low))]
+
+        parts = np.split(order, np.flatnonzero(np.diff(files[order])) + 1) if values.size else []
+        list((_READERS.map if len(parts) > 1 else map)(read, parts))
+        return values
 
     def _outer(self, axes):
         """The values at each combination of the indices ``axes``, an array of them per array axis."""
