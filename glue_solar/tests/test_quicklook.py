@@ -1255,7 +1255,7 @@ def expected_sji_curve(raster, sji, slit, step=None):
         exposure = 0
         if step is None or raster.ndim == 4:
             exposure = expected_nearest(when, times)
-            if abs(times[exposure] - when) > np.median(np.diff(np.sort(times))) / 2:
+            if abs(times[exposure] - when) > np.median(np.diff(np.sort(times))) * 0.525:  # half, and 5 % more
                 continue
         place = (exposure, slit) if step is None else (step, slit)
         x, y = np.round(raster_point_on_sji(raster, sji, *place, frame, scan=exposure))
@@ -1401,7 +1401,7 @@ def test_a_slit_jaw_light_curve_at_a_stack_point(irispy_data):
     times, values = _curve(sji, stack, (0, 2, 200), None)
     np.testing.assert_array_equal(times, sji[sji.id["Time"]][:, 0, 0])
     np.testing.assert_array_equal(values, expected_sji_curve(stack, sji, 200, step=2))
-    assert np.isnan(values).sum() == 2  # the two frames past half the 20.6 s cadence
+    assert np.isfinite(values).all()  # the first frame too, 0.508 of the 20.6 s cadence before its scan
 
 
 @pytest.mark.remote_data
@@ -1606,7 +1606,7 @@ def test_nearest():
     assert list(index) == [0, 5, 6]
     assert list(offset / np.timedelta64(1, "ms")) == [-4000, 4000, -5000]
     assert list(describe.nearest(seconds(35000), gaps)[0]) == [6]
-    assert describe.half_cadence(np.append(times, [np.datetime64("NaT", "ns")] * 9)) == np.timedelta64(5, "s")
+    assert describe.half_cadence(np.append(times, [np.datetime64("NaT", "ns")] * 9)) == np.timedelta64(5250, "ms")
     for bad in (np.array(["NaT", "NaT"], "datetime64[ns]"), times[:0], times.reshape(2, 2)):
         with pytest.raises(ValueError, match="reference times"):
             describe.nearest(seconds(0), bad)
@@ -1629,10 +1629,10 @@ def raster_time(data, index):
 
 
 def nearest_frame(data, when):
-    """The frame of ``data`` nearest ``when``, or None when more than half its median cadence away (NO MATCH)."""
+    """The frame of ``data`` nearest ``when``, or None when more than half its median cadence, and 5 %, away (NO MATCH)."""
     frames = data[data.id["Time"]][:, 0, 0]
     index = expected_nearest(when, frames)
-    return index if abs(frames[index] - when) <= np.median(np.diff(np.sort(frames))) / 2 else None
+    return index if abs(frames[index] - when) <= np.median(np.diff(np.sort(frames))) * 0.525 else None
 
 
 def check_follower(app, qtbot, master_time, follower, viewer):
@@ -1663,13 +1663,13 @@ def test_a_raster_master_moves_the_slit_jaw_images(bare_app, qtbot, irispy_test_
     [sji_viewer] = viewers["sji"]
     wavelengths = [viewers[role].state.slices[-1] for role in RASTER_PANELS]
     matched = []
-    # the decimated fixture's frames are 4.6 minutes apart; step 35 is 139.7 s from the nearest, beyond
-    # half the median gap (139.0 s) but not half the mean (141.9 s)
+    # the decimated fixture's frames are 4.6 minutes apart; step 93 is 152.6 s from the nearest and step 35 139.7 s, where
+    # half the median gap is 139.0 s and 5 % more 145.9 s
     for step in (93, 35, 0, 186, 1):
         viewers["spectrogram"].state.slices = (step, *viewers["spectrogram"].state.slices[1:])
         matched.append(check_follower(bare_app, qtbot, raster_time(raster, (step,)), sji, sji_viewer))
         assert leads(step) in readout(viewers["spectrogram"])
-    assert matched == [False, False, True, True, True]
+    assert matched == [False, True, True, True, True]
     heard = []
     coordinator(bare_app.data_collection).add_listener(lambda *args: heard.append(args))
     viewers["spectrogram"].state.slices = (7, *viewers["spectrogram"].state.slices[1:])
@@ -1678,6 +1678,16 @@ def test_a_raster_master_moves_the_slit_jaw_images(bare_app, qtbot, irispy_test_
     assert (key, when) == (describe.observation_key(raster), raster_time(raster, (7,)))
     assert exposure == raster[raster.id["Exposure time"]][7, 0, 0]
     assert [viewers[role].state.slices[-1] for role in RASTER_PANELS] == wavelengths
+
+
+def test_a_frame_half_a_cadence_away_matches_whatever_the_times_jitter(bare_app, qtbot, scans):
+    scan, _ = scans
+    when = raster_time(scan, (scan.shape[0] // 2,))  # the point's step
+    # 0.5185 of the 20 s cadence away, the most on the local IRIS observations
+    frames = when + np.array([-50370, -30370, -10370, 10370, 30370, 50370]) * np.timedelta64(1, "ms")
+    [sji_viewer] = quicklook(bare_app, [scan, slit_jaw(frames, scan)])["sji"]
+    qtbot.waitUntil(lambda: " · Δt -10.4 s" in readout(sji_viewer))
+    assert sji_viewer.state.slices[0] == 2
 
 
 def test_an_aia_cutout_follows_the_time_master_and_can_be_it(bare_app, qtbot, irispy_test_files):
@@ -3572,35 +3582,34 @@ def test_what_moves_on_a_sit_and_stare(bare_app, qtbot, irispy_test_files):
 
     start, _, wavelength = expected_start(raster)
     qtbot.wait(20)
-    # the point opens on an exposure half a cadence from both slit-jaw images: each keeps frame 0
-    assert [viewer.state.slices[0] for viewer in viewers["sji"]] == [0, 0]
+    # the point opens on an exposure with no frame of SJI 1400 near it, which keeps frame 0
+    assert f1400[start] is None
+    assert [viewer.state.slices[0] for viewer in viewers["sji"]] == [0, f2796[start]]
     assert no_match(0, times[start])
-    assert no_match(1, times[start])
-    # a map click (exposure 78, slit 10) moves the spectrogram to its exposure, the λ–time panel to its slit and
+    # a map click (exposure 23, slit 10) moves the spectrogram to its exposure, the λ–time panel to its slit and
     # SJI 1400 to its time; SJI 2796 has no frame near it and keeps its own
-    assert f2796[78] is None
-    assert event(lambda: select_point(viewers["map"], 78, 10)) == {
-        "point": (label, (78, 10, None)),
-        "spectrogram": (78, None, None),
+    assert f2796[23] is None
+    assert event(lambda: select_point(viewers["map"], 23, 10)) == {
+        "point": (label, (23, 10, None)),
+        "spectrogram": (23, None, None),
         "wavelength": (None, 10, None),
-        "sji0": (f1400[78], None, None),
+        "sji0": (f1400[23], None, None),
     }
-    assert no_match(1, times[78])
+    assert no_match(1, times[23])
     # a spectrogram click (wavelength 5, slit 30) keeps the exposure, so the time
     assert event(lambda: select_point(viewers["spectrogram"], 5, 30)) == {
-        "point": (label, (78, 30, None)),
+        "point": (label, (23, 30, None)),
         "wavelength": (None, 30, None),
         "map": (None, None, 5),
     }
-    # a λ–time click (wavelength 9, exposure 35) keeps the slit; now SJI 1400 has no frame near the time
-    assert f1400[35] is None
+    # a λ–time click (wavelength 9, exposure 35) keeps the slit, and both slit-jaw images move to its time
     assert event(lambda: select_point(viewers["wavelength"], 9, 35)) == {
         "point": (label, (35, 30, None)),
         "spectrogram": (35, None, None),
         "map": (None, None, 9),
+        "sji0": (f1400[35], None, None),
         "sji1": (f2796[35], None, None),
     }
-    assert no_match(0, times[35])
     # the exposure slider, moved or typed, moves the point and both slit-jaw images; no wavelength slider moves
     for move, exposure in ((slide, 130), (type_index, 61)):
         assert event(lambda move=move, exposure=exposure: move(viewers["spectrogram"], 0, exposure)) == {
@@ -5294,16 +5303,16 @@ def test_the_point_window_places_the_point_on_each_slit_jaw_image(bare_app, qtbo
             found.append(read_at(data, ("frame", "y", "x"), (frame, round(y), round(x)), sync(viewer)))
         return found
 
-    # exposure 78 has a frame of SJI 1400 near it but not of SJI 2796, which keeps frame 0 (NO MATCH)
-    select_point(viewers["map"], 78, 10)
+    # exposure 23 has a frame of SJI 1400 near it but not of SJI 2796, which keeps its own (NO MATCH)
+    select_point(viewers["map"], 23, 10)
     settle(qtbot, window)
     assert [sync(viewer) for viewer in viewers["sji"]][1].startswith("NO MATCH")
-    assert rows(window) == expected(78, 10)
+    assert rows(window) == expected(23, 10)
     # a slit-jaw frame moved by hand, and a wavelength step
     slide(viewers["sji"][1], 0, 5)
     slide(viewers["map"], 2, 7)
     settle(qtbot, window)
-    assert rows(window) == expected(78, 10)
+    assert rows(window) == expected(23, 10)
     # off a slit-jaw image, as the Frame time readout says
 
     def off_the_image(self, viewer, point_on=Coordinator.point_on):
@@ -5314,10 +5323,10 @@ def test_the_point_window_places_the_point_on_each_slit_jaw_image(bare_app, qtbo
     settle(qtbot, window)
     off = [sjis[1].label, "outside SJI FOV", "", "", "", "", sync(viewers["sji"][1])]
     assert "outside SJI FOV" in readout(viewers["sji"][1])
-    assert rows(window)[1:] == [expected(78, 10)[1], off]
+    assert rows(window)[1:] == [expected(23, 10)[1], off]
     monkeypatch.undo()
     # a click on a slit-jaw image moves the point to the raster pixel there
-    (x, y), (exposure, slit) = clicked(viewers["sji"][0], raster, 78, 30)
+    (x, y), (exposure, slit) = clicked(viewers["sji"][0], raster, 23, 30)
     select_point(viewers["sji"][0], x, y)
     settle(qtbot, window)
     assert rows(window) == expected(exposure, slit)
@@ -6571,8 +6580,8 @@ def test_blink_two_slit_jaw_channels_in_playback(bare_app, qtbot, irispy_test_fi
     zoom, before = (state.x_min, state.x_max, state.y_min, state.y_max), styles()
     times, left = raster[raster.id["Time"]][:, 0, 0], {}
     # a step of the raster's playback, the time master, then a flip each way: SJI 1400 and 2796 at frames 20 and 20,
-    # each nearest the master's time rather than where the blink left it, still 20 and 20 at exposure 93, past half
-    # the cadence of both, then 27 and 26
+    # each nearest the master's time rather than where the blink left it, still 20 and 30 at exposure 93, more than
+    # half its cadence from any of SJI 1400, then 27 and 26
     for exposure in (60, 93, 81):
         slide(viewers["spectrogram"], 0, exposure)
         qtbot.wait(20)
@@ -6587,8 +6596,8 @@ def test_blink_two_slit_jaw_channels_in_playback(bare_app, qtbot, irispy_test_fi
             assert state.slices[0] == left[data]
             assert (state.x_min, state.x_max, state.y_min, state.y_max) == zoom
             crosses.append(tool._marker.get_xydata()[0])
-        # the raster point drawn on each channel within a pixel of the other
-        assert np.hypot(*np.subtract(*crosses)) < 1
+        # the raster point drawn on each channel within a pixel of the other, in frames of one time
+        assert (np.hypot(*np.subtract(*crosses)) < 1) == (exposure != 93)
     # each channel keeps its own stretch and color limits
     assert styles() == before
     # a collapse over the frames stays, and a partner without times, such as a ratio of the channels, keeps its frame

@@ -224,8 +224,8 @@ def cadence(times):
 
 
 def half_cadence(times):
-    """Half the median interval between successive times: the widest offset that still matches."""
-    return cadence(times) / 2
+    """Half the median interval between successive times, and 5 % more: the widest offset that still matches."""
+    return cadence(times) * 21 // 40  # or the times' jitter, up to 4 % on real slit-jaw images, grays a frame half-way
 
 
 def spectral_axes(data):
