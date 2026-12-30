@@ -395,6 +395,15 @@ def test_north_up_links_the_aia_cutout_it_shows(app, irispy_test_files):
     assert np.isfinite(viewer.state.layers[1].get_sliced_data()).any()
 
 
+def test_north_up_of_an_aia_cutout_of_another_day_than_the_iris_data_says_so(app, irispy_test_files):
+    aia = image_data(find_irispy_test_file(irispy_test_files, SJI))
+    aia.meta["INSTRUME"] = "AIA_3"  # as above
+    [raster] = raster_data([find_irispy_test_file(irispy_test_files, SCAN)], ["C II 1336"])
+    app.data_collection.extend([raster, aia])
+    north_up_iris(aia, app.data_collection)
+    assert app.statusBar().currentMessage().startswith("Linked by sky position but taken 2716 days apart, ")
+
+
 @pytest.mark.remote_data
 def test_north_up_shows_an_aia_cutout_north_up(irispy_data):
     [path] = [p for p in irispy_data("iris_l2_20250519_165924_3640107442_cutout_SDO.tar.gz") if p.endswith("_171.fits")]

@@ -521,14 +521,17 @@ def test_a_map_seen_from_elsewhere_is_left_out_and_the_menu_entry_says_what_it_l
     link_iris(app.session, dc)
     assert linked_data(dc) == {aia, eit, hmi}
     bare = "Left out, without helioprojective coordinates: image."
+    apart = "Linked by sky position but taken 181 days apart, while the Sun turns 13° a day: " + " and ".join(
+        data.label for data in (aia, hmi)
+    )
     assert status.currentMessage() == (
-        f"{alone}: {labels(euvi, eui)}. {route} Linked 3 datasets: {labels(aia, eit, hmi)}. {bare}"
+        f"{alone}: {labels(euvi, eui)}. {route} {apart}. Linked 3 datasets: {labels(aia, eit, hmi)}. {bare}"
     )
     # one linked by the WCS link it names, whose links are of pixels, is linked
     dc.add_link(WCSLink(aia, euvi))
     link_iris(app.session, dc)
     assert status.currentMessage() == (
-        f"{alone}: {labels(eui)}. {route} Linked 4 datasets: {labels(aia, euvi, eit, hmi)}. {bare}"
+        f"{alone}: {labels(eui)}. {route} {apart}. Linked 4 datasets: {labels(aia, euvi, eit, hmi)}. {bare}"
     )
     dc.remove_link(dc.external_links[-1])
     # with IRIS data, those linked to it, and a cube whose header names no observer, as seen from the Earth
@@ -537,6 +540,23 @@ def test_a_map_seen_from_elsewhere_is_left_out_and_the_menu_entry_says_what_it_l
     dc.extend([*sns, cube])
     link_iris(app.session, dc)
     assert linked_data(dc) == {aia, eit, hmi, cube, *sns}
+
+
+@pytest.mark.parametrize(("hours", "gap"), [(11.9, None), (12.1, "12 hours"), (47, "47 hours"), (73, "3 days")])
+def test_data_linked_by_sky_position_that_were_taken_12_hours_apart_say_so_once(sns, hours, gap):
+    first = min(sns, key=lambda data: data[data.id["Time"]].max())
+    end = first[first.id["Time"]].max()
+    maps = [
+        _sunpy_map(0, 0, 12, (20, 20), label, obstime=str(end + np.timedelta64(round(after * 3600), "s")))
+        for label, after in (("near", 1), ("far", hours))
+    ]
+    header = {"CTYPE1": "HPLN-TAN", "CTYPE2": "HPLT-TAN", "CTYPE3": "WAVE", "CUNIT3": "nm"}
+    timeless = Data(label="cube", x=np.zeros((2, 3, 4)), coords=WCS(header))
+    dc = DataCollection([maps[1], timeless, *sns, maps[0]])
+    said = f"Linked by sky position but taken {gap} apart, while the Sun turns 13° a day: {first.label} and {maps[1].label}."
+    assert keep_hpc_linked(dc, others=dc) == (said if gap else "")
+    assert keep_hpc_linked(dc, others=dc) == ""  # linked already
+    assert linked_data(dc) == set(dc)
 
 
 def test_a_full_disk_iris_mosaic_opens_as_one_dataset_that_a_map_is_drawn_over(app, tmp_path):

@@ -3880,6 +3880,32 @@ def test_the_browser_and_the_data_action_open_the_chosen_observation(qtbot, monk
     assert describe.observation_key(app.viewers[-1][0].state.reference_data) == second
 
 
+@pytest.mark.parametrize("path", ["browser", "action", "startup"])
+def test_observations_of_different_days_opened_together_say_so_once(
+    qtbot, monkeypatch, tmp_path, irispy_test_files, path
+):
+    # linked by sky position, they show another place on the Sun at the same one, which nothing said
+    from glue.core.data_factories import load_data
+
+    from glue_solar.sources.iris import iris_quicklook, quicklook_cube
+
+    paths = [find_irispy_test_file(irispy_test_files, name) for name in (SCAN, SNS.format("raster_t000_r00000"))]
+    app = bare_app_for(qtbot, monkeypatch)
+    collection, message = app.data_collection, app.statusBar().currentMessage
+    if path == "browser":
+        browse(qtbot, app, monkeypatch, copy_files(tmp_path / "two", paths), [0, 1])
+    else:
+        collection.extend([data for each in paths for data in load_data(str(each))])
+        quicklook_cube(collection[0], collection) if path == "action" else iris_quicklook(app.session, collection)
+    said, labels = message().split(": ", 1)
+    assert said == "Linked by sky position but taken 2716 days apart, while the Sun turns 13° a day"
+    first, last = labels.removesuffix(".").split(" and ")
+    assert {first, last} <= {data.label for data in collection}
+    assert ("2014-03-29" in first, "2021-09-05" in last) == (True, True)
+    quicklook_cube(collection[0], collection)  # linked already
+    assert message() == ""
+
+
 def test_startup_shows_the_first_raster_file(qtbot, monkeypatch, irispy_test_files):
     from glue.core.data_factories import load_data
 

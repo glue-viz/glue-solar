@@ -1950,6 +1950,15 @@ def stitched(app, qtbot, tile):
     return app.data_collection[-1]
 
 
+def test_a_mosaic_beside_iris_data_of_another_day_says_so(qtbot, monkeypatch, sns):
+    app = bare_app_for(qtbot, monkeypatch)
+    center, north = vbi_tile("VBI MOSAIC (1, 1)"), vbi_tile("VBI MOSAIC (1, 2)", north=4)
+    center._mosaic = north._mosaic = [center, north]
+    app.data_collection.extend([*sns, center, north])
+    stitched(app, qtbot, center)
+    assert app.statusBar().currentMessage().startswith("Linked by sky position but taken 801 days apart, ")
+
+
 def test_mosaic_stitches_a_dkist_mosaic_s_tiles_at_the_frame_shown_into_an_image_linked_to_them(qtbot, monkeypatch):
     app = bare_app_for(qtbot, monkeypatch)
     # two tiles of 20 by 20 pixels of 0.25", the north one 4" north, overlapping the center one by 4 rows, its frames

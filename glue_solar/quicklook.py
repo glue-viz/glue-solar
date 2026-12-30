@@ -2068,7 +2068,7 @@ def quicklook(app, datasets, window=None, main=None):
     new = [data for data in datasets if data not in collection]
     if new:  # one link update for all, where each append runs one
         collection.extend(new)
-    keep_hpc_linked(collection)
+    note = keep_hpc_linked(collection)
     app.new_tab()
     names, key = app.tab_names, observation_key(shown[0]) if shown else None
     if shown:
@@ -2081,7 +2081,13 @@ def quicklook(app, datasets, window=None, main=None):
     viewers = _fill(app, app.current_tab, datasets if shown else cubes, window, main)
     if rasters and key in coordinator(collection).masters:  # a slit-jaw image stepped in another tab grayed this scan
         coordinator(collection).lead(viewers["map"].state.reference_data)
+    add_note(app, note)
     return viewers
+
+
+def add_note(app, note):
+    """Say ``note`` in glue's status bar too, after what it says already."""
+    app.statusBar().showMessage(f"{app.statusBar().currentMessage()} {note}".strip())
 
 
 def _iris_table(app, datasets, window, main):

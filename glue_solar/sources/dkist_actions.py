@@ -66,10 +66,12 @@ def _add_mosaic(data_collection, tiles, at, tab, image):
     """
     data_collection.append(image)
     data_collection.add_link(_mosaic_links(image, tiles, at))
-    keep_hpc_linked(data_collection, others=[*tiles, image])
+    note = keep_hpc_linked(data_collection, others=[*tiles, image])
     viewer = analysis.view(data_collection, image, tab)
     if viewer is not None:  # its window open still
         viewer.state.layers[0].percentile = PERCENTILE
+        if note:  # in place of what it says while the mosaic is made
+            analysis.status_bar(data_collection).showMessage(note)
 
 
 @layer_action(
