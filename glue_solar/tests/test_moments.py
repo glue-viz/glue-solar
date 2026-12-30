@@ -146,6 +146,9 @@ def test_the_line_moments_open_readable(app, qtbot, monkeypatch, scan_path):
     # one viewer opened, titled "2D Image", at square pixels, a sliver, with the limits of the hottest pixel
     [raster] = raster_data([scan_path], ["Si IV 1403"])
     app.data_collection.append(raster)
+    font = app.font()
+    font.setPixelSize(15)  # glue's side panel widens for the first map's options, and the second lay over the first
+    app.setFont(font)
     app.resize(1440, 900)
     app.show()
     answer(monkeypatch, "1402.77")

@@ -292,7 +292,8 @@ def view(data_collection, result, tab=None):
             pairs = zip(source.pixel_component_ids, data.pixel_component_ids)
             data_collection.add_link([LinkSame(*pair) for pair in pairs])
         cids = [data.main_components[0], *(cid for cid in data.main_components[1:] if cid.label == "velocity")]
-        for n, cid in enumerate(cids):
+        opened = []
+        for cid in cids:
             viewer = _open(app, data, tab)
             for group in data_collection.subset_groups:  # one Point alone, as on the quicklook's panels, and no cut
                 if group is not point and (group in coord._owners or hasattr(group, "_solar_cut")):
@@ -313,10 +314,15 @@ def view(data_collection, result, tab=None):
             state.layers[0].attribute = cid
             readable(state.layers[0])
             viewer.toolbar.tools["solar:color_bar"].activate()
+            opened.append(viewer)
             if len(cids) > 1:  # beside each other, in a tab without a quicklook too
+                # glue's side panel widens for the layer options of the map just opened: the room is what it leaves
+                QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.LayoutRequest)
                 room = viewer.parent().mdiArea().viewport().size()
-                viewer.viewer_size = (min(room.width() // 2, 600), 400)
-                viewer.move(n * viewer.viewer_size[0], max(room.height() - 400, 0))
+                width = min(room.width() // 2, 600)
+                for n, beside in enumerate(opened):
+                    beside.viewer_size = (width, 400)
+                    beside.move(n * width, max(room.height() - 400, 0))
             add_result(viewer)
     return viewer
 
