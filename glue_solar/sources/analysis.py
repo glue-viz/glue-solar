@@ -26,7 +26,7 @@ from astropy.wcs.wcsapi.wrappers import SlicedLowLevelWCS
 from glue_solar import describe
 from glue_solar.glue_patches import _application, refresh_layer_actions
 from glue_solar.lines import KM_S
-from glue_solar.quicklook import QuicklookImageViewer, _show, coordinator
+from glue_solar.quicklook import QuicklookImageViewer, _show, add_result, coordinator
 from glue_solar.sources.loaders.iris import (
     _AXIS_NAMES,
     _HPC,
@@ -243,11 +243,12 @@ def readable(layer, seen=()):
 def view(data_collection, result):
     """
     Open each map of ``result``, a dataset or a list, in a `QuicklookImageViewer` in the current tab, at its first
-    component, and line moments at their velocity beside it, readable (`readable`), with a color bar and its subsets,
-    of the quicklooks' Points the followed one alone, longitude along x and the image filling the axes as on a
-    quicklook's map; a table, such as the burst events, opens none. Its pixels are linked to those of the dataset it is
-    made from: through the helioprojective links alone, glue inverts the WCS for the Point, 5 exposures off and 0.2 s
-    more a step on 4000255147's sit-and-stare. Return the last viewer opened, or None.
+    component, and line moments at their velocity beside it, below a quicklook's panels (`add_result`): readable
+    (`readable`), at the scan or frame the data it is made from are at, with a color bar and its subsets, of the
+    quicklooks' Points the followed one alone, longitude along x and the image filling the axes as on a quicklook's map;
+    a table, such as the burst events, opens none. Its pixels are linked to those of the dataset it is made from:
+    through the helioprojective links alone, glue inverts the WCS for the Point, 5 exposures off and 0.2 s more a step
+    on 4000255147's sit-and-stare. Return the last viewer opened, or None.
     """
     app, viewer = _application(data_collection), None
     if app is None:  # a script's, without a window
@@ -271,16 +272,20 @@ def view(data_collection, result):
             for world in data.world_component_ids:
                 if world.label == _AXIS_NAMES[_HPC[0]]:  # glue puts a raster's slit along x
                     state.x_att_world = world
-            if source is not None:  # a raster's: its few steps are a sliver at square pixels
+            if source is not None:
+                shown = (state.x_att.axis, state.y_att.axis)  # and the others where the data's are, such as its scan
+                state.slices = tuple(0 if a in shown else coord._index(source, a) for a in range(data.ndim))
+                # a raster's: its few steps are a sliver at square pixels
                 state.aspect = "auto"
                 state.reset_limits()
             state.layers[0].attribute = cid
             readable(state.layers[0])
             viewer.toolbar.tools["solar:color_bar"].activate()
-            if len(cids) > 1:  # beside each other at the foot of the tab, where a quicklook's maps stay in sight
+            if len(cids) > 1:  # beside each other, in a tab without a quicklook too
                 room = viewer.parent().mdiArea().viewport().size()
                 viewer.viewer_size = (min(room.width() // 2, 600), 400)
                 viewer.move(n * viewer.viewer_size[0], max(room.height() - 400, 0))
+            add_result(viewer)
     return viewer
 
 

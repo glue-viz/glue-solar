@@ -20,7 +20,7 @@ from astropy.coordinates import StokesCoord
 
 from glue_solar import describe
 from glue_solar.glue_patches import _application, layer_action
-from glue_solar.quicklook import PERCENTILE, coordinator
+from glue_solar.quicklook import PERCENTILE, add_result, coordinator
 from glue_solar.sources import analysis
 from glue_solar.sources.dkist import (
     _ARRIVING,
@@ -257,6 +257,7 @@ def frame_quality_dkist(data, data_collection):
             data_collection.add_link(LinkSame(frames.id["Time"], time))
     profile = _application(data_collection).new_data_viewer(ProfileViewer, data=frames)
     _FrameCurves(profile, frames, data)
+    add_result(profile)
 
 
 # How often, in ms, 'Download these frames…' looks for its files (`_watch_download`)

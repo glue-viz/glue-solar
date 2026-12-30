@@ -104,7 +104,8 @@ An analysis is a data action that computes a new dataset in the background and a
 - ``start(data_collection, text, title, function, *args)`` computes ``function(*args)`` on a worker
   thread while glue's status bar says ``text``, then adds the result, its helioprojective coordinates
   linked with the other IRIS data's. An error shows in a box, under ``title``. With ``view=True`` the
-  result opens in an Image viewer.
+  result opens in an Image viewer, below a quicklook's panels. ``quicklook.add_result`` puts a viewer
+  you open yourself there.
 - ``form(title)`` and ``accepted(dialog, form)`` make and run a dialog for settings: see ``_ask`` in
   ``glue_solar/sources/mg_features.py``.
 

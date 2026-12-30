@@ -1315,7 +1315,7 @@ def test_a_dkist_raster_s_quicklook_shows_its_context_imager_s_mosaic_slit_and_p
 ):
     from glue_solar.quicklook import coordinator
     from glue_solar.tests.helpers import select_point
-    from glue_solar.tests.test_quicklook import LEAD, click, follow, hover, key, menu_action, readout
+    from glue_solar.tests.test_quicklook import click, follow, hover, key, lead, readout
 
     app = bare_app_for(qtbot, monkeypatch)
     raster, elsewhere = visp_like(), vbi_like("VBI OTHER", program="another")
@@ -1413,7 +1413,7 @@ def test_a_dkist_raster_s_quicklook_shows_its_context_imager_s_mosaic_slit_and_p
     assert [s.start for s in coord.point.slices] == [0, 1, 8, None]
     key(panel, "escape")
     # the imager leading the time, a frame moves the raster to the step nearest it, none past half a step's cadence
-    menu_action(panel, LEAD).trigger()
+    lead(panel)
     slide(panel, 0, 0)
     qtbot.wait(100)
     slide(panel, 0, 2)
@@ -1438,7 +1438,7 @@ def test_a_dkist_raster_s_quicklook_shows_its_context_imager_s_mosaic_slit_and_p
 
 def test_a_dkist_raster_s_steps_follow_its_context_imager_s_frames_in_time_at_its_repeat(qtbot, monkeypatch):
     from glue_solar.quicklook import coordinator
-    from glue_solar.tests.test_quicklook import LEAD, leads, menu_action, readout
+    from glue_solar.tests.test_quicklook import lead, leads, menu_action, readout
 
     app = bare_app_for(qtbot, monkeypatch)
     # 2 repeats 30 s apart of 3 steps 10 s apart, and 8 VBI frames 9 s apart
@@ -1456,7 +1456,7 @@ def test_a_dkist_raster_s_steps_follow_its_context_imager_s_frames_in_time_at_it
 
     # step 1 of repeat 0, 10 s, its frame 1, 9 s; the imager leading the time, its frame 2, 18 s, step 2, 20 s
     qtbot.waitUntil(lambda: panel.state.slices[0] == 1, timeout=60_000)
-    menu_action(panel, LEAD).trigger()
+    lead(panel)
     slide(panel, 0, 2)
     qtbot.waitUntil(lambda: coord.point.slices[2].start == 2, timeout=60_000)
     # at repeat 1, the raster's step of it nearest the frame, none within half a step's cadence of 18 s, and 4, 36 s,
@@ -1469,7 +1469,7 @@ def test_a_dkist_raster_s_steps_follow_its_context_imager_s_frames_in_time_at_it
     assert coord.point.slices[1].start == 1
     assert readout(viewers["map"]).endswith("Δt +4.0 s")
     # the raster leading again, step 2 of repeat 1, 50 s, moves the frame to 6, 54 s
-    menu_action(viewers["map"], LEAD).trigger()
+    lead(viewers["map"])
     point(1, 2)
     qtbot.waitUntil(lambda: panel.state.slices[0] == 6, timeout=60_000)
     assert readout(panel).endswith("Δt +4.0 s")
@@ -1585,7 +1585,7 @@ def test_a_cryo_nirsp_context_image_takes_its_spectrograph_s_step_stokes_paramet
     from qtpy.QtCore import Qt
 
     from glue_solar.tests.helpers import press
-    from glue_solar.tests.test_quicklook import LEAD, applied, menu_action, panels_list, readout, tick
+    from glue_solar.tests.test_quicklook import applied, lead, menu_action, panels_list, readout, tick
 
     # Stokes I and Q, 3 steps 2" and 30 s apart of 2 measurements 5 s apart, its pointing moving 0.01" a measurement
     sizes = {"stokes": 2, "step": 3, "measurement": 2}
@@ -1663,7 +1663,7 @@ def test_a_cryo_nirsp_context_image_takes_its_spectrograph_s_step_stokes_paramet
     menu_action(viewers["map"], "Clear point").trigger()
     for leader, follower in ((viewers["slit"], panel), (panel, viewers["slit"])):
         if leader is panel:
-            menu_action(panel, LEAD).trigger()
+            lead(panel)
         for step in (0, 2):
             slide(leader, 1, step)
             qtbot.waitUntil(lambda step=step, follower=follower: follower.state.slices[1] == step, timeout=60_000)
@@ -2250,6 +2250,16 @@ def test_frame_quality_plots_a_dkist_dataset_s_frames_from_its_headers_against_t
     assert app.viewers[0][-1].state.layers[0].attribute.label == "LIGHTLVL"
     with pytest.raises(ValueError, match="other is no DKIST dataset with its frames' seeing or exposure in its"):
         frame_quality_dkist(Data(label="other", values=np.ones(3)), app.data_collection)
+
+
+@small_visp_dated_2044
+def test_frame_quality_opens_below_a_quicklook_s_panels(app):
+    visp = load_data(str(small_visp()))
+    app.data_collection.append(visp)
+    viewers = quicklook(app, [visp])
+    frame_quality_dkist(visp, app.data_collection)
+    profile = app.viewers[-1][-1]
+    assert all(profile.position[1] > panel.position[1] for row in viewers["rows"] for panel in row)
 
 
 def test_frame_quality_and_its_dataset_s_time_sliders_follow_each_other(app, qtbot, tmp_path):

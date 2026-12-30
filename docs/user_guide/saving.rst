@@ -21,11 +21,11 @@ export a copy of each (see `Exporting derived data`_).
 A session keeps the datasets' coordinates, pointing shifts, colormaps, metadata and links, and the
 viewers' slices, colormaps and Profile axes. Each quicklook opens again with its point, the dataset
 leading the time, panel settings, the datasets dragged onto its panels, without the layers removed
-from them, and panels turned off. A quicklook's raster overlays, panels moved by hand, a blink and
-the viewers' mouse modes are not saved. Each Image viewer opens zoomed to fit its reference dataset,
-such as a VBI mosaic's center tile. A light curve, row or column at the point opens where it was, but
-does not follow the point. For sessions that fail to save or open, see :ref:`Known issues
-<glue_solar_users_guide_known_issues>`.
+from them, and panels turned off. A quicklook's raster overlays, panels moved by hand, a blink, color
+bars, such as a line map's, and the viewers' mouse modes are not saved. Each Image viewer opens zoomed
+to fit its reference dataset, such as a VBI mosaic's center tile. A light curve, row or column at the
+point opens in its place, but does not follow the point. For sessions that fail to save or open, see
+:ref:`Known issues <glue_solar_users_guide_known_issues>`.
 
 Restoring the last session
 --------------------------
@@ -64,12 +64,10 @@ MP4 or PNG. A movie replaces one of the same name only once written: after an er
 stays.
 
 Each frame is what "Save plot to file" saves at that index, at the screen's own resolution, and the
-other viewers follow, as when the slider plays. A frame far from the time of the dataset that leads
-it is saved in its own colors, not grayed as NO MATCH. Where that dataset puts the viewer back, a
-message ends the save: choose "Lead the time" in the viewer's Coordinate or Time menu first.
-Every frame has the same color limits, the whole cube's with "Per-frame limits" on. glue stays usable
-while the viewer saves, grayed. "Cancel", closing the viewer or resizing it keeps the frames saved so
-far, as does quitting glue, even if you then press "Cancel" to keep glue open.
+other viewers follow, as when the slider plays. A panel grayed as NO MATCH is saved in its own
+colors. Every frame has the same color limits, the whole cube's with "Per-frame limits" on. glue stays
+usable while the viewer saves, grayed. "Cancel", closing the viewer or resizing it keeps the frames
+saved so far, as does quitting glue, even if you then press "Cancel" to keep glue open.
 
 .. _glue_solar_users_guide_iris_save_profiles:
 

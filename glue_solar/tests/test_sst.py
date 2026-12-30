@@ -45,7 +45,7 @@ from glue_solar.sources.iris import iris_quicklook, link_iris, quicklook_cube
 from glue_solar.sources.loaders.iris import WCS_LOCK, _LockedWCS, keep_hpc_linked, link_hpc
 from glue_solar.sources.loaders.scan import scan_directory
 from glue_solar.sources.sst import _Cube, _line_core, _LockedTabularWCS, _TabularWCS, sst_data
-from glue_solar.tests.helpers import linked_data, mouse_click, press, restore, select_point
+from glue_solar.tests.helpers import linked_data, mouse, mouse_click, press, restore, select_point
 from glue_solar.tests.test_linking import _sunpy_map
 from glue_solar.tests.test_quicklook import (
     bare_app_for,
@@ -1077,6 +1077,11 @@ def test_what_moves_on_an_sst_cube(sst_app, qtbot, tmp_path):
         "map": (1, 3, 3, None, None),
         "wing": (1, 3, 3, None, None),
     }
+    # a click on Stokes V's spectrum, as on I's, moves the map alone to its tuning, 0
+    for spectrum in (viewers["spectra"][3], viewers["spectra"][0]):
+        x, y = np.dot([0.9, 0.1], spectrum.axes.get_xlim()), np.mean(spectrum.axes.get_ylim())
+        assert event(lambda: mouse(spectrum, "button_press_event", x, y)) == {"map": (1, 3, 0, None, None)}
+        slide(viewers["map"], 2, 3)
     # the slit's x slider and the y slider of wavelength against time move the point
     assert event(lambda: slide(viewers["slit"], 4, 10)) == {
         "point": (label, (1, 3, None, 2, 10)),
@@ -1512,7 +1517,7 @@ def test_a_cube_leads_the_time_from_its_hidden_tab(sst_app, qtbot, tmp_path, sns
     iris = quicklook(sst_app, [raster, sji])
     sst = quicklook(sst_app, [cube])
     link_iris(sst_app.session, sst_app.data_collection)  # 'Link helioprojective coordinates'
-    menu_action(sst["map"], "Lead the time").trigger()
+    coordinator(sst_app.data_collection).set_master(cube)
     slide(sst["map"], 0, 3)
     qtbot.wait(20)
     times, scans = describe.times(raster, None), describe.times(cube, None)

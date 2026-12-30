@@ -60,6 +60,9 @@ the frame shown as a dashed line and the point as a red cross. The spectrum pane
 at the point. Below the panels, the Point window gives the point's pixel, position, time, exposure,
 value and time sync in each dataset, and the Panels list turns each panel on and off.
 
+What you open from the panels, such as a light curve, a line map or a path's diagram, goes in a row
+of its own between the panels and the Point window. The panels take the room back once you close it.
+
 The map shows the wavelength nearest the window's reference wavelength. The panels use 99.5 % limits
 and a stretch for their band: log in the FUV, square root about Mg II k and h, linear elsewhere in
 the NUV. Change either in the layer options. The image panels open without axes; "Hide axes" in any
@@ -101,14 +104,16 @@ Stepping in time and wavelength
 
 Press :kbd:`D` and :kbd:`F` to step a frame, exposure, step or scan back and on, :kbd:`A` and
 :kbd:`S` to step the map's wavelength, and :kbd:`Space` to play the time. The keys act on the panel
-last clicked. Its Time menu plays and steps the time too.
+last clicked. Its Time menu plays and steps the time too. Click the spectrum to show the map at that
+wavelength.
 
 The panels follow one time. The raster leads the time: each slit-jaw viewer shows the frame nearest
-the time of the point's exposure or step. Choose "Lead the time" in a slit-jaw viewer's Time menu to
-make it lead; the raster then follows, moving to the exposure or scan nearest each of its frames. An
-Image viewer of an aligned AIA cutout or SOT cube of the observation follows the time too, and can
-lead it. Every Image viewer of the leading dataset moves with the one whose slider moves, and one
-opened later shows the same frame.
+the time of the point's exposure or step. Step, play or drag a slit-jaw viewer's slider and that
+image leads: the raster follows, moving to the exposure or scan nearest each of its frames, until a
+click on the raster takes the lead back and stops the playback. An Image viewer of an aligned AIA
+cutout or SOT cube of the observation follows the time too, and leads it as a slit-jaw viewer does.
+Every Image viewer of the leading dataset moves with the one whose slider moves, and one opened later
+shows the same frame.
 
 The "Frame time" line under each panel gives the time of day of the frame shown, such as
 ``17:19:13``, and on a map the wavelength before it; its tooltip gives the date and milliseconds. "no
@@ -122,8 +127,7 @@ leads, it says when the slit was at the place you clicked, such as "slit here 25
 - **Go to a time.** "Go to UTC…" in the Time menu moves the dataset that leads the time to its
   frame nearest a typed time, such as ``2013-09-02T17:00:00``, or ``17:00:00`` alone.
 - **Loop a range.** "Loop…" in the Time menu plays a range of the first slider, such as ``100 120``
-  or ``±10`` around the current index, every Nth index, or back and forth with "Bounce". To play a
-  slit-jaw viewer with the raster following, make it lead the time first.
+  or ``±10`` around the current index, every Nth index, or back and forth with "Bounce".
 
 Lines mark the wavelength and the time. The wavelength panel has a dashed white line at the map's
 wavelength and a dotted one at the synced time; the spectrum panel has a dashed gray line at the
@@ -146,7 +150,8 @@ Light curves, rows and columns
 ------------------------------
 
 A panel's Analyze menu plots the data through the point, as does the Coordinate menu's "Point"
-submenu of another Image viewer. Each plot follows the point.
+submenu of another Image viewer. Each plot follows the point. It opens in the rows below the
+quicklook's panels, light curves in a row of their own.
 
 - **"Light curves at the point"**, for IRIS, AIA or SOT data once a raster has a point, as a
   quicklook's does, plots the value at the point, in DN / s, against time in one Scatter viewer. It has
@@ -177,8 +182,9 @@ sit-and-stare raster or a stack its wavelength panel too. The point is the same 
 "Show this window's panels", the triangle icon in another window's spectrum panel, makes that window
 the main window. The point, the time and each kept panel's settings stay.
 
-Untick a panel in the Panels list to hide it: it does no work until ticked again, when it catches up.
-The entry of a panel not opened yet turns gray once its dataset is removed.
+Untick a panel in the Panels list to hide it, or close it, which unticks it: it does no work until
+ticked again, when it catches up. The entry of a panel not opened yet turns gray once its dataset is
+removed.
 
 AIA and SOT cubes
 -----------------
@@ -222,7 +228,7 @@ The spectrum panel is glue's 1D Profile viewer, with glue-solar's "Main lines" a
 buttons (see :ref:`Viewer tools <glue_solar_users_guide_viewer_tools_and_windows>`). Its "Options"
 open glue's `profile tools <http://docs.glueviz.org/en/stable/gui_guide/spectrum.html>`__:
 
-- **Navigate.** Click the spectrum to move the map to the nearest wavelength.
+- **Navigate.** Drag along the spectrum to move the map through its wavelengths.
 - **Collapse.** Drag a wavelength range of two samples or more, pick a function such as Mean, and
   press "Collapse": the maps show the band until a slider moves. For a band that follows the slider,
   choose "Wavelength band…" in the map's View menu.

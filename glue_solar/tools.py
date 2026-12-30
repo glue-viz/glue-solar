@@ -102,6 +102,7 @@ from glue_solar.quicklook import (
     _value_text,
     _wing,
     _world_text,
+    add_result,
     coordinator,
 )
 from glue_solar.sources import analysis
@@ -121,11 +122,11 @@ _SLIDER_REBUILDS = ("reference_data", "x_att", "y_att")
 _FLAT = 0.05
 
 
-def _throttle_slice_sliders(viewer):
+def _throttle_slice_sliders(viewer, lead):
     """
     Make a slider drag apply its latest position once Qt is idle: glue-qt redraws at every value a slider passes, so a
-    drag on a large cube lags. The sliders are glue-qt's ``value_slice_center``, as a test pins. And name the keys that
-    step it (`KEYS`) in its buttons' tool tips.
+    drag on a large cube lags. The sliders are glue-qt's ``value_slice_center``, as a test pins. Name the keys that
+    step it (`KEYS`) in its buttons' tool tips. And call ``lead`` as a person, not the time sync, moves that of time.
     """
     for slider in viewer.options_widget().findChildren(QtWidgets.QSlider, "value_slice_center"):
         if not slider.hasTracking():
@@ -149,6 +150,12 @@ def _throttle_slice_sliders(viewer):
         for name, key in keys.items():
             button = getattr(widget, f"button_{name}")
             button.setToolTip(f"{button.toolTip()} (key {key})")
+        if widget is _first_slider(viewer):
+            buttons = [getattr(widget, f"button_{name}") for name in ("first", "prev", "back", "forw", "next", "last")]
+            moved = [slider.sliderMoved, slider.actionTriggered, widget.text_slider_label.textEdited]
+            moved += [button.pressed for button in buttons]
+            for signal in moved:
+                signal.connect(lead)
 
 
 def _keep_mouse_mode(viewer):
@@ -405,7 +412,7 @@ class FrameTimeTool(Tool, HubListener):
         for prop in _WATCHED:
             viewer.state.add_callback(prop, self._refresh)
         self._refresh()
-        _throttle_slice_sliders(viewer)
+        _throttle_slice_sliders(viewer, self._lead)
         for prop in _SLIDER_REBUILDS:
             viewer.state.add_callback(prop, self._throttle_sliders)
         self._exposure_ticks = (None, None)  # the WCSAxes coordinates they were added to, and their helper
@@ -545,7 +552,10 @@ class FrameTimeTool(Tool, HubListener):
         return f"{waves[at]:.2f} Å"
 
     def _throttle_sliders(self, *_):
-        _throttle_slice_sliders(self.viewer)
+        _throttle_slice_sliders(self.viewer, self._lead)
+
+    def _lead(self, *_):
+        self.coordinator.lead(self.viewer.state.reference_data)
 
     def _synced(self, key, time, exposure):
         if not _off(self.viewer):  # a quicklook panel turned off, refreshed once on
@@ -1728,6 +1738,7 @@ class PathTool(BasePathSlicerMode, HubListener):
         # on a slit-jaw image's frames, and lists them disabled
         self._slice_viewer = open_slice_viewer_for(self.viewer, self.slice_viewer_cls, trace[:1])
         self._slice_viewers.append(self._slice_viewer)
+        add_result(self._slice_viewer)
 
     def _close_slice_viewers(self):
         # as the viewer closes, without the prompt of glue-qt's close, which glue-core gives: Cancel would leave
@@ -1911,7 +1922,7 @@ def _reuse_path(viewer):
     ticked = [placed for placed, tick in zip(offered, ticks, strict=True) if tick.isChecked()]
     for diagram in _diagrams(collection, ticked):
         link_path_sliced_pair_paths(collection, diagram, path)
-        open_slice_viewer_for(viewer, ImageViewer, [diagram])
+        add_result(open_slice_viewer_for(viewer, ImageViewer, [diagram]))
 
 
 def _track(viewer, x, y):
@@ -2034,7 +2045,7 @@ class SlopeTool(PathMode):
             rows.add_component(np.atleast_1d(values), name)
         if new:
             app.data_collection.append(rows)
-            app.new_data_viewer(TableViewer, data=rows)
+            add_result(app.new_data_viewer(TableViewer, data=rows))
             self.viewer.toolbar.active_tool = self  # glue-qt ends it as the new viewer takes the focus
             return
         table.update_values_from_data(rows)
@@ -2139,6 +2150,8 @@ class FollowLockTool(PixelSelectionTool):
         if state is not None and not mode.edit_subset and hasattr(self.viewer, "_edit_point"):
             self.viewer._edit_point(None)  # a quicklook's point, as at a press (#288)
         if state is not None and all(_follows_mouse(group) for group in mode.edit_subset):
+            if not describe.is_context_image(state.reference_data):  # as a click on it
+                coordinator(self.viewer._data).lead(state.reference_data)
             mode.update(self.viewer._data, state, override_mode=ReplaceMode)
 
 
@@ -2160,19 +2173,6 @@ class _CoordinateEntry(Tool):
     def offered(self):
         """Whether the entry can act on the viewer as it is now, which the menu checks as it opens."""
         return True
-
-
-class _TimeMasterEntry(_CoordinateEntry):
-    tool_id = "solar:time_master"
-    action_text = "Lead the time"
-    tool_tip = "Make the other datasets of this observation follow this one's time"
-
-    def run(self, coordinator):
-        coordinator.set_master(self.viewer.state.reference_data)
-
-    def offered(self):
-        data = self.viewer.state.reference_data
-        return describe.timed(data) and describe.observation_key(data) is not None
 
 
 class _ClearPointEntry(_CoordinateEntry):
@@ -2331,6 +2331,7 @@ class _GoToUTCEntry(_PlayEntry):
                 f"{seconds:+.1f} s off."
             )
         if master is None:
+            coordinator.lead(data)
             slices = list(state.slices)
             slices[axis] = int(index)
             state.slices = tuple(slices)
@@ -2582,6 +2583,8 @@ class SaveSequenceTool(Tool):
         data = state.reference_data
         # playback, of the slider or of the time master it follows, would move the frame between a move and its save
         sync = coordinator(viewer._data)
+        if slider is _first_slider(viewer):
+            sync.lead(data)  # as playing it does, or the time sync would put it back at each frame
         master = sync._master(describe.observation_key(data)) if describe.timed(data) else None
         masters = [] if master is None else sync._viewers_of(master)
         for each in [s for _, s in sliders] + [_first_slider(v) for v in masters if isinstance(v, ImageViewer)]:
@@ -2653,10 +2656,8 @@ class SaveSequenceTool(Tool):
                     return
                 shown = getattr(state.slices[axis], "center", state.slices[axis])  # of a wavelength band
                 if shown != index:
-                    leader = "Another dataset" if master is None else master.label
                     raise ValueError(
-                        f"The viewer went back from {index} to {shown}: {leader} leads the time. Choose "
-                        f"'{_TimeMasterEntry.action_text}' in this viewer's Coordinate menu to save its own frames."
+                        f"The viewer went back from {index} to {shown}, where another dataset of its observation puts it."
                     )
                 if movie is not None and writer is None:  # with a frame to write, as a movie of none is no movie
                     started = movie(fps=_MOVIE_FPS)
@@ -2930,15 +2931,17 @@ def _step(slider, delta):
 def _frame_key(delta, session):
     """
     D and F: move the time master of the active viewer's observation a frame, exposure, step or scan back or on, round
-    from either end, as Go to UTC moves it, and the others follow; without one, the viewer's own first slider.
+    from either end, as Go to UTC moves it, and the others follow; without one, the viewer's own first slider, whose
+    data then leads, as from its buttons.
     """
     viewer, sync, master = _pressed(session)
     if master is not None:
         index, _ = sync._timing(master)
         # a DKIST pair's
         sync.move_master(master, (index + delta) % master.shape[describe.time_axis(master) or 0])
-    elif isinstance(viewer, ImageViewer):
-        _step(_first_slider(viewer), delta)
+    elif isinstance(viewer, ImageViewer) and (slider := _first_slider(viewer)) is not None:
+        sync.lead(viewer.state.reference_data)
+        _step(slider, delta)
 
 
 def _wavelength_key(delta, session):
@@ -3049,7 +3052,7 @@ class CoordinateTool(_ToolMenu):
     # no action_text, which glue-qt would show beside the icon, to keep the toolbar short
     tool_tip = "Coordinate this viewer with the others of its observation"
     # the entries of the menu, then of each submenu, by its title, with its tooltip
-    ENTRIES = (_PlayEntry, _StepBackEntry, _StepOnEntry, _TimeMasterEntry, _GoToUTCEntry, _LoopEntry)
+    ENTRIES = (_PlayEntry, _StepBackEntry, _StepOnEntry, _GoToUTCEntry, _LoopEntry)
     SUBMENUS = {
         "Point": (
             "Clear the point, link it across cubes or plot the data through it",

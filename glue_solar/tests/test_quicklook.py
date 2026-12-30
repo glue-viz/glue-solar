@@ -66,10 +66,11 @@ from glue_solar.quicklook import (
     coordinator,
     quicklook,
 )
-from glue_solar.regrid import regrid_on_time
+from glue_solar.regrid import north_up_iris, regrid_on_time
 from glue_solar.sources import analysis
 from glue_solar.sources.iris import export_ecsv, link_iris, shift_pointing_iris
 from glue_solar.sources.loaders.iris import _RUNNING, image_data, keep_hpc_linked, raster_data
+from glue_solar.sources.moments import line_moments
 from glue_solar.tests.helpers import (
     count_tick_work,
     inversions,
@@ -86,9 +87,12 @@ from glue_solar.tests.helpers import (
     select_point,
     shift,
 )
-from glue_solar.tools import _SAVING, MeasureTool, _TimeMasterEntry, sky_length
+from glue_solar.tools import _SAVING, MeasureTool, sky_length
 
-LEAD = _TimeMasterEntry.action_text  # the Coordinate menu's entry that makes a dataset lead the time
+
+def lead(viewer):
+    """Have the data of ``viewer`` lead the time, as a person moving its slider of time does."""
+    coordinator(viewer._data).lead(viewer.state.reference_data)
 
 
 def leads(step=None):
@@ -241,9 +245,7 @@ def test_menu_entries_keep_the_pixel_tool(app, scans):
     select_point(raster_map, 3, 50)
     coord = coordinator(app.data_collection)
 
-    menu_action(raster_map, LEAD).trigger()
-    assert coord.masters == {describe.observation_key(scan): scan}
-    entries = ["Clear point", LEAD, "Set blink partner here", "Blink", "Blink"]
+    entries = ["Clear point", "Step on\tF", "Set blink partner here", "Blink", "Blink"]
     intervals = menu_action(raster_map, "Blink interval").menu().actions()
     for action in [*(menu_action(raster_map, text) for text in entries), *intervals]:
         action.trigger()
@@ -266,7 +268,7 @@ def test_the_menus_offer_what_can_act_on_the_data(bare_app, scans, irispy_test_f
     viewers = quicklook(bare_app, [raster, c_ii, sji], window=["Si IV 1403", "C II 1336"])
     # the Coordinate menu's time entries, then its Point and Blink submenus, which a panel has in its 'Tools', without
     # the curves and cuts at the point, which are in its 'Analyze'
-    time = ["Play or stop\tSpace", "Step back\tD", "Step on\tF", LEAD, "Go to UTC…"]
+    time = ["Play or stop\tSpace", "Step back\tD", "Step on\tF", "Go to UTC…"]
     linked, cuts = ["Clear point", "Link points across cubes"], ["Row at the point", "Column at the point"]
     plain = image(bare_app, flat, 1, 0)
     for viewer, tool_id, entries, point in (
@@ -278,7 +280,7 @@ def test_the_menus_offer_what_can_act_on_the_data(bare_app, scans, irispy_test_f
         submenus = [[action.text() for action in action.menu().actions()] for action in actions[-2:]]
         assert submenus == [point, ["Set blink partner here", "Blink", "Blink interval"]]
     assert [action.text() for action in tool_menu(viewers["map"], "solar:coordinate").actions()] == [*time, "Loop…"]
-    for tool_id in ("solar:time_master", "solar:point_curves", "solar:blink"):  # found by id, as a button
+    for tool_id in ("solar:go_to_utc", "solar:point_curves", "solar:blink"):  # found by id, as a button
         assert viewers["map"].toolbar.tools[tool_id].tool_id == tool_id
     point = ["Clear point", POINT_CURVES]
     blink = ["Set blink partner here"]  # and "Blink" once a partner is set
@@ -759,9 +761,9 @@ def test_the_time_sync_reads_plainly(bare_app, qtbot, irispy_test_files):
     for menu in ("solar:coordinate", "solar:view"):
         button = sji_viewer.toolbar.widgetForAction(sji_viewer.toolbar.actions[menu])
         texts += [text for action in menu_actions(button.menu()) for text in (action.text(), action.toolTip())]
-    assert LEAD in texts
+    assert "Go to UTC…" in texts
     assert not [text for text in texts if "master" in text.lower()]
-    menu_action(sji_viewer, LEAD).trigger()
+    lead(sji_viewer)
     window = point_window(bare_app)
     settle(qtbot, window)
     assert readout(sji_viewer).endswith(f" · {leads()}")
@@ -1100,6 +1102,31 @@ def test_quicklook_without_a_raster(bare_app, irispy_test_files):
     assert viewers.keys() == {"sji", "windows"}
     assert viewers["windows"] == []
     assert [viewer.state.reference_data for viewer in viewers["sji"]] == sjis
+
+
+def test_slit_jaw_images_alone_step_together_from_a_key_the_time_menu_or_a_slider(
+    bare_app, qtbot, monkeypatch, irispy_test_files
+):
+    # the slider's buttons moved both, the keys and the menu the panel's own alone, until a slider was used
+    first, second = slit_jaws(irispy_test_files)
+    times, coord = describe.times(first, None), coordinator(bare_app.data_collection)
+    type_in_dialog(monkeypatch, utc(times[1]))
+    for step in (
+        lambda viewer: press(viewer, Qt.Key_F),
+        lambda viewer: menu_action(viewer, "Step on\tF").trigger(),
+        lambda viewer: menu_action(viewer, "Go to UTC…").trigger(),
+        lambda viewer: viewer.options_widget().slice_helper._sliders[0].button_next.click(),
+    ):
+        viewers = quicklook(bare_app, [first, second])
+        assert coord._master(describe.observation_key(first)) is None
+        bare_app.current_tab.setActiveSubWindow(viewers["sji"][0].parent())
+        step(viewers["sji"][0])
+        qtbot.wait(20)
+        frames = [viewer.state.slices[0] for viewer in viewers["sji"]]
+        assert (coord._master(describe.observation_key(first)), frames) == (first, [1, nearest_frame(second, times[1])])
+        coord.masters.clear()
+        for viewer in viewers["sji"]:
+            viewer.close(warn=False)
 
 
 def test_quicklook_reports_a_spectrum_it_could_not_add(bare_app, monkeypatch, scans):
@@ -1946,7 +1973,7 @@ def test_an_aia_cutout_follows_the_time_master_and_can_be_it(bare_app, qtbot, ir
         viewers["spectrogram"].state.slices = (step, *viewers["spectrogram"].state.slices[1:])
         matched.append(check_follower(bare_app, qtbot, raster_time(raster, (step,)), aia, aia_viewer))
     assert matched == [True, True, False]
-    menu_action(aia_viewer, LEAD).trigger()
+    lead(aia_viewer)
     for frame in (40, 7):
         aia_viewer.state.slices = (frame, 0, 0)
         [exposure], _ = describe.nearest([aia[aia.id["Time"]][frame, 0, 0]], raster[raster.id["Time"]][:, 0, 0])
@@ -2136,7 +2163,7 @@ def test_a_slit_jaw_master_over_a_scanning_raster(bare_app, qtbot, scans):
     frames = np.array([times[0] - 60 * second, times[0] + 30 * second, times[-1] + 3 * second, times[-1] + 60 * second])
     viewers = quicklook(bare_app, [scan, slit_jaw(frames, scan)])
     [sji_viewer] = viewers["sji"]
-    menu_action(sji_viewer, LEAD).trigger()
+    lead(sji_viewer)
     step = scan.shape[0] // 2  # the point's
     gray = viewers["map"].toolbar.tools["solar:frame_time"]._gray
     # the offset at the timing step, NO MATCH only outside the steps' span and half a cadence
@@ -2154,7 +2181,7 @@ def test_every_viewer_of_the_time_master_moves_with_the_one_moved(bare_app, qtbo
     raster, sji = sit_and_stare(irispy_test_files)
     viewers = quicklook(bare_app, [raster, sji])
     [sji_viewer] = viewers["sji"]
-    menu_action(sji_viewer, LEAD).trigger()
+    lead(sji_viewer)
     other = bare_app.new_data_viewer(ImageViewer, data=sji)
     qtbot.waitUntil(lambda: leads() in readout(other))
     for moved, beside, frame in ((other, sji_viewer, 5), (sji_viewer, other, 40)):
@@ -2176,7 +2203,7 @@ def test_a_viewer_opened_on_the_time_master_shows_its_time(bare_app, qtbot, iris
     def followed(frame):
         return viewers["spectrogram"].state.slices[0] == expected_nearest(frames[frame], exposures)
 
-    menu_action(sji_viewer, LEAD).trigger()
+    lead(sji_viewer)
     slide(sji_viewer, 0, 40)
     qtbot.waitUntil(lambda: followed(40))
     other = bare_app.new_data_viewer(ImageViewer, data=sji)
@@ -2204,7 +2231,7 @@ def test_a_collapse_on_the_master_and_a_follower(bare_app, qtbot, irispy_test_fi
     viewers["spectrogram"].state.slices = (120, *viewers["spectrogram"].state.slices[1:])
     qtbot.wait(20)
     assert sji_viewer.state.slices[0] is collapse
-    menu_action(sji_viewer, LEAD).trigger()  # a collapsed master's time is at its center
+    lead(sji_viewer)  # a collapsed master's time is at its center
     [group] = bare_app.session.edit_subset_mode.edit_subset
     [exposure], _ = describe.nearest([sji[sji.id["Time"]][2, 0, 0]], raster[raster.id["Time"]][:, 0, 0])
     qtbot.waitUntil(lambda: group.subset_state.slices[0] == slice(exposure, exposure + 1))
@@ -2230,7 +2257,7 @@ def test_time_sync_on_a_negative_step_raster(bare_app, qtbot, tmp_path, irispy_d
         viewers["spectrogram"].state.slices = (step, *viewers["spectrogram"].state.slices[1:])
         check_follower(bare_app, qtbot, times[step], sji, sji_viewer)
     # the slit-jaw image as master: the scan's offset at its timing step, NO MATCH outside its span
-    menu_action(sji_viewer, LEAD).trigger()
+    lead(sji_viewer)
     step = scan.shape[0] - 1  # the point's, the scan's earliest
     for frame, matched in ((0, False), (1, True), (15, True), (len(frames) - 1, False)):
         sji_viewer.state.slices = (frame, 0, 0)
@@ -2248,7 +2275,7 @@ def test_time_sync_on_a_negative_step_raster(bare_app, qtbot, tmp_path, irispy_d
     [sji_viewer] = viewers["sji"]
     [group] = bare_app.session.edit_subset_mode.edit_subset
     step = stack.shape[1] // 2  # the point's
-    menu_action(sji_viewer, LEAD).trigger()
+    lead(sji_viewer)
     for frame in (0, 19, 20, 39):
         sji_viewer.state.slices = (frame, 0, 0)
         scan = expected_nearest(sji[sji.id["Time"]][frame, 0, 0], later[:, step, 0, 0])
@@ -2285,6 +2312,99 @@ def test_glue_draws_between_the_viewers_of_a_quicklook(bare_app, monkeypatch, ir
     viewers = [i for i, event in enumerate(events) if event == "viewer"]
     assert len(viewers) == 5
     assert all(i > 0 and events[i - 1] == "turn" for i in viewers)  # the event loop turned before each viewer
+
+
+def test_a_slit_jaw_image_leads_the_time_once_moved_by_hand_until_a_click_on_the_raster(
+    bare_app, qtbot, irispy_test_files
+):
+    raster, sji = sit_and_stare(irispy_test_files)
+    viewers = quicklook(bare_app, [raster, sji])
+    sji_viewer, raster_map, coord = viewers["sji"][0], viewers["map"], coordinator(bare_app.data_collection)
+    plain = image(bare_app, sji, 2, 1)  # and on an Image viewer outside the quicklook
+    sji_viewer.toolbar.active_tool = "image:point_selection"
+    exposures, _ = describe.nearest(describe.times(sji, None), describe.times(raster, None))  # of each frame
+
+    def leader():
+        qtbot.wait(20)
+        return coord._master(describe.observation_key(raster))
+
+    def controls(viewer):
+        return viewer.options_widget().slice_helper._sliders[0]
+
+    def drag(viewer, value):
+        slider = controls(viewer).value_slice_center
+        slider.setSliderDown(True)
+        slider.setSliderPosition(value)
+        slider.setSliderDown(False)
+
+    assert leader() is raster
+    slide(sji_viewer, 0, 3)  # as code, a session or a blink does
+    assert leader() is raster
+    for viewer in (sji_viewer, plain):
+        for name, move in (
+            ("next", lambda c: c.button_next.click()),
+            ("last", lambda c: c.button_last.click()),
+            ("drag", lambda c: drag(viewer, 7)),
+            ("page", lambda c: c.value_slice_center.triggerAction(QtWidgets.QSlider.SliderPageStepSub)),
+            ("wheel or arrow", lambda c: c.value_slice_center.triggerAction(QtWidgets.QSlider.SliderSingleStepAdd)),
+            ("typed", lambda c: QTest.keyClicks(c.text_slider_label, "1")),
+        ):
+            move(controls(viewer))
+            assert leader() is sji, name
+            frame = sji_viewer.state.slices[0]
+            assert (viewer.state.slices[0], coord.point.slices[0].start) == (frame, exposures[frame]), name
+            # a click on a slit-jaw image leaves it the lead, one on a raster panel takes it back
+            click(sji_viewer, *raster_point_on_sji(raster, sji, 30, 20))
+            assert leader() is sji
+            select_point(raster_map, 30, 20)
+            assert (leader(), coord.masters) == (raster, {})
+            assert coord.point.slices[0] == slice(30, 31)
+    # its play leads, D and F move it, and a click on the raster takes it there and stops it, or it took the time on
+    slider, exposure = controls(sji_viewer), controls(viewers["spectrogram"])
+    slider.button_forw.click()
+    slider._play_timer.start(1_000_000)  # its ticks come from the test
+    slider._play_timer.timeout.emit()
+    assert leader() is sji
+    before = sji_viewer.state.slices[0]
+    press(raster_map, Qt.Key_F)
+    assert (leader(), sji_viewer.state.slices[0]) == (sji, before + 1)
+    assert slider._play_timer.isActive()
+    select_point(raster_map, 40, 20)
+    assert (leader(), slider._play_timer.isActive()) == (raster, False)
+    [frame], _ = describe.nearest(describe.times(raster, None)[[40]], describe.times(sji, None))
+    assert (sji_viewer.state.slices[0], coord.point.slices[0].start) == (frame, 40)
+    # the raster's own slider of time, and the mouse followed over it, take the lead back too; its play gives way to a
+    # slit-jaw image stepped, the map's along wavelength plays on
+    exposure.button_next.click()
+    assert (leader(), coord.point.slices[0].start) == (raster, 41)
+    waves = raster_map.options_widget().slice_helper._sliders[2]
+    for played in (exposure, waves):
+        played.button_forw.click()
+        played._play_timer.start(1_000_000)
+    slider.button_next.click()
+    assert (leader(), exposure._play_timer.isActive(), waves._play_timer.isActive()) == (sji, False, True)
+    exposure.button_next.click()
+    assert leader() is raster
+    controls(sji_viewer).button_first.click()
+    assert leader() is sji
+    raster_map.toolbar.active_tool = "solar:follow_lock"
+    hover(qtbot, raster_map, 25, 10)
+    assert (leader(), coord.point.slices[0].start) == (raster, 25)
+
+
+def test_a_scan_s_quicklook_opens_at_its_own_time_after_a_slit_jaw_image_led(bare_app, qtbot, irispy_test_files):
+    # the image stepped in the first scan's tab led on, and the panels of the scan opened after it were gray
+    files = [str(path) for path in sorted(irispy_test_files) if "3860258481_raster" in path.name]
+    first, _, late = raster_data(files, ["Si IV 1403"])
+    times = np.arange(first["Time"].min(), late["Time"].max(), np.timedelta64(20, "s"))
+    sji = slit_jaw(times, first)
+    [panel] = quicklook(bare_app, [first, sji])["sji"]
+    panel.options_widget().slice_helper._sliders[0].button_next.click()
+    qtbot.waitUntil(lambda: leads() in readout(panel))
+    viewers = quicklook(bare_app, [late, sji])
+    qtbot.waitUntil(lambda: leads() not in readout(viewers["sji"][0]))
+    assert "NO MATCH" not in readout(viewers["map"])
+    assert late["Time"].min() <= times[viewers["sji"][0].state.slices[0]] <= late["Time"].max()
 
 
 def test_time_sync_without_a_raster_point(bare_app, qtbot, irispy_test_files):
@@ -2505,7 +2625,7 @@ def test_the_master_exposure_shows_on_a_datetime_scatter_plot(bare_app, qtbot, i
     assert group not in [getattr(layer.layer, "group", None) for layer in image.layers]
     image.close(warn=False)
     [sji_viewer] = viewers["sji"]
-    menu_action(sji_viewer, LEAD).trigger()  # and with a new master
+    lead(sji_viewer)  # and with a new master
     sji_viewer.state.slices = (3, 0, 0)
     qtbot.waitUntil(lambda: marks(bare_app, sji, 3))
     scatter.close(warn=False)  # a closed plot is left, a new one marked
@@ -2810,7 +2930,7 @@ def test_lines_on_the_spectrogram_and_the_wavelength_panel(bare_app, qtbot, monk
     qtbot.wait(20)
     assert lines(panel)["wavelength"] == ("x", [5])
     assert draws == {"wavelength": 1, "spectrum": 1}  # for their lines alone
-    menu_action(viewers["map"], LEAD).trigger()  # a time sync that moves nothing: no draw
+    lead(viewers["map"])  # a time sync that moves nothing: no draw
     qtbot.wait(20)
     assert draws == {"wavelength": 1, "spectrum": 1}
     # a Profile's collapse of the map's wavelengths, at its center
@@ -2823,13 +2943,13 @@ def test_lines_on_the_spectrogram_and_the_wavelength_panel(bare_app, qtbot, monk
     spectrogram.state.x_att = raster.pixel_component_ids[1]
     assert lines(spectrogram)["point"] == ("x", [10])
     # under a slit-jaw master the raster's exposure follows its frame, and both lines with it
-    menu_action(viewers["sji"][0], LEAD).trigger()
+    lead(viewers["sji"][0])
     slide(viewers["sji"][0], 0, 5)
     qtbot.wait(20)
     exposure = expected_nearest(sji[sji.id["Time"]][5, 0, 0], raster[raster.id["Time"]][:, 0, 0])
     assert lines(panel) == {"point": ("x", [exposure]), "wavelength": ("y", [5]), "time": ("x", [exposure])}
     # after Clear point only the time line, following the exposure slider of the raster master
-    menu_action(viewers["map"], LEAD).trigger()
+    lead(viewers["map"])
     menu_action(viewers["map"], "Clear point").trigger()
     slide(spectrogram, 0, 120)
     qtbot.wait(20)
@@ -2863,7 +2983,7 @@ def test_the_time_line_follows_a_slit_jaw_master(bare_app, qtbot, scans):
     assert lines(viewers["wavelength"])["time"] == ("y", [1])
     # a slit-jaw master moves nothing on a scanning raster: the line marks the step nearest its frame, hidden beyond
     # half a step's time
-    menu_action(sji_viewer, LEAD).trigger()
+    lead(sji_viewer)
     for frame in (10, 0, 23, 4):
         slide(sji_viewer, 0, frame)
         qtbot.wait(20)
@@ -3007,7 +3127,7 @@ def test_the_map_line_marks_the_step_at_the_master_time(bare_app, qtbot, irispy_
     assert drawn(viewers["map"], "step") is None  # off until chosen
     overlays_toggled(bare_app, qtbot, viewers, sji_viewer)
     assert drawn(viewers["map"], "step") == ("x", [1])  # the raster master's: the point's step
-    menu_action(sji_viewer, LEAD).trigger()
+    lead(sji_viewer)
     for frame in (1, 0, 2, 57):  # the step taken nearest the frame, hidden beyond half a step's time (NO MATCH)
         slide(sji_viewer, 0, frame)
         qtbot.wait(20)
@@ -3025,7 +3145,7 @@ def test_the_map_line_marks_the_step_at_the_master_time(bare_app, qtbot, irispy_
     [sji_viewer] = viewers["sji"]
     select_point(viewers["map"], 2, 30)
     overlays_toggled(bare_app, qtbot, viewers, viewers["map"])
-    menu_action(sji_viewer, LEAD).trigger()
+    lead(sji_viewer)
     shown_scans = set()
     for frame in (0, 1, 2, 3, 29, 30, 57):
         slide(sji_viewer, 0, frame)
@@ -3909,16 +4029,17 @@ def test_what_moves_on_a_scanning_raster(bare_app, qtbot, scans):
         "spectrogram": (5, None, None),
         "sji0": (frame(5), None, None),
     }
-    # a slit-jaw master moves nothing on a scanning raster, whose time is the point's step
-    assert event(lambda: menu_action(sji_viewer, LEAD).trigger()) == {}
+    # a slit-jaw master moves nothing on a scanning raster, whose time is the point's step, and a click there leads again
+    assert event(lambda: lead(sji_viewer)) == {}
     assert leads() in readout(sji_viewer)
     assert event(lambda: slide(sji_viewer, 0, 10)) == {"sji0": (10, None, None)}
     assert event(lambda: select_point(viewers["spectrogram"], 4, 60)) == {
         "point": (label, (5, 60, None)),
         "wavelength": (None, 60, None),
         "map": (None, None, 4),
+        "sji0": (frame(5), None, None),
     }
-    assert event(lambda: menu_action(viewers["map"], LEAD).trigger()) == {"sji0": (frame(5), None, None)}
+    assert leads(5) in readout(viewers["spectrogram"])
     # after Clear point the time stays at the last point's step, and nothing follows the sliders
     assert event(lambda: menu_action(viewers["map"], "Clear point").trigger()) == {"point": None}
     assert event(lambda: slide(viewers["spectrogram"], 0, 0)) == {"spectrogram": (0, None, None)}
@@ -4001,7 +4122,7 @@ def test_what_moves_on_a_stack(bare_app, qtbot, scans):
     # a slit-jaw master moves the point to the scan nearest its frame at the point's step; step and slit stay
     assert event(lambda: slide(sji_viewer, 0, 60)) == {"sji0": (60, None, None)}
     scan = scan_at(60, 6)
-    assert event(lambda: menu_action(sji_viewer, LEAD).trigger()) == {
+    assert event(lambda: lead(sji_viewer)) == {
         "point": (label, (scan, 6, 70, None)),
         "map": (scan, None, None, 14),
         "spectrogram": (scan, 6, None, None),
@@ -4014,12 +4135,12 @@ def test_what_moves_on_a_stack(bare_app, qtbot, scans):
         "spectrogram": (scan, 6, None, None),
         "sji0": (36, None, None),
     }
-    # the master rules: the map's scan slider moved by hand snaps back
+    # the master rules: the map's scan slider moved by code snaps back
     shown = []
     viewers["map"].state.add_callback("slices", lambda slices: shown.append(slices[0]))
     assert event(lambda: slide(viewers["map"], 0, 0)) == {}
     assert shown == [0, scan]
-    assert event(lambda: menu_action(viewers["map"], LEAD).trigger()) == {"sji0": (frame(scan, 6), None, None)}
+    assert event(lambda: lead(viewers["map"])) == {"sji0": (frame(scan, 6), None, None)}
     # after Clear point the raster's panels keep one scan, whose time at the last point's step the others follow
     assert event(lambda: menu_action(viewers["map"], "Clear point").trigger()) == {"point": None}
     assert event(lambda: slide(viewers["spectrogram"], 0, 0)) == {
@@ -4046,19 +4167,24 @@ def test_what_moves_on_a_stack(bare_app, qtbot, scans):
     assert event(lambda: select_point(sji_viewer, 2, 1)) == {"point": (sji.label, (None, 1, 2))}
 
 
-def test_a_click_on_another_scan_snaps_back_to_a_slit_jaw_master(bare_app, qtbot, scans):
+def test_a_click_on_another_scan_takes_the_lead_from_a_slit_jaw_master(bare_app, qtbot, scans):
     _, stack = scans
     scan_times = stack[stack.id["Time"]][:, expected_start(stack)[1], 0, 0]  # at the point's step
     frames = scan_times[0] + np.arange(40) * (scan_times[-1] - scan_times[0]) / 39
     viewers = quicklook(bare_app, [stack, slit_jaw(frames, stack)])
     [sji_viewer] = viewers["sji"]
-    menu_action(sji_viewer, LEAD).trigger()
+    lead(sji_viewer)
     slide(sji_viewer, 0, 20)
     scan = expected_nearest(frames[20], scan_times)
     qtbot.waitUntil(lambda: viewers["map"].state.slices[0] == scan)
-    # a λ–scan click (wavelength 2, scan 0) moves only the map's wavelength
+    # a λ–scan click (wavelength 2, scan 0) moves the map there, and the slit-jaw image to that scan's time
+    _, step, slit, _ = expected_start(stack)
+    assert scan != 0
     assert changes(bare_app, qtbot, viewers, lambda: select_point(viewers["wavelength"], 2, 0)) == {
-        "map": (scan, None, None, 2),
+        "point": (stack.label, (0, step, slit, None)),
+        "map": (0, None, None, 2),
+        "spectrogram": (0, step, None, None),
+        "sji0": (0, None, None),
     }
 
 
@@ -4130,7 +4256,7 @@ def test_what_moves_on_a_sit_and_stare(bare_app, qtbot, irispy_test_files):
     # SJI 1400 as time master: its frame already matches the exposure and SJI 2796's frame, so nothing moves
     assert expected_nearest(master_times[f1400[61]], times) == 61
     assert nearest_frame(sjis[1], master_times[f1400[61]]) == f2796[61]
-    assert event(lambda: menu_action(viewers["sji"][0], LEAD).trigger()) == {}
+    assert event(lambda: lead(viewers["sji"][0])) == {}
     assert leads() in readout(viewers["sji"][0])
     # its frame, moved or typed, moves the raster's exposure, the point and SJI 2796 to the nearest of each
     for move, frame in ((slide, 5), (type_index, 40)):
@@ -4142,23 +4268,24 @@ def test_what_moves_on_a_sit_and_stare(bare_app, qtbot, irispy_test_files):
             "sji1": (nearest_frame(sjis[1], master_times[frame]), None, None),
         }
         assert check_follower(bare_app, qtbot, master_times[frame], raster, viewers["spectrogram"])
-    # the master rules: the raster's own exposure slider, or a map or λ–time click on another exposure, snaps back
-    # to frame 40's exposure; a click's slit or wavelength still moves
+    # the master rules: the raster's own exposure slider moved by code snaps back to frame 40's exposure
     shown = []
     viewers["spectrogram"].state.add_callback("slices", lambda slices: shown.append(slices[0]))
     assert event(lambda: slide(viewers["spectrogram"], 0, 100)) == {}
     assert shown == [100, exposure]
+    # until a click on the raster, which leads again
     assert event(lambda: select_point(viewers["map"], 150, 33)) == {
-        "point": (label, (exposure, 33, None)),
+        "point": (label, (150, 33, None)),
+        "spectrogram": (150, None, None),
         "wavelength": (None, 33, None),
+        "sji0": (f1400[150], None, None),
+        "sji1": (f2796[150], None, None),
     }
+    assert leads(150) in readout(viewers["spectrogram"])
     assert event(lambda: select_point(viewers["wavelength"], 7, 150)) == {"map": (None, None, 7)}
-    # SJI 2796 moved by hand keeps its frame until the next sync, here the map taking the time master back, which
-    # leaves SJI 1400 on frame 40
+    # SJI 2796 moved by code keeps its frame until the next sync
     assert event(lambda: slide(viewers["sji"][1], 0, 0)) == {"sji1": (0, None, None)}
-    assert f1400[exposure] == 40
-    assert event(lambda: menu_action(viewers["map"], LEAD).trigger()) == {"sji1": (f2796[exposure], None, None)}
-    assert leads(exposure) in readout(viewers["spectrogram"])
+    assert event(lambda: lead(viewers["map"])) == {"sji1": (f2796[150], None, None)}
 
     # after Clear point the exposure slider still drives the time, and nothing else follows
     assert event(lambda: menu_action(viewers["map"], "Clear point").trigger()) == {"point": None}
@@ -4210,7 +4337,7 @@ def test_closing_the_slit_jaw_master_makes_the_raster_master_again(bare_app, qtb
     def event(action):
         return changes(bare_app, qtbot, viewers, action)
 
-    menu_action(viewers["sji"][0], LEAD).trigger()
+    lead(viewers["sji"][0])
     exposure = expected_nearest(master_times[40], times)
     assert event(lambda: slide(viewers["sji"][0], 0, 40)) == {
         "sji0": (40, None, None),
@@ -4337,7 +4464,7 @@ def test_what_moves_on_go_to_utc(bare_app, qtbot, monkeypatch, irispy_test_files
     assert len(shown) == 3
 
     # SJI 1400 as time master goes to the frame nearest the typed time, here the later one, and the raster follows
-    menu_action(sji_viewer, LEAD).trigger()
+    lead(sji_viewer)
     qtbot.wait(20)
     exposure = nearest_frame(raster, frames[30])
     assert exposure is not None
@@ -4480,7 +4607,7 @@ def test_a_loop_plays_only_its_frames(bare_app, qtbot, monkeypatch, irispy_test_
     raster, sji = sit_and_stare(irispy_test_files)
     viewers = quicklook(bare_app, [raster, sji])
     [sji_viewer] = viewers["sji"]
-    menu_action(sji_viewer, LEAD).trigger()
+    lead(sji_viewer)
     sji_viewer.state.slices = (0, 0, 0)
     opened = type_in_dialog(monkeypatch, "20 25")
     menu_action(sji_viewer, "Loop…").trigger()
@@ -4513,7 +4640,7 @@ def test_a_loop_plays_every_nth_frame_round_or_back_and_forth(bare_app, qtbot, m
     raster, sji = sit_and_stare(irispy_test_files)
     viewers = quicklook(bare_app, [raster, sji])
     [sji_viewer] = viewers["sji"]
-    menu_action(sji_viewer, LEAD).trigger()
+    lead(sji_viewer)
     sji_viewer.state.slices = (30, 0, 0)
     # every 3rd of the 5 frames either side of frame 30: on from 30, then round from 25
     type_in_dialog(monkeypatch, "±5", every=3)
@@ -4545,7 +4672,7 @@ def test_closing_the_master_stops_its_playback(bare_app, qtbot, monkeypatch, iri
     raster, sji = sit_and_stare(irispy_test_files)
     viewers = quicklook(bare_app, [raster, sji])
     [sji_viewer] = viewers["sji"]
-    menu_action(sji_viewer, LEAD).trigger()
+    lead(sji_viewer)
     slider = sji_viewer.options_widget().slice_helper._sliders[0]
     shown = []
     sji_viewer.state.add_callback("slices", lambda slices: shown.append(slices[0]))
@@ -4572,7 +4699,7 @@ def test_frames_and_movies_save_what_save_plot_saves(bare_app, qtbot, monkeypatc
     raster, sji = sit_and_stare(irispy_test_files)
     viewers = quicklook(bare_app, [raster, sji])
     [sji_viewer] = viewers["sji"]
-    menu_action(sji_viewer, LEAD).trigger()
+    lead(sji_viewer)
     sji_viewer.state.slices = (20, 0, 0)
     sji_viewer.toolbar.actions["solar:per_frame_limits"].trigger()
     [layer] = [layer for layer in sji_viewer.state.layers if layer.layer is sji]
@@ -4686,7 +4813,7 @@ def test_frames_and_movies_save_while_glue_runs(bare_app, qtbot, monkeypatch, tm
     raster, sji = sit_and_stare(irispy_test_files)
     viewers = quicklook(bare_app, [raster, sji])
     [viewer] = viewers["sji"]
-    menu_action(viewer, LEAD).trigger()
+    lead(viewer)
     state = viewer.state
     state.slices = (20, 0, 0)
     QtWidgets.QApplication.processEvents()  # the time sync of frame 20
@@ -4804,7 +4931,7 @@ def test_what_the_keys_move_on_a_sit_and_stare(bare_app, qtbot, irispy_test_file
     assert key(viewers["wavelength"], Qt.Key_A) == {"map": (None, None, waves - 1)}
     assert key(viewers["wavelength"], Qt.Key_S) == {"map": (None, None, 0)}
     # under a slit-jaw master F and D move its frame, round from either end, and the raster follows
-    menu_action(sji_viewer, LEAD).trigger()
+    lead(sji_viewer)
     qtbot.wait(20)
     for pressed, frame in ((Qt.Key_F, 0), (Qt.Key_D, sji.shape[0] - 1)):
         exposure = expected_nearest(frames[frame], times)
@@ -4883,7 +5010,7 @@ def test_space_plays_the_time_master_round_its_loop(bare_app, qtbot, monkeypatch
     shown = space(viewers["map"], viewers["spectrogram"], 6)
     assert shown == [150 + i % 4 for i in range(len(shown))]
     # under a slit-jaw master, its frames, pressed on the spectrum panel; the raster follows
-    menu_action(sji_viewer, LEAD).trigger()
+    lead(sji_viewer)
     qtbot.wait(20)
     frame = sji_viewer.state.slices[0]
     shown = space(viewers["spectrum"], sji_viewer, 3)
@@ -4904,10 +5031,79 @@ def test_space_plays_the_time_master_round_its_loop(bare_app, qtbot, monkeypatch
     assert shown == [1 + i % 2 for i in range(len(shown))]
 
 
-def test_backspace_closes_a_quicklook_raster_panel(bare_app, irispy_test_files):
+def test_a_click_on_the_spectrum_sets_the_maps_wavelength(bare_app, qtbot, irispy_test_files):
     viewers = quicklook(bare_app, list(sit_and_stare(irispy_test_files)))
-    press(viewers["wavelength"], Qt.Key_Backspace)  # glue-qt's own, which asks first outside tests
-    assert [viewers[role]._closed for role in RASTER_PANELS] == [False, False, True]
+    spectrum, raster = viewers["spectrum"], viewers["map"].state.reference_data
+    values, y = wavelengths(raster), np.mean(spectrum.axes.get_ylim())
+
+    def press_at(index, button=1):
+        def action():
+            mouse(spectrum, "button_press_event", values[index] + 0.3 * (values[1] - values[0]), y, button=button)
+
+        return changes(bare_app, qtbot, viewers, action)
+
+    assert press_at(8) == {"map": (None, None, 8)}
+    spectrum.state.x_display_unit = "nm"
+    values = values / 10
+    assert press_at(11) == {"map": (None, None, 11)}
+    # not with another button, nor while a tool or glue-qt's Options, which select and fit a range, take the click
+    assert press_at(20, button=3) == {}
+    spectrum.toolbar.active_tool = "select:xrange"
+    assert press_at(20) == {}
+    spectrum.toolbar.active_tool = None
+    assert press_at(9) == {"map": (None, None, 9)}
+    spectrum.toolbar.tools["profile-analysis"]._profile_tools.ui.tabs.setCurrentIndex(1)
+    bare_app.show()
+    spectrum.toolbar.actions["profile-analysis"].trigger()
+    assert press_at(20) == {}
+    spectrum.toolbar.actions["profile-analysis"].trigger()
+    assert press_at(20) == {"map": (None, None, 20)}
+    # and nothing where x is not wavelength
+    spectrum.state.x_att = raster.pixel_component_ids[0]
+    assert changes(bare_app, qtbot, viewers, lambda: mouse(spectrum, "button_press_event", 30, y)) == {}
+
+
+def test_closing_a_quicklook_panel_unticks_it_unasked_and_a_tick_brings_it_back(
+    bare_app, qtbot, monkeypatch, irispy_test_files
+):
+    asked, ok = [], QtWidgets.QMessageBox.Ok
+    monkeypatch.delenv("GLUE_TESTING")  # glue-qt asks nothing while testing
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning", lambda _parent, title, *_, **__: asked.append(title) or ok)
+    viewers = quicklook(bare_app, list(sit_and_stare(irispy_test_files)))
+    panels = panels_list(bare_app)
+    # by its close box, an Image panel's and the spectrum's, and by glue-qt's Backspace
+    for role, close in (
+        ("spectrogram", lambda viewer: viewer.parent().close()),
+        ("spectrum", lambda viewer: viewer.parent().close()),
+        ("wavelength", lambda viewer: press(viewer, Qt.Key_Backspace)),
+    ):
+        viewer, label = viewers[role], viewers[role].state.title
+        close(viewer)
+        qtbot.waitUntil(viewer.parent().isHidden)
+        assert (viewer._closed, dict(entries(panels))[label]) == (False, False)
+        tick(panels, label)
+        qtbot.waitUntil(lambda: not viewer.parent().isHidden())
+    assert asked == []
+    # one that plays stops, as it would go on leading the time out of sight, and one that blinks
+    [playing], blinking = viewers["sji"], viewers["map"]
+    slider, blink = playing.options_widget().slice_helper._sliders[0], blinking.toolbar.tools["solar:coordinate"]._blink
+    slider.button_forw.click()
+    menu_action(blinking, "Set blink partner here").trigger()
+    slide(blinking, 2, blinking.state.slices[2] + 3)
+    menu_action(blinking, "Blink").trigger()
+    assert (slider._play_timer.isActive(), blink.isActive()) == (True, True)
+    for viewer in (playing, blinking):
+        viewer.parent().close()
+        qtbot.waitUntil(viewer.parent().isHidden)
+    assert (slider._play_timer.isActive(), blink.isActive()) == (False, False)
+    # any other viewer is still asked about, as a panel is with the list closed, where no tick would bring it back
+    menu_action(viewers["map"], "Row at the point").trigger()
+    row = bare_app.viewers[-1][-1]
+    row.parent().close()
+    with qtbot.waitSignal(panels.destroyed):
+        panels.parent().close()
+    press(viewers["wavelength"], Qt.Key_Backspace)
+    assert (asked, row._closed, viewers["wavelength"]._closed) == (["Confirm Close"] * 2, True, True)
     assert viewers["wavelength"] not in coordinator(bare_app.data_collection)._viewers
 
 
@@ -4959,7 +5155,7 @@ def test_a_frame_clicked_gives_no_slit_s_time_while_another_image_leads(bare_app
     _, sji = sit_and_stare(irispy_test_files)
     late = slit_jaw(describe.times(sji, None) + np.timedelta64(10, "h"), sji, label="SJI_2796")
     sji_viewer, leading = quicklook(bare_app, [raster, sji, late])["sji"]
-    coordinator(bare_app.data_collection).set_master(late)
+    lead(leading)
     (x, y), _ = clicked(sji_viewer, raster, 30, 25)
     select_point(sji_viewer, x, y)
     qtbot.wait(20)
@@ -5067,7 +5263,7 @@ def test_what_moves_on_a_negative_step_raster(bare_app, qtbot, irispy_data):
     }
     assert event(lambda: slide(viewers["map"], 2, 130)) == {"map": (None, None, 130)}
     # a slit-jaw master moves nothing on a single scan, whose time is the point's step, even to another step's frame
-    assert event(lambda: menu_action(sji_viewer, LEAD).trigger()) == {}
+    assert event(lambda: lead(sji_viewer)) == {}
     assert leads() in readout(sji_viewer)
     assert event(lambda: slide(sji_viewer, 0, frame(2))) == {"sji0": (frame(2), None, None)}
     # and a step moved by hand moves the point, not the master's time
@@ -5213,7 +5409,7 @@ def test_what_a_slit_jaw_click_moves_on_a_sit_and_stare(bare_app, qtbot, irispy_
     }
     # under a slit-jaw time master, a click on another moves the point's slit row, while the master rules: the
     # exposure snaps back to the master's, and the image clicked follows the master too
-    assert event(lambda: menu_action(viewers["sji"][1], LEAD).trigger()) == {}
+    assert event(lambda: lead(viewers["sji"][1])) == {}
     assert event(lambda: slide(viewers["sji"][0], 0, 40)) == {"sji0": (40, None, None)}
     assert event(lambda: select_point(viewers["sji"][0], x, y)) == {
         "point": (label, (exposure, 30, None)),
@@ -5434,7 +5630,7 @@ def test_redo_of_a_slit_jaw_click_puts_back_its_raster_pixel(bare_app, qtbot, ir
     qtbot.wait(20)
     assert sliders(bare_app, viewers)["point"] == before
     # under a slit-jaw time master the master rules: Redo puts back the click's slit row, and the frame stays
-    menu_action(sji_viewer, LEAD).trigger()
+    lead(sji_viewer)
     press(sji_viewer, Qt.Key_F)
     qtbot.wait(20)
     frame = sji_viewer.state.slices[0]
@@ -6191,6 +6387,111 @@ def test_slit_jaw_panels_stay_square_without_a_spectrum(bare_app, qtbot, irispy_
         assert canvas.width() == pytest.approx(canvas.height(), abs=2)
 
 
+def test_results_open_in_rows_of_their_own_below_the_panels(bare_app, qtbot, irispy_test_files):
+    # each opened over the panels, a line map over the spectrum
+    raster, sji = sit_and_stare(irispy_test_files)
+    bare_app.resize(1440, 900)
+    bare_app.show()
+    viewers = quicklook(bare_app, [raster, sji])
+    settle(qtbot, point_window(bare_app))
+    raster_map, tab, collection = viewers["map"], bare_app.tab(), bare_app.data_collection
+    panels = [viewer.parent() for viewer in glue_solar.quicklook._viewers(viewers)]
+    bar = tab.verticalScrollBar()
+
+    def opened(action):
+        """The windows of the results ``action`` opens, laid out below the panels, apart, and the last scrolled to."""
+        before = list(bare_app.viewers[-1])
+        action()
+        made = [viewer.parent() for viewer in bare_app.viewers[-1] if viewer not in before]
+        shown = [sub for sub in tab.subWindowList() if not sub.isHidden()]
+        assert not any(a.geometry().intersects(b.geometry()) for a, b in itertools.combinations(shown, 2))
+        assert min(sub.y() for sub in made) > max(sub.y() for sub in panels)
+        assert 0 <= made[-1].y() < made[-1].geometry().bottom() <= tab.viewport().height()
+        return made
+
+    [row] = opened(menu_action(raster_map, "Row at the point").trigger)
+    [curves] = opened(menu_action(raster_map, "Light curves at the point").trigger)
+    collection.append(moments := line_moments(raster, 1402.77))
+    maps = opened(lambda: analysis.view(collection, moments))
+    assert [sub.y() for sub in (row, *maps)] == [row.y()] * 3  # intensity and velocity beside the row
+    # the curves below them, whose legend and times ran over them in a third of the width
+    assert (curves.x(), curves.y() - row.y(), curves.width()) == (0, row.height(), sum(sub.width() for sub in (row, *maps)))
+    assert not any(sub.widget().state.show_axes for sub in maps)  # as the panels' are hidden
+    [north] = opened(lambda: north_up_iris(sji, collection))
+    assert (north.x() > 0, north.y()) == (True, row.y())
+    # a path's diagram, whose axes are read, and its table of slopes
+    raster_map.toolbar.active_tool = "solar:path"
+    [diagram] = opened(lambda: raster_map.toolbar.tools["solar:path"]._extract([5, 60], [10, 30]))
+    assert diagram.widget().state.show_axes
+    assert diagram.windowTitle() == diagram.widget().state.reference_data.label  # not "2D Image", as every diagram
+    assert (diagram.x(), diagram.y() - row.y()) == (0, row.height())  # the fifth
+    # a tab scrolled down to its results is not shifted as a panel turned off lays it out again
+    at = bar.value()
+    assert at > 0
+    tick(panels_list(bare_app), "SJI 1400", on=False)
+    qtbot.waitUntil(lambda: not panels_list(bare_app)._timer.isActive())
+    assert (bar.minimum(), raster_map.parent().y()) == (0, -bar.value())
+    # the two maps of an analysis stay beside each other where the row has room for one
+    [again], [column] = [opened(menu_action(raster_map, f"{cut} at the point").trigger) for cut in ("Row", "Column")]
+    collection.append(others := line_moments(raster, 1402.77))
+    intensity, velocity = opened(lambda: analysis.view(collection, others))
+    assert (intensity.x(), velocity.x(), velocity.y()) == (0, intensity.width(), intensity.y())
+    assert intensity.y() > column.y() == diagram.y()
+    for sub in (again, column, intensity, velocity):
+        sub.widget().close(warn=False)
+    # one closed leaves its place to the next
+    x = maps[0].x()
+    row.widget().close(warn=False)
+    qtbot.waitUntil(lambda: maps[0].x() != x)
+    assert (maps[0].x(), maps[0].y()) == (0, maps[1].y())
+    # nothing is laid out while a panel's frames are saved, grayed meanwhile, as a resize would end the save
+    raster_map.parent().setEnabled(False)
+    maps[0].widget().close(warn=False)
+    qtbot.wait(20)
+    assert maps[1].x() > 0
+    raster_map.parent().setEnabled(True)
+    qtbot.waitUntil(lambda: maps[1].x() == 0)
+    # a tab without a quicklook keeps them where glue puts them
+    bare_app.new_tab()
+    analysis.view(collection, moments)
+    assert not glue_solar.quicklook._results(bare_app.current_tab)
+
+
+def test_a_result_moved_to_another_tab_closes_after_its_first_tab(bare_app, qtbot, irispy_test_files):
+    # its close then stopped at the tab deleted, and each result closed left a timer in its tab
+    raster, sji = sit_and_stare(irispy_test_files)
+    viewers, tab, collection = quicklook(bare_app, [raster, sji]), bare_app.current_tab, bare_app.data_collection
+    collection.append(moments := line_moments(raster, 1402.77))
+
+    def timers():
+        return len(tab.findChildren(QTimer, options=Qt.FindDirectChildrenOnly))
+
+    before = timers()
+    for _ in range(3):
+        analysis.view(collection, moments).close(warn=False)
+    qtbot.waitUntil(lambda: timers() == before)
+    moved = analysis.view(collection, moments)
+    bare_app.new_tab()
+    bare_app.move_viewer_to_tab(moved, bare_app.tab_count - 1)
+    with qtbot.waitSignal(tab.destroyed):
+        bare_app.close_tab(bare_app.tab_widget.indexOf(tab), warn=False)
+    assert viewers["map"]._closed
+    moved.close(warn=False)
+    assert moved._closed
+
+
+def test_a_stacks_line_maps_open_at_the_scan_shown(bare_app, scans):
+    # at the first, a click on them took the quicklook back to it
+    _, stack = scans
+    viewers = quicklook(bare_app, [stack])
+    viewers["map"].state.slices = (2, *viewers["map"].state.slices[1:])
+    before = list(bare_app.viewers[-1])
+    bare_app.data_collection.append(moments := line_moments(stack, 1334.53))
+    analysis.view(bare_app.data_collection, moments)
+    maps = [viewer for viewer in bare_app.viewers[-1] if viewer not in before]
+    assert [viewer.state.slices for viewer in maps] == [(2, 0, 0)] * 2
+
+
 def test_other_windows_open_once_ticked_below_rows_that_keep_the_strip_in_sight(bare_app, qtbot, irispy_test_files):
     c2, si4, mg = windows_of(irispy_test_files, "sit-and-stare")
     sji = image_data(find_irispy_test_file(irispy_test_files, SNS.format("SJI_1400_t000")))
@@ -6422,7 +6723,7 @@ def test_time_moves_a_point_on_another_window(bare_app, qtbot, monkeypatch, iris
     viewers = with_windows(qtbot, quicklook(bare_app, [c2, mg], window=THREE[::2]))
     c2_panel = viewers["windows"][0]["wavelength"]
     if chosen:
-        menu_action(viewers["map"], LEAD).trigger()
+        lead(viewers["map"])
     select_point(c2_panel, 3, 50)
     qtbot.wait(20)
     slit = sliders(bare_app, viewers)["point"][1][1]
@@ -6484,8 +6785,9 @@ def test_a_switch_gives_the_quicklook_opened_with_that_window_first(
     qtbot.wait(20)
     assert viewer_rows(bare_app) == [row, *viewer_rows(first)]
     assert sliders(bare_app, switched) == sliders(first, expected)
-    # one Point window, laid out as there, and only the new panels' lines
-    assert point_window(bare_app).parent().geometry() == point_window(first).parent().geometry()
+    # one Point window, laid out as there but for the Row above it, and only the new panels' lines
+    below = point_window(first).parent().geometry().translated(0, switched["map"].viewer_size[1])
+    assert point_window(bare_app).parent().geometry() == below
     lines = glue_solar.quicklook._SpectralLines
     assert len(bare_app.tab().findChildren(lines)) == len(first.tab().findChildren(lines))
     if lambda_t is not None:
@@ -6510,8 +6812,8 @@ def test_a_switch_keeps_the_point_the_time_master_and_the_colors(bare_app, qtbot
     bare_app.show()  # the Point window's size
     viewers = with_windows(qtbot, quicklook(bare_app, [c2, si4, mg, image_data(path)], window=THREE))
     [sji_viewer] = viewers["sji"]
-    menu_action(sji_viewer, LEAD).trigger()
     select_point(viewers["map"], 50, 20)
+    lead(sji_viewer)
     sji_viewer.state.slices = (2, 0, 0)
     layer = sji_viewer.state.layers[0]
     layer.stretch, layer.percentile = "linear", 95
@@ -6797,13 +7099,13 @@ def test_panels_turned_off_do_nothing_and_come_back_as_they_were(bare_app, qtbot
     # and follow the point again
     assert event(lambda: select_point(viewers["map"], 60, 12))["point"] == (mg.label, (60, 12, None))
     np.testing.assert_array_equal(line.get_ydata(), cube(c2)[60, 12])
-    # a panel closed by hand leaves the list, its window's entry with the last of its panels
-    viewers["windows"][1]["spectrum"].parent().close()
-    assert viewers["windows"][1]["spectrum"]._closed  # as glue-qt's close() marks it, which the lines and layout read
+    # a panel closed, as glue closes one whose data are removed, leaves the list, its window's entry with the last of
+    # its panels
+    viewers["windows"][1]["spectrum"].close(warn=False)
     tick(panels, "Mg II k 2796 spectrogram", on=False)
     qtbot.wait(20)
     assert entries(panels)[-1] == ("Si IV 1403", True, [("Si IV 1403 λ–time", True)])
-    viewers["windows"][1]["wavelength"].parent().close()
+    viewers["windows"][1]["wavelength"].close(warn=False)
     qtbot.wait(20)
     assert [entry[0] for entry in entries(panels)][-2:] == ["SJI 1400", "C II 1336"]
     # a switch of the main window shows every panel again
@@ -6903,7 +7205,7 @@ def test_the_time_master_turned_off_hands_the_time_back_once_on(bare_app, qtbot,
     raster, sji = sit_and_stare(irispy_test_files)
     viewers = quicklook(bare_app, [raster, sji])
     [sji_viewer] = viewers["sji"]
-    menu_action(sji_viewer, LEAD).trigger()
+    lead(sji_viewer)
     slide(sji_viewer, 0, 5)
     qtbot.wait(20)
     panels = panels_list(bare_app)
@@ -7427,7 +7729,7 @@ def test_blink_in_time(bare_app, qtbot, irispy_test_files):
     raster, sji = sit_and_stare(irispy_test_files)
     viewers = quicklook(bare_app, [raster, sji])
     [sji_viewer] = viewers["sji"]
-    menu_action(sji_viewer, LEAD).trigger()
+    lead(sji_viewer)
     sji_viewer.state.slices = (10, 0, 0)
     menu_action(sji_viewer, "Set blink partner here").trigger()
     sji_viewer.state.slices = (40, 0, 0)

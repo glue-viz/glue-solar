@@ -17,14 +17,13 @@ from qtpy.QtGui import QCloseEvent
 
 import glue_solar
 from glue_solar.conftest import find_irispy_test_file
-from glue_solar.quicklook import coordinator, quicklook
+from glue_solar.quicklook import Coordinator, coordinator, quicklook
 from glue_solar.sources.loaders.iris import image_data
 from glue_solar.tests.helpers import resized
 from glue_solar.tests.test_lazy import SJI
 from glue_solar.tests.test_quicklook import (
-    LEAD,
     bare_app_for,
-    menu_action,
+    lead,
     refusals,
     saved,
     sit_and_stare,
@@ -130,28 +129,29 @@ def test_a_png_has_the_movies_pixels_and_a_rasters_times_on_two_lines(qtbot, mon
         assert png.size == plot.size != figure.canvas.get_width_height(physical=True)
 
 
-def test_a_panel_led_in_time_says_so_and_saves_no_frame_under_anothers_index(
+def test_a_panel_leads_the_time_as_its_frames_are_saved_none_under_anothers_index(
     qtbot, monkeypatch, tmp_path, irispy_test_files
 ):
     raster, sji = sit_and_stare(irispy_test_files)
     viewers = quicklook(bare_app_for(qtbot, monkeypatch), [raster, sji])
     viewer, shown = viewers["spectrogram"], refusals(monkeypatch)
-    menu_action(viewers["sji"][0], LEAD).trigger()
-    save(monkeypatch, viewer, tmp_path / "raster.png")  # the time sync puts it back to the slit-jaw image's exposure
-    qtbot.waitUntil(saved)
-    [text] = shown
-    assert f"The viewer went back from 1 to 0: {sji.label} leads the time. Choose '{LEAD}'" in text
-    assert [path.name for path in tmp_path.glob("raster_*.png")] == ["raster_0000.png"]
+    lead(viewers["sji"][0])
     # a name about as long as a system takes, but for Windows, which limits its folder's with it
     movie = tmp_path / f"{'raster' * (1 if os.name == 'nt' else 40)}.gif"
     movie.write_bytes(b"saved before")
     movie.chmod(0o600)
     mode = movie.stat().st_mode
-    for refused, typed in enumerate(("5 7", "0 4"), 2):  # put back at the first frame, and at the second
-        save(monkeypatch, viewer, movie, typed)
+    with monkeypatch.context() as patch:
+        patch.setattr(Coordinator, "lead", lambda *args: None)  # the time sync puts it back to the image's exposure
+        save(monkeypatch, viewer, tmp_path / "raster.png")
         qtbot.waitUntil(saved)
-        assert (len(shown), list(tmp_path.glob("*.gif")), movie.read_bytes()) == (refused, [movie], b"saved before")
-    menu_action(viewer, LEAD).trigger()
+        [text] = shown
+        assert "The viewer went back from 1 to 0, where another dataset of its observation puts it." in text
+        assert [path.name for path in tmp_path.glob("raster_*.png")] == ["raster_0000.png"]
+        for refused, typed in enumerate(("5 7", "0 4"), 2):  # put back at the first frame, and at the second
+            save(monkeypatch, viewer, movie, typed)
+            qtbot.waitUntil(saved)
+            assert (len(shown), list(tmp_path.glob("*.gif")), movie.read_bytes()) == (refused, [movie], b"saved before")
     save(monkeypatch, viewer, tmp_path / "raster.png")
     qtbot.waitUntil(saved)
     save(monkeypatch, viewer, movie)
@@ -174,6 +174,7 @@ def test_a_panel_led_in_time_saves_its_frames_without_the_no_match_veil(qtbot, m
     assert viewer.state.slices[0] == 0  # its match, to which a time sync would put it back
     viewer.state.slices = (3, 0, 0)  # the first frame saved
     assert gray.get_visible()
+    monkeypatch.setattr(Coordinator, "lead", lambda *args: None)  # as of a slider that is not of time
     save(monkeypatch, viewer, tmp_path / "sji.png", "3 7")
     qtbot.waitUntil(saved)
     assert grayed == [False] * 5

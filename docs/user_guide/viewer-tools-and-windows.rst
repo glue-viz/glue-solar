@@ -71,9 +71,6 @@ in "Time", and those at the point in "Analyze".
    * - Coordinate → "Play or stop", "Step back", "Step on"
      - Play or step the time, as the keys do (see `Windows and keys`_).
      - Space, D, F
-   * - Coordinate → "Lead the time"
-     - Make this dataset's time the one the others follow.
-     -
    * - Coordinate → "Go to UTC…"
      - Move the dataset that leads the time to its frame nearest a typed time, with or without its date.
      -
@@ -197,9 +194,10 @@ closes its diagrams.
 Windows and keys
 ----------------
 
-Backspace closes the active Image, Scatter or Histogram viewer after asking. In the data collection,
-Backspace deletes the selected datasets and subsets at once, without undo. There, Ctrl+I (Cmd+I on
-macOS) shows the selected dataset's FITS header (see :ref:`glue_solar_users_guide_iris_fits_header`).
+Backspace closes the active Image, Scatter or Histogram viewer after asking; a quicklook's panel it
+unticks in the Panels list, as the panel's close box does. In the data collection, Backspace deletes
+the selected datasets and subsets at once, without undo. There, Ctrl+I (Cmd+I on macOS) shows the
+selected dataset's FITS header (see :ref:`glue_solar_users_guide_iris_fits_header`).
 
 D, F, A, S and Space act on the viewer last clicked, unless you are typing in a box or the data
 collection has the keyboard; the tooltips of the sliders' buttons name them. The others act in the

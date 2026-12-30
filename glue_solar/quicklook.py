@@ -6,7 +6,7 @@ CRISP or CHROMIS cube; and the DKIST quicklook, of a spectrograph's dataset and 
 import sys
 from contextlib import contextmanager, suppress
 from functools import partial
-from itertools import count, pairwise
+from itertools import count, groupby, pairwise
 from typing import NamedTuple
 
 import numpy as np
@@ -62,6 +62,7 @@ import astropy.units as u
 
 from glue_solar import describe
 from glue_solar.describe import nearest, observation_key, sji_to_raster
+from glue_solar.glue_patches import stop_playing
 from glue_solar.sources.dkist import (
     DKISTData,
     _context_imager,
@@ -394,6 +395,22 @@ class Coordinator(HubListener):
             self.masters[key] = data
             self._timer.start()
 
+    def lead(self, data):
+        """
+        Have ``data`` lead the time of its observation, as its slider of time is moved by hand: chosen only where it is
+        not the time master by itself, so that the point's raster, or the cube of another tab shown, can be it again.
+        Another that led stops playing, or it would play on, put back at each step.
+        """
+        key = observation_key(data)
+        led = self._master(key)
+        self.masters.pop(key, None)
+        if not describe.same_file(data, self._master(key)):
+            self.set_master(data)
+        if not describe.same_file(self._master(key), led):
+            for viewer in [viewer for viewer in self._viewers if viewer.state.reference_data is led]:
+                stop_playing(viewer, describe.time_axis(led) or 0)
+        self._timer.start()
+
     def toggle_overlays(self, key, shown="overlays"):
         """
         Show or hide the raster overlays of observation ``key`` (`footprint_on`, `step_on`), or with ``shown``
@@ -531,6 +548,8 @@ class Coordinator(HubListener):
             return
         if self._drag is False:
             self._drag = True  # the press: until the release, a drag
+            if not describe.is_context_image(state.reference_data):
+                self.lead(state.reference_data)  # the raster clicked again, after a slit-jaw image stepped
         # a click, or a point set by code: move the panels before glue draws the point, so each draws once
         self._timer.stop()
         try:
@@ -2002,7 +2021,10 @@ def quicklook(app, datasets, window=None, main=None):
             f"SST {_sst_line(cubes[0])}" if describe.role(cubes[0]) == "sst" else cubes[0].label.replace("&", "and")
         )
     app.tab_names = names
-    return _fill(app, app.current_tab, datasets if shown else cubes, window, main)
+    viewers = _fill(app, app.current_tab, datasets if shown else cubes, window, main)
+    if rasters and key in coordinator(collection).masters:  # a slit-jaw image stepped in another tab grayed this scan
+        coordinator(collection).lead(viewers["map"].state.reference_data)
+    return viewers
 
 
 def _iris_table(app, datasets, window, main):
@@ -2136,9 +2158,7 @@ def _fill(app, tab, datasets, window=None, main=None, group=None, shown=()):
         viewer._solar_key = panel.role, panel.data, nth
         viewer._solar_window = panel.window  # for `_recipe`
         made.append((panel, viewer))
-        viewer.window_closed.connect(partial(setattr, viewer, "_closed", True))  # glue-qt's close box does not mark it
-        viewer.toolbar.setIconSize(QSize(16, 16))  # glue-qt's are 25 px: more of the narrow panels' tools in sight
-        viewer.parent().setWindowIcon(viewer.windowIcon())  # glue-solar's (`_create_menu`) on its title bar, not Qt's
+        _dress(viewer)
         if panel.window is not None and panel.window not in windows:
             windows[panel.window] = {}
             viewers["windows"].append(windows[panel.window])
@@ -2202,7 +2222,7 @@ def _fill(app, tab, datasets, window=None, main=None, group=None, shown=()):
         if spectrum is not None:
             _fit_spectrum(spectrum, group)
             if images:
-                _SpectralLines(coord, group, images, spectrum, tab)
+                _SpectralLines(coord, group, images, [spectrum], tab)
         return new
 
     kept = coord.point  # another tab's, which the new panels' sliders would move otherwise (`Coordinator._move_point`)
@@ -2257,7 +2277,7 @@ def _fill(app, tab, datasets, window=None, main=None, group=None, shown=()):
         panels = [(panel, viewer) for panel, viewer in made if panel.window is None]
         images = [viewer for panel, viewer in panels if panel.x is not None and describe.spectral_axes(panel.data)]
         if images:
-            _SpectralLines(coord, group, images, next(viewer for panel, viewer in panels if panel.x is None), tab)
+            _SpectralLines(coord, group, images, [viewer for panel, viewer in panels if panel.x is None], tab)
     entries = _viewers({**viewers, "windows": []})  # each main panel and each slit-jaw image, with no point too
     labelled = {}  # the AIA cutouts under one label and the SOT cubes under another
     for name in dict.fromkeys(panel.window for panel in table["panels"] if panel.window is not None):
@@ -2439,6 +2459,7 @@ def _recipe(app, tab, context=None):
             [name(panel), key(panel), _off(panel), [ids(panel.state), *map(ids, panel.state.layers)]]
             for panel in panels
         ],
+        "results": [name(viewer) for viewer in _results(tab)],
     }
 
 
@@ -2512,6 +2533,8 @@ class _Application:
                 app.tab(i).installEventFilter(_ArrangeShown(app.tab(i)))
             for name in names:  # as glue-qt adds them, over the panels
                 app.add_widget(context.object(name), tab=i, hold_position=True)
+                if name in rec["quicklooks"].get(i, {}).get("results", ()):  # none in an older session
+                    _keep_result(app.tab(i), context.object(name))  # until `_ArrangeShown`
         # the cuts made again (`_reopen`), as every viewer is back, which then drops their layers
         mode = app.session.edit_subset_mode
         edit = mode.edit_subset  # the point, which glue-qt's removal empties
@@ -2581,7 +2604,8 @@ def _wing(viewer):
 def _turn(viewer, on, group):
     """
     Show ``viewer``, a quicklook panel of point ``group``, or hide it (#228): hidden, the coordinator leaves it and
-    glue only notes the subsets that change, which it updates once shown, as the coordinator moves it to the point.
+    glue only notes the subsets that change, which it updates once shown, as the coordinator moves it to the point; its
+    playback and blink stop.
     """
     session = viewer.session
     coord = coordinator(session.data_collection)
@@ -2608,6 +2632,9 @@ def _turn(viewer, on, group):
         changed = viewer._solar_changed = set()
         session.hub.subscribe(viewer, SubsetUpdateMessage, handler=lambda message: changed.add(message.subset))
         coord.unregister(viewer)
+        if isinstance(viewer, ImageViewer):  # out of sight it would go on moving the others' time
+            stop_playing(viewer)
+            viewer.toolbar.tools["solar:coordinate"].blink(False)
     coord._timer.start()  # the lines, readouts and Point window follow
 
 
@@ -2869,7 +2896,9 @@ def _cut(viewer, axis, label):
     coord = coordinator(app.data_collection)
     title = f"{describe.window(data)[0] or data.label} {label.lower()}"
     cut = partial(_Cut, point=coord.group, band=viewer, axis=axis)
-    return _cut_profile(app, label, cut, data.pixel_component_ids[axis], title)
+    profile = _cut_profile(app, label, cut, data.pixel_component_ids[axis], title)
+    add_result(profile)
+    return profile
 
 
 def _cut_profile(app, label, cut, x_att, title):
@@ -3107,6 +3136,7 @@ def _point_curves(viewer):
     plot.state.legend.visible = True
     coord.add_listener(follower._synced)  # which keeps it
     coord._timer.start()  # the time master's exposure, at once
+    add_result(plot)
     return plot
 
 
@@ -3155,11 +3185,13 @@ class _SpectralLines(QObject):
     """
     A quicklook's lines (#118): the point on panels showing wavelength, the maps' wavelengths and the time
     master's time on the wavelength panel and the wavelengths on the spectrum panel, whose x range the wavelength panel
-    takes; plain matplotlib lines, which sessions leave out.
+    takes; plain matplotlib lines, which sessions leave out. A click on one of ``spectra``, the spectrum panel and an
+    SST cube's other Stokes parameters', sets the maps' wavelength (`_pick`).
     """
 
-    def __init__(self, coordinator, group, panels, spectrum, tab):
+    def __init__(self, coordinator, group, panels, spectra, tab):
         super().__init__(tab)  # kept, and deleted, with the tab
+        spectrum = spectra[0]
         self.coordinator, self.group, self.panels, self.spectrum = coordinator, group, panels, spectrum
         self.data = panels[0].state.reference_data
         [self.axis] = describe.spectral_axes(self.data)
@@ -3184,6 +3216,8 @@ class _SpectralLines(QObject):
             spectrum.state.add_callback(prop, self.refresh)
         for prop in ("x_min", "x_max"):
             spectrum.state.add_callback(prop, self._copy_range)
+        for viewer in spectra:
+            viewer.figure.canvas.mpl_connect("button_press_event", partial(self._pick, viewer))
         self.refresh()
 
     @property
@@ -3202,10 +3236,10 @@ class _SpectralLines(QObject):
             if not viewer._closed and viewer.state.reference_data is self.data and len(_shown(viewer.state)) == 2
         ]
 
-    def _spectrum_x(self):
-        """The spectrum panel's x at each wavelength of the raster, in the data's unit, or None for another x axis."""
-        state, data = self.spectrum.state, self.data
-        if self.spectrum._closed or state.reference_data is not data:
+    def _spectrum_x(self, spectrum):
+        """The x of ``spectrum`` at each wavelength of the raster, in the data's unit, or None for another x axis."""
+        state, data = spectrum.state, self.data
+        if spectrum._closed or state.reference_data is not data:
             return None
         if state.x_att_pixel is not data.pixel_component_ids[self.axis]:
             return None
@@ -3248,7 +3282,7 @@ class _SpectralLines(QObject):
                     xy["time"] = _across(state, other, [time])
             if any([_place(lines[name], xy[name]) for name in lines]):  # every line, not up to the first changed
                 viewer.figure.canvas.draw_idle()
-        values, state = self._spectrum_x(), self.spectrum.state
+        values, state = self._spectrum_x(self.spectrum), self.spectrum.state
         marks = None
         if values is not None and wavelengths:
             x = UnitConverter().to_unit(self.data, state.x_att, values[wavelengths], state.x_display_unit)
@@ -3256,9 +3290,24 @@ class _SpectralLines(QObject):
         if not _off(self.spectrum) and _place(self.marks, marks) and not self.spectrum._closed:
             self.spectrum.figure.canvas.draw_idle()
 
+    def _pick(self, spectrum, event):
+        """Show the maps at the wavelength clicked on ``spectrum``, unless a tool or its 'Options' take the click."""
+        values, state = self._spectrum_x(spectrum), spectrum.state
+        tools = spectrum.toolbar.tools["profile-analysis"]._profile_tools
+        if event.button != 1 or not event.inaxes or spectrum.toolbar.active_tool is not None or tools.isVisible():
+            return
+        if values is None:
+            return
+        # glue-qt turns it on, hidden, as any tool ends: it would move every viewer, by an x in the data's unit
+        tools.nav_mode.deactivate()
+        x = UnitConverter().to_native(self.data, state.x_att, np.array([event.xdata]), state.x_display_unit)
+        for viewer in self._raster_panels():
+            if not _wing(viewer):
+                self.coordinator._set_slices(viewer, {self.axis: int(np.nanargmin(np.abs(values - x)))})
+
     def _copy_range(self, *_):
         """Give each open panel showing wavelength against step, exposure or scan the spectrum panel's x range."""
-        values, state = self._spectrum_x(), self.spectrum.state
+        values, state = self._spectrum_x(self.spectrum), self.spectrum.state
         if values is None or None in (state.x_min, state.x_max):
             return
         ends = np.array([state.x_min, state.x_max])
@@ -3276,13 +3325,89 @@ class _SpectralLines(QObject):
                     setattr(panel, f"{xy}_max", ends[1])
 
 
+def _dress(viewer):
+    """Give ``viewer``, a quicklook's panel or result, small tools and glue-solar's icon, and mark it once closed."""
+    viewer.window_closed.connect(partial(setattr, viewer, "_closed", True))  # glue-qt's close box does not mark it
+    viewer.toolbar.setIconSize(QSize(16, 16))  # glue-qt's are 25 px: more of the narrow panels' tools in sight
+    viewer.parent().setWindowIcon(viewer.windowIcon())  # glue-solar's (`_create_menu`) on its title bar, not Qt's logo
+
+
+def add_result(viewer):
+    """
+    Lay out ``viewer``, just opened by an analysis or a tool, in the rows below the panels of its tab's quicklook, not
+    over them, a map with axes if they have them, titled by its dataset, and scroll to it; a tab without a quicklook
+    keeps it where glue put it.
+    """
+    tab = viewer.parent().mdiArea()
+    if hasattr(tab, "_solar_quicklook"):
+        viewers = tab._solar_quicklook.viewers
+        if isinstance(viewer, QuicklookImageViewer):  # not a path's diagram, whose axes are read
+            viewer.state.show_axes = next(p for p in _viewers(viewers) if isinstance(p, ImageViewer)).state.show_axes
+        elif viewer.window_title == viewer.LABEL:  # which tells two diagrams apart no more than "2D Image" does
+            viewer.state.title = viewer.state.layers_data[0].label
+        _keep_result(tab, viewer)
+        _arrange(tab, viewers)
+        bar = tab.verticalScrollBar()
+        bar.setValue(bar.value() + max(viewer.parent().geometry().bottom() - tab.viewport().height(), 0))
+
+
+def _keep_result(tab, viewer):
+    """Have `_arrange` lay out ``viewer`` in ``tab`` with the panels (`add_result`) until it is closed."""
+    _dress(viewer)
+    viewer._solar_result = True
+
+    def closed():
+        tab = viewer.parent().mdiArea()  # it may have been moved to another, and the first closed
+        if hasattr(tab, "_solar_quicklook"):
+            _arrange_soon(tab)
+
+    viewer.window_closed.connect(closed)
+
+
+def _arrange_soon(tab, wait=0):
+    """`_arrange` ``tab`` once Qt is idle, or in ``wait`` ms, but not once it closed, which deletes the timer."""
+    timer = QTimer(tab, singleShot=True, interval=wait)
+    timer.timeout.connect(lambda: _arrange(tab, tab._solar_quicklook.viewers))
+    timer.timeout.connect(timer.deleteLater)
+    timer.start()
+
+
+def _results(tab):
+    """The open viewers of ``tab`` laid out below its quicklook's panels (`add_result`), the first opened first."""
+    viewers = [sub.widget() for sub in tab.subWindowList()]
+    return [viewer for viewer in viewers if getattr(viewer, "_solar_result", False) and not viewer._closed]
+
+
+def _result_rows(tab):
+    """
+    The `_results` of ``tab`` in rows of up to four, an analysis's intensity and velocity in the same one, then light
+    curves in a row each.
+    """
+
+    def shown(viewer):
+        return viewer.state.reference_data if isinstance(viewer, QuicklookImageViewer) else viewer
+
+    results, rows = _results(tab), []
+    curves = [[viewer] for viewer in results if isinstance(viewer, ScatterViewer)]
+    for _, maps in groupby([viewer for viewer in results if [viewer] not in curves], shown):
+        maps = list(maps)
+        if not rows or len(rows[-1]) + len(maps) > 4:
+            rows.append([])
+        rows[-1] += maps
+    return rows + curves
+
+
 def _arrange(tab, viewers):
     """
     Lay out the panels shown: raster panels, then slit-jaw images, about square, and any spectrum in the width they
-    leave, other windows' in fours, or a cube's ``rows``, at least 280 pixels tall each, so that two IRIS rows at
-    1440×900 or an SST cube's three at 1800×1100 keep the Point window and Panels list below in sight. Out of sight,
-    they draw once in sight (`_draw_in_sight`).
+    leave, other windows' in fours, or a cube's ``rows``; then the results (`add_result`) in fours, and light curves
+    across the width: in a third of a 1440 pixel wide window their legend and times ran over them. Each row is at least
+    280 pixels tall, so that two IRIS rows at 1440×900 or an SST cube's three at 1800×1100 keep the Point window and
+    Panels list below in sight. Out of sight, they draw once in sight (`_draw_in_sight`).
     """
+    if not all(sub.isEnabled() for sub in tab.subWindowList()):  # frames being saved, which a resize ends
+        _arrange_soon(tab, 500)
+        return
 
     def shown(panels):
         return [viewer for viewer in panels if not viewer._closed and not _off(viewer)]
@@ -3296,7 +3421,7 @@ def _arrange(tab, viewers):
             shown(viewers["sji"] + [viewers[role] for role in ("spectrum",) if role in viewers]),
             *(others[i : i + 4] for i in range(0, len(others), 4)),
         ]
-    rows = [row for row in rows if row]
+    rows = [row for row in rows if row] + _result_rows(tab)
     strip = {
         type(sub.widget()): sub for sub in tab.subWindowList() if isinstance(sub.widget(), (_PointWindow, _Panels))
     }
@@ -3309,6 +3434,8 @@ def _arrange(tab, viewers):
     bar = tab.verticalScrollBar()
     if height + tall > size.height() and not tab.style().styleHint(QStyle.SH_ScrollBar_Transient, None, bar):
         width = max(size.width() - bar.sizeHint().width(), 1050)  # beside its vertical scroll bar
+    at = bar.value()
+    bar.setValue(0)  # which scrolls by moving the windows
     wide = strip[_Panels].sizeHint().width() if _Panels in strip else 0
     for kind, x, w in ((_PointWindow, 0, width - wide), (_Panels, width - wide, wide)):
         if kind in strip:
@@ -3325,7 +3452,9 @@ def _arrange(tab, viewers):
         for c, viewer in enumerate(row):
             viewer.move(sum(widths[:c]), r * height // len(rows))
             viewer.viewer_size = (widths[c], height // len(rows))
-            viewer.figure.canvas._draw_idle = partial(_draw_in_sight, viewer.figure.canvas, tab)
+            if hasattr(viewer, "figure"):  # not a table of results
+                viewer.figure.canvas._draw_idle = partial(_draw_in_sight, viewer.figure.canvas, tab)
+    bar.setValue(at)
 
 
 def _draw_in_sight(canvas, tab):
@@ -3565,7 +3694,11 @@ class _Panels(QTreeWidget):
         self.itemChanged.connect(lambda *_: self._timer.start())
 
     def _follow(self, panel):
-        """Take ``panel`` off the list once closed, and follow an Image panel's axes, as its 'Hide axes' sets them."""
+        """
+        Have ``panel``'s close box untick it, take it off the list once closed with its data, and follow an Image
+        panel's axes, as its 'Hide axes' sets them.
+        """
+        panel._confirm_close = partial(_untick, panel)
         panel.window_closed.connect(self._forget)
         if isinstance(panel, ImageViewer):
             panel.state.add_callback("show_axes", self._follow_axes)
@@ -3631,7 +3764,7 @@ class _Panels(QTreeWidget):
             self.arrange()
 
     def _forget(self):
-        """Take the panel closed by hand off the list, with its label once it has no other panel."""
+        """Take the panel closed off the list, with its label once it has no other panel."""
         panel = self.sender()
         root = self.invisibleRootItem()
         for item in [item for item, each in self.panels if each is panel]:
@@ -3640,6 +3773,19 @@ class _Panels(QTreeWidget):
             if parent is not root and not parent.childCount():
                 root.removeChild(parent)
         self.panels = [(item, each) for item, each in self.panels if each is not panel]
+
+
+def _untick(panel):
+    """
+    glue-qt's question to a person closing ``panel``, whether to close it: no, as its box in its tab's Panels list is
+    unticked instead, which one tick undoes; asked with that list closed, as nothing opens the panel again then.
+    """
+    for panels in panel.parent().mdiArea().findChildren(_Panels):
+        for item, each in panels.panels:
+            if each is panel:
+                item.setCheckState(0, Qt.Unchecked)
+                return False
+    return type(panel)._confirm_close(panel)
 
 
 def _add_window(tab, widget, title):

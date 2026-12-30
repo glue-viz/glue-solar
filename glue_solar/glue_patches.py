@@ -1206,7 +1206,14 @@ def close_event(self, event):
     stepping the closed viewer, whose options stay in the options panel (#115).
     """
     _original_close_event(self, event)
-    for slider in self.options_widget().findChildren(SliceWidget):
+    stop_playing(self)
+
+
+def stop_playing(viewer, axis=None):
+    """Stop the playback of ``viewer``'s slice sliders, or of that along ``axis`` alone, if any plays."""
+    options = viewer.options_widget()
+    ours = options.findChildren(SliceWidget) if axis is None else options.slice_helper._sliders[axis : axis + 1]
+    for slider in filter(None, ours):
         if slider._play_timer.isActive():
             slider._adjust_play("stop")  # glue-qt's Stop button
 

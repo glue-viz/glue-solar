@@ -79,7 +79,6 @@ from glue_solar.tests.test_bursts import SI_IV
 from glue_solar.tests.test_cube_quicklook import spectral_cube
 from glue_solar.tests.test_importer import _row, counted_reads
 from glue_solar.tests.test_quicklook import (
-    LEAD,
     POINT_CURVES,
     SNS,
     THREE,
@@ -88,6 +87,7 @@ from glue_solar.tests.test_quicklook import (
     draw_region,
     drifting_stack,
     entries,
+    lead,
     marks,
     menu_action,
     panels_list,
@@ -635,7 +635,7 @@ def responses(app, tab=-1):
     image and its spectrum.
     """
     coord = coordinator(app.data_collection)
-    [master] = coord.masters.values()
+    master = coord._master(describe.observation_key(app.viewers[tab][0].state.reference_data))
     given = [master.label, [group.label for group in app.session.edit_subset_mode.edit_subset], coord.point.slices]
     given.append([i for i, viewer in enumerate(app.viewers[tab]) if viewer in coord._owners.get(coord.group, ())])
     where = []
@@ -664,7 +664,7 @@ def test_a_restored_quicklook_keeps_its_time_master_and_follows_a_pixel_drag(
         times = datasets[0][datasets[0].id["Time"]][:, 0, 0]
         datasets.append(slit_jaw(times[0] + np.arange(4) * (times[-1] - times[0]) / 3, datasets[0]))
     viewers = quicklook(app, datasets)
-    menu_action(viewers["sji"][0], LEAD).trigger()
+    lead(viewers["sji"][0])
     viewers["sji"][0].state.slices = (2, 0, 0)
     qtbot.waitUntil(lambda: " · Δt " in readout(viewers["map"]))  # the raster follows
     app.save_session(str(tmp_path / "quicklook.glu"), absolute_paths=False)
@@ -686,7 +686,7 @@ def test_a_restored_quicklook_keeps_its_time_master_and_follows_a_pixel_drag(
 def test_a_restored_quicklook_keeps_its_switched_main_window(app, qtbot, monkeypatch, tmp_path, irispy_test_files):
     files = [find_irispy_test_file(irispy_test_files, SNS.format(name)) for name in SNS_FILES[:2]]
     viewers = with_windows(qtbot, quicklook(app, [*raster_data(files[:1], THREE), image_data(files[1])], window=THREE))
-    menu_action(viewers["sji"][0], LEAD).trigger()
+    lead(viewers["sji"][0])
     viewers["sji"][0].state.slices = (2, 0, 0)
     switch(qtbot, viewers["windows"][1]["spectrum"])  # Si IV 1403
     app.save_session(str(tmp_path / "switched.glu"), absolute_paths=False)
@@ -973,7 +973,7 @@ def test_a_restored_sst_quicklook_has_only_its_live_cuts(app, qtbot, monkeypatch
     cube, _ = stokes_cube(tmp_path / "cube.fits")
     viewers = quicklook(app, [cube])
     with qtbot.waitSignal(viewers["spectra"][3].destroyed):
-        viewers["spectra"][3].parent().close()  # Stokes V's, by its close box
+        viewers["spectra"][3].close(warn=False)  # Stokes V's
     app.new_data_viewer(ImageViewer, data=cube).state.title = "mine"  # in the quicklook's tab, as a drop
     app.save_session(str(tmp_path / "sst.glu"))
     restored = restore(qtbot, monkeypatch, tmp_path / "sst.glu")
@@ -1013,6 +1013,28 @@ def test_a_restored_quicklook_keeps_its_cuts_where_they_were(app, qtbot, monkeyp
     for label, (slices, x_att, values) in restored.items():
         assert (slices, x_att.label) == (saved[label][0], saved[label][1].label)
         np.testing.assert_array_equal(values, saved[label][2])
+
+
+def test_a_restored_quicklook_has_its_results_in_rows_below_its_panels(
+    app, qtbot, monkeypatch, tmp_path, irispy_test_files
+):
+    files = sorted(str(path) for path in irispy_test_files if "3860258481_raster" in path.name)
+    viewers = quicklook(app, raster_data(files, ["C II 1336"], stack=True))
+    menu_action(viewers["map"], "Row at the point").trigger()
+    app.new_data_viewer(ImageViewer, data=app.data_collection[0]).state.title = "mine"  # a drop's stays where it is
+    menu_action(viewers["map"], "Column at the point").trigger()
+    app.save_session(str(tmp_path / "results.glu"))
+    opened = restore(qtbot, monkeypatch, tmp_path / "results.glu")
+    opened.resize(1800, 1000)  # another size than saved
+    opened.show()
+    *panels, row, mine, column = opened.viewers[-1]
+    qtbot.waitUntil(lambda: row.position[0] == 0 and row.position[1] == column.position[1])
+    assert column.position[0] == row.viewer_size[0]
+    assert row.position[1] == max(panel.position[1] + panel.viewer_size[1] for panel in panels)
+    assert mine.position == app.viewers[-1][-2].position
+    # and once one is closed
+    row.close(warn=False)
+    qtbot.waitUntil(lambda: column.position[0] == 0)
 
 
 def test_a_click_off_the_raster_leaves_a_restored_point(app, qtbot, monkeypatch, tmp_path, irispy_test_files):
@@ -1089,7 +1111,7 @@ def test_two_quicklooks_restore_twice_from_their_files(app, qtbot, monkeypatch, 
     # observation browser, read from their files as they are viewed
     files = [find_irispy_test_file(irispy_test_files, SNS.format(name)) for name in SNS_FILES]
     sns = quicklook(app, [*raster_data(files[:1], ["Si IV 1403"]), *map(image_data, files[1:])])
-    menu_action(sns["sji"][0], LEAD).trigger()
+    lead(sns["sji"][0])
     sns["sji"][0].state.slices = (2, 0, 0)
     qtbot.waitUntil(lambda: " · Δt " in readout(sns["map"]))  # the raster follows
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *args, **kwargs: str(iris_tree))
