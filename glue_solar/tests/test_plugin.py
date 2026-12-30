@@ -2484,6 +2484,39 @@ def test_profiles_label_the_main_iris_lines(app, irispy_test_files):
     assert button.isChecked()
 
 
+def test_a_profile_shows_a_layer_whose_attribute_has_another_unit_than_the_others(app, irispy_test_files):
+    path = min(str(p) for p in irispy_test_files if "3860258481_raster" in p.name)
+    [mg] = raster_data([path], ["Mg II k 2796"])
+    app.data_collection.append(mg)
+    viewer = app.new_data_viewer(ProfileViewer, data=mg)
+    viewer.state.x_att, viewer.state.function = mg.world_component_ids[-1], "mean"
+    app.data_collection.new_subset_group("point", SliceSubsetState(mg, [slice(2, 3), slice(20, 21)]))
+    [cid, rate] = mg.main_components[0], mg.id["Mg II k 2796 DN / s"]
+    point = viewer.layers[1]
+    label = viewer.state.y_axislabel
+    assert label == f"Data values [{mg.get_component(cid).units}]"
+    for shown, given in ((rate, "Data values"), (cid, label)):  # glue converted DN / s to DN, and kept the spectrum
+        point.state.attribute = shown
+        np.testing.assert_allclose(point.plot_artist.get_ydata(), mg[shown][2, 20], rtol=1e-6)
+        assert (point.plot_artist.get_visible(), viewer.state.y_axislabel) == (True, given)
+
+
+def test_a_profile_keeps_the_y_unit_picked_where_every_layer_converts_to_it(app):
+    # a region added reset it, and drew the same flux in each dataset's own unit, 1000 times apart
+    one, other = Data(label="one", flux=np.full((3, 4), 5e3)), Data(label="other", flux=np.full((3, 4), 5))
+    one.get_component("flux").units, other.get_component("flux").units = "erg / (s cm2)", "W / m2"
+    app.data_collection.extend([one, other])
+    app.data_collection.add_link([LinkSame(*ids) for ids in zip(one.pixel_component_ids, other.pixel_component_ids)])
+    viewer = app.new_data_viewer(ProfileViewer, data=one)
+    viewer.add_data(other)
+    viewer.state.function, viewer.state.y_display_unit = "mean", "W / m2"
+    app.data_collection.new_subset_group("region", SliceSubsetState(one, [slice(1, 2)]))
+    assert viewer.state.y_display_unit == "W / m2"
+    assert len(viewer.layers) == 4
+    for layer in viewer.layers:
+        np.testing.assert_allclose(layer.plot_artist.get_ydata(), 5)
+
+
 def test_profiles_give_the_doppler_velocity_from_the_rest_wavelength(
     app, qtbot, monkeypatch, tmp_path, irispy_test_files
 ):

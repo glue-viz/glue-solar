@@ -429,7 +429,9 @@ class VelocityTool(Tool, HubListener):
     def _unit_y(self, *_):
         """
         The layers' one unit as the y display unit, so glue labels the axis 'Data values [DN / s]', as their data or
-        attributes change and while it is glue's 'Native units'; glue offers the units of its Data layers only.
+        attributes change and while it is glue's 'Native units'; glue offers the units of its Data layers only. Of
+        several units that do not convert to the one shown, such as DN and DN / s, glue's 'Native units': it cannot draw
+        one layer in another's.
         """
         if self.viewer is None:  # closed by an earlier callback of the same change, glue's layer-artist sync
             return
@@ -440,9 +442,15 @@ class VelocityTool(Tool, HubListener):
         self._shown = shown
         layers = [(layer.layer.data, layer.attribute) for layer in state.layers]
         # glue's own data only, not a path diagram's
-        units = {data.get_component(att).units for data, att in layers if isinstance(data, Data) and att is not None}
-        units -= {"", None}
-        if state.y_display_unit is None and len(units) == 1:
+        layers = [(data, att) for data, att in layers if isinstance(data, Data) and att is not None]
+        units = {data.get_component(att).units for data, att in layers} - {"", None}
+        if len(units) > 1:
+            try:
+                for data, att in layers:
+                    UnitConverter().to_unit(data, att, 1.0, state.y_display_unit)
+            except ValueError:  # astropy's UnitConversionError, or of a unit it does not know
+                state.y_display_unit = None
+        elif state.y_display_unit is None and units:
             [unit] = units
             if unit in ProfileViewerState.y_display_unit.get_choices(state):
                 state.y_display_unit = unit
