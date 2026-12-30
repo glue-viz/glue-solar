@@ -2189,6 +2189,7 @@ def test_iris_image_layers_render_nan_transparent(app, irispy_test_files):
 
     viewer = app.new_data_viewer(ImageViewer, data=sji)
     assert viewer.layers[0].state.cmap_bad == (0, 0, 0, 0)
+    assert viewer.layers[0].state.percentile == 99.5  # not glue's Min/Max, of a few hot pixels
     frame = sji[viewer.layers[0].state.attribute][0]
     iy, ix = np.argwhere(np.isnan(frame))[0]
     image = viewer.axes._composite(bounds=[(-0.5, frame.shape[0] - 0.5, frame.shape[0]), (-0.5, frame.shape[1] - 0.5, frame.shape[1])])
