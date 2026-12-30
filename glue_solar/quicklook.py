@@ -228,8 +228,8 @@ class Coordinator(HubListener):
             self._kept, self._outside = (None, None, None, None), (None, None)
         self._placed = self._footprint = self._field = self._tiles = (None, None)
         shown = self.overlays | self.fields
+        self._timer.start()  # the readouts follow, whichever dataset went
         if shown:  # a removed raster's slits and box go, which no frame step would redraw
-            self._timer.start()
             QTimer.singleShot(0, lambda: self._unsynced_overlays(shown))  # once glue's viewers let it go
         self._share_times()
 
@@ -802,9 +802,8 @@ class Coordinator(HubListener):
             self._sync(key)
         point = self.point
         if point is None:
-            if None in followed:  # a cube of neither instrument, whose readouts no time sync tells that the point went
-                for listener in list(self._listeners):
-                    listener(None, None, None)
+            for listener in list(self._listeners):  # no time sync tells the readouts that the point, or its data, went
+                listener(None, None, None)
             return
         for viewer in list(self._viewers):
             self._apply_point(viewer)
@@ -2071,7 +2070,7 @@ def _fill(app, tab, datasets, window=None, main=None, group=None, shown=()):
         label = table.get("labels", {}).get(name, name)
         labelled.setdefault(label, []).extend(open_window(name).values() if name in shown else rows)
     entries.extend(labelled.items())
-    sub = _add_window(tab, _Panels(entries, group, partial(_arrange, tab, viewers), open_window), "Panels")
+    sub = _add_window(tab, _Panels(entries, group, collection, partial(_arrange, tab, viewers), open_window), "Panels")
     # a click on a box leaves the panel active, with its tool: glue-qt resets both for the window Qt focuses
     for widget in (sub, sub.widget(), sub.widget().viewport()):
         widget.setFocusPolicy(Qt.NoFocus)
@@ -2093,8 +2092,23 @@ def _fill(app, tab, datasets, window=None, main=None, group=None, shown=()):
                 _zoom(viewer, *np.array(field[::-1], dtype=float), 0.5)
         if "imager" in viewers:
             _tiles_limits(viewers["imager"])
+    if not hasattr(tab, "_solar_quicklook"):  # not `_switch`'s, which fills it again
+        _TabWatch(tab, collection)
     tab._solar_quicklook = _Quicklook(datasets, window, main, viewers, group)
     return viewers
+
+
+class _TabWatch(QObject, HubListener):
+    """Have the Panels list of a quicklook's ``tab``, which keeps it, gray the rows of a dataset removed."""
+
+    def __init__(self, tab, collection):
+        super().__init__(tab)
+        self.tab = tab
+        collection.hub.subscribe(self, DataCollectionDeleteMessage, handler=self._removed)
+
+    def _removed(self, message):
+        for panels in self.tab.findChildren(_Panels):
+            panels._timer.start()
 
 
 def _stokes_limit(cube, stokes):
@@ -3237,12 +3251,14 @@ class _Panels(QTreeWidget):
     """
     A quicklook's 'Panels' list (#228): a box per panel, or per label of panels, turning them on or off (`_turn`),
     laid out once for changes made together. A panel not made yet, its `_Panel` row, is unticked: ``make`` makes its
-    label's panels once one is ticked. It gives every Image panel on the axes one was given (`show_axes`).
+    label's panels once one is ticked, but stays so, grayed, once its dataset left ``collection``. It gives every Image
+    panel on the axes one was given (`show_axes`).
     """
 
-    def __init__(self, entries, group, arrange, make):
+    def __init__(self, entries, group, collection, arrange, make):
         super().__init__()
-        self.group, self.arrange, self.make, self.panels = group, arrange, make, []  # (its item, panel or row)
+        self.group, self.collection, self.arrange, self.make = group, collection, arrange, make
+        self.panels = []  # (its item, panel or row)
         self.setHeaderHidden(True)
         self.header().setSectionResizeMode(QHeaderView.ResizeToContents)
         self.header().setStretchLastSection(False)
@@ -3301,7 +3317,14 @@ class _Panels(QTreeWidget):
 
     def apply(self):
         """Turn each panel on or off as its box says, then lay out the panels shown if any changed."""
-        self._timer.stop()  # if called directly: the pending call would run mid-way, as making panels processes events
+        for item, row in self.panels:
+            if isinstance(row, _Panel) and row.data not in self.collection:
+                item.setCheckState(0, Qt.Unchecked)  # which its label's box can tick
+                item.setDisabled(True)
+                if (label := item.parent()) and all(label.child(i).isDisabled() for i in range(label.childCount())):
+                    label.setDisabled(True)
+        # the call pending from those changes, or if called directly, would run mid-way, as making panels processes events
+        self._timer.stop()
         tab = self.parentWidget().mdiArea()
         active, changed = tab.activeSubWindow(), False
         # Qt activates each window shown, and glue-qt would restyle every viewer and fill its side panels for each

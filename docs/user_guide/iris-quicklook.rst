@@ -166,6 +166,7 @@ sit-and-stare raster or a stack its wavelength panel too. The point is the same 
 the main window. The point, the time and each kept panel's settings stay.
 
 Untick a panel in the Panels list to hide it: it does no work until ticked again, when it catches up.
+The entry of a panel not opened yet turns gray once its dataset is removed.
 
 AIA and SOT cubes
 -----------------

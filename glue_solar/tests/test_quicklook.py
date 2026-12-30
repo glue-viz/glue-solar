@@ -5482,6 +5482,22 @@ def test_each_quicklook_has_its_own_point_window(bare_app, qtbot, monkeypatch, s
     assert refreshes(lambda: select_point(first["map"], 7, 20)) == [windows[0]]
 
 
+@pytest.mark.parametrize("first", [0, 1], ids=["raster", "slit-jaw"])
+def test_the_point_window_drops_a_removed_dataset_s_row(bare_app, qtbot, irispy_test_files, first):
+    # the raster's removal empties the point, and the slit-jaw image's row with it
+    datasets = sit_and_stare(irispy_test_files)
+    quicklook(bare_app, datasets)
+    window = point_window(bare_app)
+    settle(qtbot, window)
+    assert [row[0] for row in rows(window)] == [data.label for data in datasets]
+    removed, left = datasets[first], datasets[1 - first]
+    bare_app.data_collection.remove(removed)
+    settle(qtbot, window)
+    [row] = rows(window)
+    assert row[0] == left.label
+    assert (row[1] == "") == (first == 0)
+
+
 def test_a_point_window_closed_alone_stops_listening(bare_app, qtbot, scans):
     viewers = quicklook(bare_app, [scans[0]])
     window = point_window(bare_app)
@@ -5557,6 +5573,35 @@ def test_other_windows_open_once_ticked_below_rows_that_keep_the_strip_in_sight(
     [line] = [artist.plot_artist for artist in made["spectrum"].layers if artist.state.visible]
     np.testing.assert_array_equal(line.get_ydata(), cube(c2)[60, 12])
     assert len(bare_app.viewers[-1]) == count + 2  # made once
+
+
+def test_a_removed_dataset_s_rows_turn_gray_and_the_others_still_tick(bare_app, qtbot, irispy_test_files):
+    windows = windows_of(irispy_test_files, "sit-and-stare")
+    path = find_irispy_test_file(irispy_test_files, SNS.format("SJI_1400_t000"))
+    cutouts = [image_data(path), image_data(path)]
+    for cube, channel in zip(cutouts, ("1600", "1700")):  # read as aligned AIA cutouts are
+        cube.meta.update(INSTRUME="AIA_3", TDESC1=channel)
+    viewers = quicklook(bare_app, [*windows, *cutouts], window=THREE)
+    panels = panels_list(bare_app)
+
+    def gray():
+        items = panels.findItems("*", Qt.MatchWildcard | Qt.MatchRecursive)
+        return [item.text(0) for item in items if item.isDisabled()]
+
+    assert gray() == []
+    bare_app.data_collection.remove(windows[0])
+    bare_app.data_collection.remove(cutouts[0])
+    qtbot.waitUntil(lambda: gray() != [])
+    assert gray() == ["C II 1336", "C II 1336 λ–time", "C II 1336 spectrum", "AIA 1600"]
+    before = entries(panels)
+    tick(panels, "C II 1336")
+    qtbot.waitUntil(lambda: entries(panels) == before)
+    assert viewers["windows"] == []
+    tick(panels, "Si IV 1403", "AIA")  # whose box ticks both cutouts'
+    qtbot.waitUntil(lambda: len(viewers["windows"]) == 2)
+    assert viewers["windows"][0]["spectrum"].state.reference_data is windows[1]
+    assert viewers["windows"][1]["sji"].state.reference_data is cutouts[1]
+    assert entries(panels)[-1] == ("AIA", False, [("AIA 1600", False), ("AIA 1700", True)])
 
 
 def test_a_window_ticked_leaves_the_regions_shown_on_the_panels_open(bare_app, qtbot, irispy_test_files):
