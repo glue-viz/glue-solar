@@ -2042,6 +2042,10 @@ def test_band_shows_the_mean_about_the_wavelength_slider(app, monkeypatch):
     assert viewer.toolbar.tools["solar:band"].checked
     assert redrawn == ["slices"]  # at once, not at the next move of a slider
     np.testing.assert_allclose(*shown())
+    if "solar:cursor_readout" in viewer.toolbar.tools:  # the map's value under the mouse, not its center wavelength's
+        viewer.axes.figure.canvas.draw()
+        text = viewer.toolbar.tools["solar:cursor_readout"].describe(1, 2)
+        assert text.endswith(f" | flux = {np.nanmean(flux[1, 1, 2, 5:10]):.6g} (band)")
     # it follows the slider, as A and S and a drag move it, cut at the end of the axis, and stays on a scan move
     sliders = viewer.options_widget().slice_helper._sliders
     for move in (

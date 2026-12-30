@@ -572,7 +572,11 @@ class CursorReadoutTool(Tool):
         layer = next((ls for ls in state.layers if ls.layer is data and ls.visible), None)
         if layer is None or view is None:
             return text
-        return f"{text} | {layer.attribute.label} = {_value_text(data[layer.attribute, view])}"
+        bands = {i: s for i, s in enumerate(state.slices) if isinstance(s, AggregateSlice) and i not in _shown(state)}
+        value = data[layer.attribute, tuple(bands[i].slice if i in bands else at for i, at in enumerate(view))]
+        for i in sorted(bands, reverse=True):  # as the image shows it; ``get_sliced_data`` would drop its cached buffer
+            value = bands[i].function(value, axis=-1)
+        return f"{text} | {layer.attribute.label} = {_value_text(value)}{' (band)' if bands else ''}"
 
 
 @viewer_tool

@@ -104,7 +104,8 @@ Image viewer
      -
    * - View → "Cursor readout"
      - Show the position, time, exposure time and value under the mouse in the status bar, with the
-       Doppler velocity on a window with a rest wavelength.
+       Doppler velocity on a window with a rest wavelength. Over a wavelength band the value is the
+       band's, as the map shows it, marked "(band)".
      - W
    * - The spectrum icon
      - Open a Profile viewer of the image's data.
