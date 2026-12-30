@@ -287,20 +287,28 @@ def scan_directory(root, recursive=True, skipped=None, stop=None, report=None, s
         if files or not stop.is_set():  # unless a Stop cut the listing short of any file
             report(100)  # a Stop from now on leaves nothing out
     # IRIS headers first so pointing/description come from the instrument, not an AIA cutout or SOT cube
-    raster_names = set()
-    for path, name, key, header in sorted(
-        headers, key=lambda h: (str(h[3].get("INSTRUME", "")).startswith(("AIA", "SOT")), h[1], str(h[0]))
-    ):
+    def order(found_file):
+        path, name, _, header = found_file
+        # a gzipped copy after its plain file, which is read, but for one cut short: a FITS file is of whole blocks
+        try:
+            cut = not name.endswith(".gz") and path.stat().st_size % 2880 > 0
+        except OSError:  # gone since its header was read
+            cut = True
+        later = str(header.get("INSTRUME", "")).startswith(("AIA", "SOT"))
+        return later, name.removesuffix(".gz"), cut, name, str(path)
+
+    names = set()
+    for path, name, key, header in sorted(headers, key=order):
+        identity = (*key, name.removesuffix(".gz"))
+        if identity in names:
+            continue
+        names.add(identity)
         obs = found.setdefault(key, Observation(*key[:2]))
         _fill(obs, header)
         instrume = str(header.get("INSTRUME", ""))
         if instrume == "SJI":
             obs.sji[_sji_key(header, name)] = path
         elif instrume == "SPEC":
-            identity = (*key, name)
-            if identity in raster_names:
-                continue
-            raster_names.add(identity)
             obs.rasters.append(path)
             if not obs.windows:
                 obs.windows = [header[f"TDESC{i}"] for i in range(1, header.get("NWIN", 0) + 1)]

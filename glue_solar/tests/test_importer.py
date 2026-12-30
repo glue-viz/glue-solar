@@ -1370,6 +1370,8 @@ def test_duplicate_real_raster_is_listed_and_loaded_once(qtbot, tmp_path, irispy
     for directory in (tmp_path / "download", tmp_path / "extracted"):
         directory.mkdir()
         shutil.copy2(source, directory / source.name)
+    # and its gzipped copy, which listed as a second scan
+    (tmp_path / "download" / f"{source.name}.gz").write_bytes(gzip.compress(source.read_bytes(), 1))
 
     dialog = QtIRISImporter(tmp_path)
     qtbot.addWidget(dialog)
@@ -1381,6 +1383,12 @@ def test_duplicate_real_raster_is_listed_and_loaded_once(qtbot, tmp_path, irispy
     dialog.stack.setChecked(True)
     load_selected(qtbot, dialog)
     assert len(dialog.datasets) == 1
+    plain, gzipped = (tmp_path / "download" / f"{source.name}{end}" for end in ("", ".gz"))
+    assert dialog.observations[0].rasters == [plain]
+    # a plain file cut short, as by a gunzip that was stopped, leaves its gzipped copy
+    plain.write_bytes(plain.read_bytes()[:-5000])
+    [observation] = scan_directory(tmp_path / "download")
+    assert observation.rasters == [gzipped]
 
 
 def test_reader_failure_stays_in_dialog(qtbot, tmp_path):
