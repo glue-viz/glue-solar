@@ -842,21 +842,21 @@ def _sky_coords(viewer):
 
 def _arcsec_ratio(viewer):
     """
-    The angle a pixel spans along the viewer's y axis over the angle it spans along x, on average across the image
-    through the view center, or None off the sky (`_sky_coords`). Averaged between the outer pixel centers, since a
-    raster's steps differ by up to 15 % from one to the next and it has no coordinates past its outer pixels.
+    The angle a pixel spans along the viewer's y axis over the angle it spans along x (`sky_length`), on average across
+    the image through the view center, or None off the sky (`_sky_coords`). Averaged between the outer pixel centers,
+    since a raster's steps differ by up to 15 % from one to the next and it has no coordinates past its outer pixels; on
+    a heliographic map, whose proportions change with latitude, across the part shown.
     """
-    state, angles = viewer.state, _sky_coords(viewer)
-    if angles is None or None in (state.x_min, state.y_min):
+    state = viewer.state
+    if _sky_coords(viewer) is None or None in (state.x_min, state.y_min):
         return None
-    lon, lat = angles
     nx, ny = (state.reference_data.shape[att.axis] - 1 for att in (state.x_att, state.y_att))
     x, y = np.clip((state.x_min + state.x_max) / 2, 0, nx), np.clip((state.y_min + state.y_max) / 2, 0, ny)
-    world = lon.transform.transform(np.array([[0, y], [nx, y], [x, 0], [x, ny]]))
-    lons, lats = (u.Quantity(world[:, coord.coord_index], coord.coord_unit) for coord in (lon, lat))
-    along_x, along_y = angular_separation(lons[::2], lats[::2], lons[1::2], lats[1::2]) / [nx, ny]
-    ratio = (along_y / along_x).to_value(u.one)
-    return ratio if np.isfinite(ratio) and ratio > 0 else None
+    row, column = (0, nx), (0, ny)
+    if _heliographic(state.reference_data):
+        row, column = np.clip((state.x_min, state.x_max), 0, nx), np.clip((state.y_min, state.y_max), 0, ny)
+    (nx, along_x, _), (ny, along_y, _) = sky_length(viewer, row, (y, y)), sky_length(viewer, (x, x), column)
+    return along_y / ny / (along_x / nx) if along_x and along_y else None
 
 
 @viewer_tool
@@ -874,7 +874,8 @@ class PhysicalAspectTool(Tool):
     def __init__(self, viewer):
         super().__init__(viewer)
         self.ratio = None  # `_arcsec_ratio`, or 1, while on
-        self._aspect = None  # glue's aspect before
+        self._aspect = None  # glue's aspect before,
+        self._views = None  # and the limits before and as it came on
         state = viewer.state
         # glue gives the state the axes' height over width through this at each resize, and 'Square Pixels' fits the
         # limits to it: scaled by the ratio, it fits them to the sky's proportions
@@ -889,22 +890,32 @@ class PhysicalAspectTool(Tool):
         """Whether the image shows in its proportions on the sky, as the View menu entry's check mark says."""
         return self.ratio is not None
 
+    def _limits(self):
+        state = self.viewer.state
+        return state.x_min, state.x_max, state.y_min, state.y_max
+
     def activate(self):
         state = self.viewer.state
         if self.ratio is None:
+            before = self._limits()
             self._aspect, self.ratio = state.aspect, _arcsec_ratio(self.viewer) or 1.0
             self._fit()  # glue widens the limits to it now under 'Square Pixels' already,
             state.aspect = "equal"  # else as it switches to it
+            self._views = before, self._limits()
         else:
             self.ratio = None
-            state.aspect = self._aspect
-            self._fit()
+            state.aspect = "auto"  # else glue widens each limit set to the other's
             data = state.reference_data
-            if self._aspect == "auto" and None not in (data, state.x_att, state.y_att, state.x_min):
-                nx, ny = data.shape[state.x_att.axis], data.shape[state.y_att.axis]
-                with delay_callback(state, "x_min", "x_max", "y_min", "y_max"):  # the image fills the axes again
-                    state.x_min, state.x_max = max(state.x_min, -0.5), min(state.x_max, nx - 0.5)
-                    state.y_min, state.y_max = max(state.y_min, -0.5), min(state.y_max, ny - 0.5)
+            if None not in (data, state.x_att, state.y_att, state.x_min):
+                view, shown = self._views
+                if self._limits() != shown:  # zoomed or resized since: the image fills the axes again
+                    nx, ny = data.shape[state.x_att.axis], data.shape[state.y_att.axis]
+                    view = max(state.x_min, -0.5), min(state.x_max, nx - 0.5)
+                    view += max(state.y_min, -0.5), min(state.y_max, ny - 0.5)
+                with delay_callback(state, "x_min", "x_max", "y_min", "y_max"):
+                    state.x_min, state.x_max, state.y_min, state.y_max = view
+            self._fit()
+            state.aspect = self._aspect  # glue widens them to 'Square Pixels' as it switches to it
 
     def close(self):
         state = self.viewer.state

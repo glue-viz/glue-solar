@@ -1300,6 +1300,50 @@ def test_physical_aspect_gives_square_pixels_off_the_sky(app, irispy_test_files,
     assert (state.y_max - state.y_min) / (state.x_max - state.x_min) == pytest.approx(viewer.axes_ratio, rel=1e-3)
 
 
+@pytest.mark.parametrize("source", ["synoptic map", "raster"])
+def test_physical_aspect_off_gives_the_view_it_had(app, irispy_test_files, source):
+    # glue's 'Square Pixels', as an Image viewer opens: each on and off showed a raster's map 3 times smaller, and a map
+    # of the whole Sun, whose first and last columns are 1° apart, 300 times wider than itself
+    data = synoptic_map() if source == "synoptic map" else None
+    data = data or raster_data([find_irispy_test_file(irispy_test_files, SCANNING)])[0]
+    app.data_collection.append(data)
+    viewer = app.new_data_viewer(ImageViewer, data=data)
+    state = viewer.state
+    if source == "raster":
+        state.x_att, state.y_att = data.pixel_component_ids[0], data.pixel_component_ids[1]  # step against slit
+
+    def limits():
+        return [state.x_min, state.x_max, state.y_min, state.y_max]
+
+    def zoom(x_min, x_max, y_min, y_max):
+        with delay_callback(state, "x_min", "x_max", "y_min", "y_max"):
+            state.x_min, state.x_max, state.y_min, state.y_max = x_min, x_max, y_min, y_max
+
+    state.reset_limits()
+    assert state.aspect == "equal"
+    whole, button = limits(), viewer.toolbar.actions["solar:physical_aspect"]
+    # 359° of longitude by nearly 180° of latitude, in 359 by 179 pixels; and at 60° of latitude, by columns of 0.5° and
+    # rows of 1.27°
+    for view, ratio in ((None, 1), ((100, 120, 162, 173), 0.6366 / 0.5**2)):
+        if view is not None:
+            zoom(*(view if source == "synoptic map" else (2, 4, 40, 60)))
+        shown = limits()
+        button.trigger()
+        if source == "synoptic map":
+            proportions = (state.y_max - state.y_min) / (state.x_max - state.x_min) / viewer.axes_ratio
+            assert proportions == pytest.approx(1 / ratio, rel=0.1)
+        else:
+            assert limits() != pytest.approx(shown)
+        button.trigger()
+        assert state.aspect == "equal"
+        assert limits() == pytest.approx(shown)
+    # the whole image shown meanwhile, as by Home, stays whole
+    button.trigger()
+    state.reset_limits()
+    button.trigger()
+    assert limits() == pytest.approx(whole)
+
+
 def _separation(lon, lat, unit):
     """The great-circle angle in arcsec between two world positions, longitudes ``lon`` and latitudes ``lat``."""
     return angular_separation(lon[0] * unit, lat[0] * unit, lon[1] * unit, lat[1] * unit).to_value(u.arcsec)
@@ -1354,14 +1398,19 @@ def test_sky_length_of_a_map_in_degrees_without_an_observer_distance(app):
     assert (pixels, arcsec, km) == (pytest.approx(np.hypot(23, 270) + 180), pytest.approx(expected), None)
 
 
-def test_measure_gives_degrees_and_km_on_the_sun_on_a_heliographic_map(app):
-    # as GONG's synoptic maps: 1° of longitude a column, and sines of latitude; 10° of the equator were 26.8 million km,
-    # as seen from the Earth
+def synoptic_map():
+    """A heliographic map of the whole Sun as GONG's: 1° of longitude a column, and rows even in sine of latitude."""
     wcs = WCS(naxis=2)
     wcs.wcs.ctype, wcs.wcs.cunit = ("CRLN-CEA", "CRLT-CEA"), ("deg", "deg")
     wcs.wcs.crpix, wcs.wcs.crval, wcs.wcs.cdelt = (180.5, 90.5), (180, 0), (-1, np.degrees(2 / 180))
     data = Data(label="synoptic", field=np.zeros((180, 360)), coords=wcs)
     data.meta["DATE-OBS"] = "2019-10-04"
+    return data
+
+
+def test_measure_gives_degrees_and_km_on_the_sun_on_a_heliographic_map(app):
+    # 10° of the equator were 26.8 million km, as seen from the Earth
+    data = synoptic_map()
     app.data_collection.append(data)
     viewer = app.new_data_viewer(ImageViewer, data=data)
     assert sky_length(viewer, [100, 110], [89.5, 89.5]) == pytest.approx((10, 36000, np.radians(10) * 695700))
@@ -1369,7 +1418,7 @@ def test_measure_gives_degrees_and_km_on_the_sun_on_a_heliographic_map(app):
     tool = viewer.toolbar.tools["solar:measure"]
     mouse(viewer, "button_press_event", 100, 89.5)
     mouse(viewer, "button_release_event", 110, 89.5)
-    lon, lat = wcs.pixel_to_world_values(*tool._line.get_data())
+    lon, lat = data.coords.pixel_to_world_values(*tool._line.get_data())
     degrees = _separation(lon, lat, u.deg) / 3600
     assert tool.label.text().endswith(f"px · {degrees:.2f}° · {np.radians(degrees) * 695700:,.0f} km")
     # along the line drawn, as its path diagram's table: not the short way round the Sun, nor over the pole
