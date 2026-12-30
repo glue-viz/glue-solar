@@ -263,7 +263,7 @@ def test_the_quicklook_shows_a_regridded_raster(app, qtbot, tmp_path, irispy_tes
     spectrogram = viewers["spectrogram"]
     frame = sji_viewer.state.slices[0]
     spectrogram.state.slices = (GAP + 5, *spectrogram.state.slices[1:])
-    qtbot.waitUntil(lambda: readout(sji_viewer).endswith(" · NO MATCH"))
+    qtbot.waitUntil(lambda: " · NO MATCH · exp " in readout(sji_viewer))
     assert readout(spectrogram) == ""
     assert sji_viewer.state.slices[0] == frame
     # a slit-jaw master moves the raster to the pixel nearest each frame's time, never into the gap

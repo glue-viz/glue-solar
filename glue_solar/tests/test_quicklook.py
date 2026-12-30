@@ -686,7 +686,9 @@ def test_the_quicklook_panels_status_lines_are_short(bare_app, irispy_test_files
     assert plain.statusBar().currentMessage() == plain.toolbar.active_tool.status_tip
     frame = viewers["sji"][0].state.slices[0]
     clock = np.datetime_as_string(sji[sji.id["Time"]][frame, 0, 0], unit="s")[11:]
-    assert readout(viewers["sji"][0]).startswith(f"{clock} · exp ")
+    # the exposure after the time sync, which a slit-jaw panel, narrow beside three others, cut
+    at, sync, exposure = readout(viewers["sji"][0]).split(" · ")
+    assert (at, "Δt" in sync, exposure[:4]) == (clock, True, "exp ")
     waves, state = describe.wavelengths(raster)[0], raster_map.state
     assert readout(raster_map).startswith(f"{waves[state.slices[2]]:.2f} Å · ")
     assert "Å" not in readout(viewers["spectrogram"])  # along its x axis
@@ -766,7 +768,7 @@ def test_the_time_sync_reads_plainly(bare_app, qtbot, irispy_test_files):
     lead(sji_viewer)
     window = point_window(bare_app)
     settle(qtbot, window)
-    assert readout(sji_viewer).endswith(f" · {leads()}")
+    assert leads() in readout(sji_viewer).split(" · ")
     assert leads() in [row[-1] for row in rows(window)]
     menu_action(viewers["map"], POINT_CURVES).trigger()
     qtbot.waitUntil(lambda: bool(markers(bare_app)))
@@ -6178,7 +6180,7 @@ def test_the_point_window_places_the_point_on_each_slit_jaw_image(bare_app, qtbo
 
     def sync(viewer):
         """The time sync as the viewer's Frame time readout gives it."""
-        return readout(viewer).rsplit(" · ", 1)[1]
+        return readout(viewer).split(" · ")[-2]  # before the exposure
 
     def expected(exposure, slit):
         wavelength = viewers["map"].state.slices[2]

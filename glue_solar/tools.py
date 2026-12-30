@@ -604,11 +604,6 @@ class FrameTimeTool(Tool, HubListener):
                 text += " · file missing" if files == 1 else f" · {missing} of {files} files missing"
         elif _blank(data, view):
             text += " · no data"
-        exposure = data.find_component_id("Exposure time")
-        if exposure is not None:
-            seconds = unbroadcast(data[exposure, view])  # one per frame, as the time
-            shortest, longest = f"{np.nanmin(seconds):.4g}", f"{np.nanmax(seconds):.4g}"
-            text += f" · exp {shortest} s" if shortest == longest else f" · exp {shortest}–{longest} s"
         where = self.coordinator.point_on(self.viewer)
         if where is not None and not self.coordinator.on_frame(self.viewer, where):
             text += " · outside SJI FOV"
@@ -616,6 +611,11 @@ class FrameTimeTool(Tool, HubListener):
             text += " · outside raster FOV"
         if status is not None:
             text += f" · {_sync_text(status)}"
+        exposure = data.find_component_id("Exposure time")
+        if exposure is not None:  # last, as a narrow panel cuts the end
+            seconds = unbroadcast(data[exposure, view])  # one per frame, as the time
+            shortest, longest = f"{np.nanmin(seconds):.4g}", f"{np.nanmax(seconds):.4g}"
+            text += f" · exp {shortest} s" if shortest == longest else f" · exp {shortest}–{longest} s"
         self.label.setText(" · ".join(filter(None, (wavelength, text))))
         self.label.setToolTip("\n".join(filter(None, (_frame_time(data, view), _pointing(data.meta, view[0])))))
 

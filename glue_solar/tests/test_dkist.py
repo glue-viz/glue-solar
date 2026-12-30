@@ -1463,24 +1463,24 @@ def test_a_dkist_raster_s_steps_follow_its_context_imager_s_frames_in_time_at_it
     # step 1, 40 s
     point(1, 2)
     qtbot.wait(100)
-    assert readout(viewers["map"]).endswith("NO MATCH Δt = +12.0 s")
+    assert "NO MATCH Δt = +12.0 s" in readout(viewers["map"])
     slide(panel, 0, 4)
     qtbot.waitUntil(lambda: coord.point.slices[2].start == 1, timeout=60_000)
     assert coord.point.slices[1].start == 1
-    assert readout(viewers["map"]).endswith("Δt +4.0 s")
+    assert "Δt +4.0 s" in readout(viewers["map"])
     # the raster leading again, step 2 of repeat 1, 50 s, moves the frame to 6, 54 s
     lead(viewers["map"])
     point(1, 2)
     qtbot.waitUntil(lambda: panel.state.slices[0] == 6, timeout=60_000)
-    assert readout(panel).endswith("Δt +4.0 s")
-    assert readout(viewers["map"]).endswith(leads())
+    assert "Δt +4.0 s" in readout(panel)
+    assert leads() in readout(viewers["map"])
     assert synced[-1][2] == 0.02  # which marks the exposure on a time plot, repeat 0's before
     # and after Clear point its repeat slider, to repeat 0's step 2, 20 s, frame 2, where no time sync ran
     menu_action(viewers["map"], "Clear point").trigger()
     qtbot.wait(100)
     slide(viewers["map"], 1, 0)
     qtbot.waitUntil(lambda: panel.state.slices[0] == 2, timeout=60_000)
-    assert readout(panel).endswith("Δt -2.0 s")
+    assert "Δt -2.0 s" in readout(panel)
 
 
 def test_a_click_on_a_sit_and_stare_raster_s_context_image_takes_the_step_nearest_its_frame_s_time(qtbot, monkeypatch):
@@ -1670,7 +1670,7 @@ def test_a_cryo_nirsp_context_image_takes_its_spectrograph_s_step_stokes_paramet
     # the context image leading, at the measurement it takes from the raster's point, which times both alike
     coordinator.group.subset_state = PixelSubsetState(raster, [*map(slice, (0, 2, 0, 3), (1, 3, 1, 4)), slice(None)])
     qtbot.waitUntil(lambda: panel.state.slices[:3] == (0, 2, 0), timeout=60_000)
-    assert readout(viewers["map"]).endswith("Δt +0.0 s")
+    assert "Δt +0.0 s" in readout(viewers["map"])
     # turned off and on again in the Panels list, it comes back at the step nearest the point's, moved meanwhile, and
     # leads from there, where its old step took the point back
     panels = panels_list(app)
