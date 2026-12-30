@@ -591,6 +591,12 @@ def test_an_image_buffer_of_a_dkist_dataset_reads_only_the_files_of_the_pixels_i
     # file too, of a ViSP map 500 files where its view samples 34
     buffer = data.compute_fixed_resolution_buffer([(0, 2, 2), (0, 9, 10), 12], target_cid=data.main_components[0])
     np.testing.assert_array_equal(buffer, expected)
+    # and a subset's: a region drawn on one VBI tile held the window 25 s for each other tile in the viewer
+    middle = np.median(expected)
+    mask = data.compute_fixed_resolution_buffer(
+        [(0, 2, 2), (0, 9, 10), 12], subset_state=data.main_components[0] > middle
+    )
+    np.testing.assert_array_equal(mask, expected > middle)
     assert sorted(opened) == ["0.fits", "2.fits"]
 
 
