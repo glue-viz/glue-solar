@@ -2314,6 +2314,23 @@ def test_a_quicklook_s_tab_closes_once_its_data_are_all_removed(bare_app, qtbot,
     assert list(map(list, bare_app.viewers)) == [[], [added]]
 
 
+def test_the_exposure_s_subset_goes_with_the_light_curves_it_marks(bare_app, qtbot, irispy_test_files):
+    collection, tree = bare_app.data_collection, bare_app._layer_widget.ui.layerTree
+    raster, sji = sit_and_stare(irispy_test_files)
+    viewers = quicklook(bare_app, [raster, sji])
+    [point] = collection.subset_groups
+    for left in ([raster, sji], []):
+        menu_action(viewers["map"], POINT_CURVES).trigger()
+        qtbot.waitUntil(lambda: len(markers(bare_app)) == 1)
+        tree.grab()
+        for data in [data for data in collection if data not in left]:
+            collection.remove(data)
+        assert markers(bare_app) == []
+        tree.grab()  # not its row, which raises
+        qtbot.wait(20)
+        assert list(collection.subset_groups) == ([point] if left else [])
+
+
 def test_each_follower_viewer_reads_its_own_frame(bare_app, qtbot, irispy_test_files):
     raster, sji = sit_and_stare(irispy_test_files)
     viewers = quicklook(bare_app, [raster, sji])

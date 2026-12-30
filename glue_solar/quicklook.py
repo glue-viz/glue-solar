@@ -204,9 +204,9 @@ class Coordinator(HubListener):
 
     def _forget(self, message):
         """
-        Let a removed dataset go, with its memory map and file handle: drop what names it, empty a quicklook point on it
-        as Clear point does, and draw the raster overlays and field-of-view boxes again; then give the SST cubes left
-        their time keys (`_share_times`).
+        Let a removed dataset go, with its memory map and file handle: drop what names it, with the exposure marked on a
+        light curve (`_mark`), empty a quicklook point on it as Clear point does, and draw the raster overlays and
+        field-of-view boxes again; then give the SST cubes left their time keys (`_share_times`).
         """
         data = message.data
 
@@ -225,6 +225,9 @@ class Coordinator(HubListener):
         for group in self._owners:
             if names(group.subset_state):
                 group.subset_state = SubsetState()
+        if self.marker in self.data_collection.subset_groups and names(self.marker.subset_state):
+            self.data_collection.remove_subset_group(self.marker)
+            self.marker = None  # made again (`_mark`) for a light curve left
         if names(self._kept) or names(self._outside):
             self._kept, self._outside = (None, None, None, None), (None, None)
         self._placed = self._footprint = self._field = self._tiles = (None, None)
