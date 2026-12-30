@@ -50,9 +50,9 @@ Shifting the pointing
 IRIS pointing can be off by an arcsecond or two between a slit-jaw image and its raster, or against
 AIA. Choose "IRIS: shift pointing…" and type Δx and Δy in arcsec, added to the helioprojective
 longitude and latitude; 0, 0 removes the offset. A raster window shifts with the other windows of its
-file. Every viewer, readout and link follows, and so do the data made from it. Chosen on those, it
-shifts the dataset they were made from. Only IRIS data shift: shift them against a map. Draw a
-quicklook's region again after shifting its dataset.
+file. Every viewer, readout, link and light curve at the point follows, and so do the data made from
+it. Chosen on those, it shifts the dataset they were made from. Only IRIS data shift: shift them
+against a map. Draw a quicklook's region again after shifting its dataset.
 
 To co-align a slit-jaw image with its raster:
 

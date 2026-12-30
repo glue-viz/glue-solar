@@ -4885,6 +4885,19 @@ def test_shift_pointing_moves_the_readout_and_what_the_raster_meets(
         shift_pointing_iris(plain, collection)
 
 
+def test_shift_pointing_reads_the_slit_jaw_light_curve_again(bare_app, qtbot, monkeypatch, irispy_test_files):
+    raster, sji = sit_and_stare(irispy_test_files)
+    viewers = quicklook(bare_app, [raster, sji])
+    menu_action(viewers["map"], POINT_CURVES).trigger()
+    [_, curve] = [layer.layer for layer in bare_app.viewers[-1][-1].state.layers if isinstance(layer.layer, Data)]
+    [_, slit, _] = expected_start(raster)
+    before = curve[curve.id["Value"]].copy()
+    shift(monkeypatch, sji, bare_app.data_collection, (2, 1))
+    expected = expected_sji_curve(raster, sji, slit)
+    assert not np.array_equal(expected, before, equal_nan=True)
+    qtbot.waitUntil(lambda: np.testing.assert_array_equal(curve[curve.id["Value"]], expected))
+
+
 def follow(viewer):
     """Make Follow/lock the viewer's mouse mode."""
     viewer.toolbar.active_tool = "solar:follow_lock"

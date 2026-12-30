@@ -167,6 +167,7 @@ class Coordinator(HubListener):
         self._viewers = {}  # registered viewer -> its callbacks
         self._shows = {}  # registered viewer -> the reference data its sliders were last set for
         self._owners = {}  # a quicklook's point group -> the viewers it drives
+        self.placings = 0  # the pointings changed so far (`place_again`), after which `_PointCurves` reads again
         self._placed = (None, None)  # point_on's last (raster, pixel, slit-jaw, frame) and answer
         self._tiles = (None, None)  # tile_on's last (point_on's key, tiles) and answer
         self._slits = {}  # (DKIST raster, its indices the slit moves along) -> its slit table (`_slit_table`)
@@ -431,7 +432,11 @@ class Coordinator(HubListener):
             self._watchers.remove(watcher)
 
     def place_again(self):
-        """Place the point and the raster overlays again, as after a pointing changed ('IRIS: shift pointing…')."""
+        """
+        Place the point and the raster overlays again and read its slit-jaw light curves again, as after a pointing
+        changed ('IRIS: shift pointing…').
+        """
+        self.placings += 1
         self._placed = self._footprint = self._field = (None, None)
         self._timer.start()  # the sync redraws them
         self._unsynced_overlays(self.overlays | self.fields)
@@ -2656,35 +2661,37 @@ class _PointCurves(QObject):
     """
     Keep the light curves at the point (`_point_curves`) at the point of ``group`` while it is a Pixel selection on
     ``raster``'s file: a moment after the point moves to another slit position, or a stack's step, or a scanning
-    raster's step, so that a drag or playback does not wait for them. Each stops once it or its dataset leaves the data
-    collection, and all once the raster does.
+    raster's step, or a pointing changes, so that a drag or playback does not wait for them. Each stops once it or its
+    dataset leaves the data collection, and all once the raster does.
     """
 
     def __init__(self, coordinator, group, raster):
         super().__init__()
         self.coordinator, self.group, self.raster = coordinator, group, raster
-        self.curves, self.pixel = [], None  # (curve, its dataset, its wavelength pixels), and the pixel they show
+        self.curves, self.shown = [], None  # (curve, its dataset, its wavelength pixels), and the `point` they show
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(250)
         self._timer.timeout.connect(self.refresh)
 
     def point(self):
-        return _curve_pixel(self.group, self.raster)
+        """The point's pixel (`_curve_pixel`) and `Coordinator.placings`, or None without a point."""
+        pixel = _curve_pixel(self.group, self.raster)
+        return None if pixel is None else (pixel, self.coordinator.placings)
 
     def _synced(self, *_):
         collection = self.coordinator.data_collection
         self.curves = [entry for entry in self.curves if entry[0] in collection and entry[1] in collection]
         if not self.curves or self.raster not in collection:
             self.coordinator.remove_listener(self._synced)
-        elif self.point() not in (None, self.pixel):
+        elif self.point() not in (None, self.shown):
             self._timer.start()
 
     def refresh(self):
-        pixel = self.point()
-        if pixel in (None, self.pixel):
+        point = self.point()
+        if point in (None, self.shown):
             return
-        self.pixel = pixel
+        self.shown, (pixel, _) = point, point
         for curve, source, band in self.curves:
             times, values = _curve(source, self.raster, pixel, band)
             curve.update_components({curve.id["Time"]: times, curve.id["Value"]: values})
@@ -2759,7 +2766,7 @@ def _point_curves(viewer):
         curve.meta = {name: source.meta[name] for name in ("OBSID", "STARTOBS")}
         curve.style.color = to_hex(f"C{i % 10}")  # glue gives every dataset the same gray
         follower.curves.append((curve, source, band))
-    follower.pixel = pixel
+    follower.shown = follower.point()
     curves = [curve for curve, *_ in follower.curves]
     collection.extend(curves)
     links = [LinkSame(curves[0].id[name], curve.id[name]) for curve in curves[1:] for name in ("Time", "Value")]
