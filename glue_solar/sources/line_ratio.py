@@ -333,4 +333,4 @@ def line_ratio_iris(layers, data_collection):
         text, title = f"Mapping the O IV density{first}…", "Could not map the line ratio"
         analysis.start(data_collection, text, title, o_iv_density, *asked, view=True)
         return
-    analysis._add(data_collection, analysis._application(data_collection), None, None, True, asked)
+    analysis._add(data_collection, analysis._application(data_collection), None, None, True, None, asked)

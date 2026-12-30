@@ -6466,6 +6466,36 @@ def test_results_open_in_rows_of_their_own_below_the_panels(bare_app, qtbot, iri
     assert not glue_solar.quicklook._results(bare_app.current_tab)
 
 
+def test_an_analysis_opens_its_maps_in_the_tab_it_was_started_from(bare_app, qtbot, scans):
+    # in the tab shown as it ended, below another observation's panels
+    bare_app.show()
+    _, viewers = [quicklook(bare_app, [data]) for data in scans]
+    collection, tabs = bare_app.data_collection, bare_app.tab_widget
+    theirs, mine = collection.subset_groups
+    started, shown = tabs.widget(tabs.count() - 2), tabs.currentWidget()
+    results = glue_solar.quicklook._results
+
+    def run():
+        tabs.setCurrentWidget(started)
+        analysis.start(collection, "Computing…", "Could not", line_moments, scans[0], 1334.53, view=True)
+        tabs.setCurrentWidget(shown)  # its result waits for the event loop
+
+    run()
+    viewers["map"].toolbar.active_tool = "select:rectangle"
+    qtbot.waitUntil(lambda: not _RUNNING)
+    assert [viewer.state.layers[0].attribute.label for viewer in results(started)] == ["intensity", "velocity"]
+    assert results(shown) == []
+    # the tab shown is left as it was, its tool on, and the maps have the point of their own tab
+    assert (tabs.currentWidget(), bare_app.session.edit_subset_mode.edit_subset) == (shown, [mine])
+    assert viewers["map"].toolbar.active_tool.tool_id == "select:rectangle"
+    for viewer in results(started):
+        assert {layer.layer.group for layer in viewer.state.layers if getattr(layer.layer, "group", None)} == {theirs}
+    run()
+    bare_app.close_tab(tabs.indexOf(started), warn=False)
+    qtbot.waitUntil(lambda: not _RUNNING)
+    assert len(results(shown)) == 2
+
+
 def test_a_result_moved_to_another_tab_closes_after_its_first_tab(bare_app, qtbot, irispy_test_files):
     # its close then stopped at the tab deleted, and each result closed left a timer in its tab
     raster, sji = sit_and_stare(irispy_test_files)

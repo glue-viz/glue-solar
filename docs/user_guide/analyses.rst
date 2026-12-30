@@ -8,8 +8,9 @@ Each analysis is in the right-click menu of a dataset in the data collection, bu
 maps, which start on a Profile viewer's "Fit" tab. The Analyze menu of a quicklook's panel has those
 of the panel's dataset too, without "IRIS: ", but for "Line ratio diagnostic…", which takes two. An
 analysis runs in the background while glue's status bar says so. Its result is a new dataset, linked
-with the other IRIS data, which opens in an Image viewer in the current tab, below a quicklook's
-panels, with its point, which a click on it moves. A stack's result has a scan slider, each scan's as
+with the other IRIS data, which opens in an Image viewer in the tab the analysis was started from,
+below a quicklook's panels, with its point, which a click on it moves. glue stays at the tab you
+turned to meanwhile; if you closed the first, the result opens there. A stack's result has a scan slider, each scan's as
 that scan alone gives it, and opens at the scan shown; a click takes the scan it shows. Its ``Time``
 is that of each raster step. The result's ``meta`` holds the observation's ``OBSID`` and ``STARTOBS``
 and the settings used, which tell a repeated analysis's results apart, named ``…_01`` and on. To save
