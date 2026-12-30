@@ -622,7 +622,8 @@ class CursorReadoutTool(Tool):
         value = data[layer.attribute, tuple(bands[i].slice if i in bands else at for i, at in enumerate(view))]
         for i in sorted(bands, reverse=True):  # as the image shows it; ``get_sliced_data`` would drop its cached buffer
             value = bands[i].function(value, axis=-1)
-        return f"{text} | {layer.attribute.label} = {_value_text(value)}{' (band)' if bands else ''}"
+        # a narrow panel's frame time cuts off the end: the value first, and the attribute, which seldom changes, last
+        return f"{_value_text(value)}{' (band)' if bands else ''} | {text} | {layer.attribute.label}"
 
 
 @viewer_tool

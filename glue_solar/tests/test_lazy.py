@@ -641,7 +641,7 @@ def hover(viewer, x, y):
     from glue_solar.tests.helpers import mouse
 
     mouse(viewer, "motion_notify_event", x, y)
-    return viewer.statusBar().currentMessage()
+    return viewer.statusBar().currentMessage().partition(" | ")[2]  # after the value
 
 
 def time_and_exposure(data, pixel):

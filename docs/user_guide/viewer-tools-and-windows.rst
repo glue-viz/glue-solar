@@ -103,9 +103,10 @@ Image viewer
        image's time, on a helioprojective image (see :ref:`glue_solar_users_guide_loading_dkist_datasets`).
      -
    * - View → "Cursor readout"
-     - Show the position, time, exposure time and value under the mouse in the status bar, with the
-       Doppler velocity on a window with a rest wavelength. Over a wavelength band the value is the
-       band's, as the map shows it, marked "(band)".
+     - Show the value under the mouse in the status bar, then the position, time and exposure time, with
+       the Doppler velocity on a window with a rest wavelength. The frame time covers the end of it in a
+       narrow viewer: widen the viewer, or turn "Frame time" off. Over a wavelength band the value is
+       the band's, as the map shows it, marked "(band)".
      - W
    * - The spectrum icon
      - Open a Profile viewer of the image's data.

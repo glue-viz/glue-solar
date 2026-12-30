@@ -733,11 +733,12 @@ def test_cursor_readout_shows_position_and_value(app, qtbot, irispy_test_files):
     event = move_to(10, 20)
     message = viewer.statusBar().currentMessage()
     assert message == tool.describe(event.xdata, event.ydata)
-    assert message.startswith(viewer.axes.format_coord(event.xdata, event.ydata))
-    name = viewer.layers[0].state.attribute.label
-    assert message.endswith(f"| {name} = {float(sji[viewer.layers[0].state.attribute, (0, 20, 10)]):.6g}")
+    name = viewer.layers[0].state.attribute
+    where = viewer.axes.format_coord(event.xdata, event.ydata)
+    # the value first, which a narrow panel's frame time does not cut off, and the attribute last
+    assert message == f"{float(sji[name, (0, 20, 10)]):.6g} | {where} | {name.label}"
     viewer.state.slices = (5, 0, 0)
-    assert tool.describe(10, 20).endswith(f"| {name} = {float(sji[viewer.layers[0].state.attribute, (5, 20, 10)]):.6g}")
+    assert tool.describe(10, 20).startswith(f"{float(sji[name, (5, 20, 10)]):.6g} | ")
     assert tool.describe(-3, 20) == viewer.axes.format_coord(-3, 20)  # outside the image: position only
     status = viewer.statusBar().currentMessage
     qtbot.waitUntil(lambda: status() == tool.describe(event.xdata, event.ydata) != message)  # under the still mouse
@@ -762,7 +763,8 @@ def test_cursor_readout_shows_position_and_value(app, qtbot, irispy_test_files):
     still = Data(label="still", flux=np.full((4, 5), 3.5))
     app.data_collection.append(still)
     other = app.new_data_viewer(ImageViewer, data=still)
-    assert other.toolbar.tools["solar:cursor_readout"].describe(1, 1).endswith(" | flux = 3.5")
+    text = other.toolbar.tools["solar:cursor_readout"].describe(1, 1)
+    assert text == f"3.5 | {other.axes.format_coord(1, 1)} | flux"
 
 
 @pytest.mark.filterwarnings("ignore:Mean of empty slice:RuntimeWarning")
@@ -2241,7 +2243,7 @@ def test_band_shows_the_mean_about_the_wavelength_slider(app, monkeypatch):
     if "solar:cursor_readout" in viewer.toolbar.tools:  # the map's value under the mouse, not its center wavelength's
         viewer.axes.figure.canvas.draw()
         text = viewer.toolbar.tools["solar:cursor_readout"].describe(1, 2)
-        assert text.endswith(f" | flux = {np.nanmean(flux[1, 1, 2, 5:10]):.6g} (band)")
+        assert text.startswith(f"{np.nanmean(flux[1, 1, 2, 5:10]):.6g} (band) | ")
     # it follows the slider, as A and S and a drag move it, cut at the end of the axis, and stays on a scan move
     sliders = viewer.options_widget().slice_helper._sliders
     for move in (
