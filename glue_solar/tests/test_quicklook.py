@@ -72,6 +72,7 @@ from glue_solar.sources.iris import export_ecsv, link_iris, shift_pointing_iris
 from glue_solar.sources.loaders.iris import _RUNNING, image_data, keep_hpc_linked, raster_data
 from glue_solar.sources.moments import line_moments
 from glue_solar.tests.helpers import (
+    check_labels,
     count_tick_work,
     inversions,
     linked_data,
@@ -1458,6 +1459,14 @@ class NumericalChanges(HubListener):
     def __init__(self, hub):
         self.changed = []
         hub.subscribe(self, NumericalDataChangedMessage, handler=lambda message: self.changed.append(message.data))
+
+
+@pytest.mark.parametrize("size", [(2.7, 1.4), (3.1, 1.6), (3.6, 2.1), (11, 2), (14, 9)])  # inches
+def test_the_spectrum_panel_s_labels_fit(bare_app, irispy_test_files, size):
+    spectrum = quicklook(bare_app, sit_and_stare(irispy_test_files))["spectrum"]
+    spectrum.state.x_min, spectrum.state.x_max = 1391.1, 1406.2  # as wide as Mg II k's, with ticks such as '1392.5'
+    spectrum.state.y_axislabel = "Data values [DN_IRIS_NUV]"
+    assert len(check_labels(spectrum, *size)) >= (1 if size[0] < 3 else 2)
 
 
 def test_light_curves_at_the_point(bare_app, qtbot, tmp_path, irispy_test_files):

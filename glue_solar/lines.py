@@ -18,6 +18,7 @@ from glue.viewers.profile.state import ProfileViewerState
 from glue_qt.utils.decorators import messagebox_on_error
 from matplotlib.lines import Line2D
 from matplotlib.text import Text
+from matplotlib.ticker import MaxNLocator
 from matplotlib.transforms import blended_transform_factory
 from qtpy import QtWidgets
 from qtpy.QtCore import Qt
@@ -364,12 +365,29 @@ class DopplerConverter(SimpleAstropyUnitConverter):
             return (values * u.Unit(original_units)).to_value(target_units, u.doppler_optical(rest * u.AA))
 
 
+def _room(axis):
+    """How many tick labels such as '2797.5' fit side by side on the x axis ``axis``; matplotlib counts shorter ones."""
+    return max(axis.get_tick_space() * 3 // 5, 1)
+
+
+class _FewTicks(MaxNLocator):
+    """matplotlib's own ticks, no more than have `_room`, and two at least from where a step half as long still fits."""
+
+    def __init__(self):
+        super().__init__(steps=[1, 2, 2.5, 5, 10])
+
+    def __call__(self):
+        room = _room(self.axis)
+        self.set_params(nbins=min(room, 9), min_n_ticks=1 if room < 3 else 2)
+        return super().__call__()
+
+
 @viewer_tool
 class VelocityTool(Tool, HubListener):
     """
     The 'Velocity axis' button of a Profile viewer: a top axis of the Doppler velocity (`DopplerConverter`) from the
     `rest_wavelength` of its data, while its x axis is their wavelength in a length unit; it also gives glue's axes
-    their units (see :ref:`Viewer tools <glue_solar_users_guide_viewer_tools_and_windows>`).
+    their units, in labels that fit a small panel (see :ref:`Viewer tools <glue_solar_users_guide_viewer_tools_and_windows>`).
     """
 
     #: :meta hide-value:
@@ -395,6 +413,8 @@ class VelocityTool(Tool, HubListener):
         viewer.state.add_callback("layers", self._unit_y)  # after glue's own y unit choices
         self._label_x()
         self._unit_y()
+        viewer.axes.xaxis.set_major_locator(_FewTicks())
+        viewer.axes.yaxis.label.set_wrap(True)  # 'Data values [DN_IRIS_NUV]' is longer than a quicklook's row is high
         self._hub = viewer.session.hub
         self._hub.subscribe(self, DataUpdateMessage, handler=self._rest_changed, filter=self._is_reference_meta)
         viewer.destroyed.connect(self._forget)  # also for a viewer torn down without closing its tools
