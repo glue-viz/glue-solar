@@ -221,7 +221,12 @@ on one selects the same place on the Sun in the others. Maps, SST cubes, AIA cut
 another observation, and files opened with "File → Open Data Set" link only on request. Choose
 "Link helioprojective coordinates" in the "Plugins" menu once they are loaded, and again after
 loading more. With no IRIS data loaded, they link to the first of them, so SST cubes link to each
-other.
+other. The status bar then says what is linked, and what is left out and why.
+
+Maps seen from different places, such as STEREO's or Solar Orbiter's and AIA's, are not linked to each
+other, as their coordinates of the same place on the Sun differ: each links to the data seen from its
+own place. Link two of them with glue's "WCS link", which converts between them: click "Link Data" in
+glue's toolbar, select both datasets, then choose "Create advanced link → Astronomy → WCS link".
 
 - A region on a raster map or a map selects, in each slit-jaw frame, the pixels inside it at that
   frame's own pointing.

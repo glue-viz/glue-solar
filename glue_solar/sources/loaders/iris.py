@@ -42,8 +42,11 @@ from qtpy.QtCore import QEvent, QSettings, Qt, QTimer, Signal
 
 import astropy.units as u
 from astropy.io import fits
+from astropy.utils.exceptions import AstropyUserWarning
 from astropy.wcs import WCS, WCSHDO_P17, WCSHDO_all
 from astropy.wcs.wcsapi.wrappers import BaseWCSWrapper, SlicedLowLevelWCS
+
+from sunpy.coordinates import get_earth
 
 from ..maps import _Style
 from .lazy import LazyData, RawComponent, RawStack, allow_open_files, fill_mask, iris_mask
@@ -942,16 +945,39 @@ class _ScanAt:
         return cls(rec["scans"])
 
 
+# How far apart, in AU, the observers of two datasets linked by their longitude and latitude may be: a place on the Sun
+# is then up to 19" off, and L1's spacecraft, such as SOHO, 0.01 AU from the Earth, stay linked with those near it
+_NEAR = 0.02
+
+
+def _observer(data):
+    """The place of its observer from the Earth's at its time, in AU, Stonyhurst axes: 0, 0, 0 if it names none."""
+    with warnings.catch_warnings(action="ignore", category=AstropyUserWarning):  # of a spectral cube that names none
+        classes = data.coords.world_axis_object_classes
+    for _, _, kwargs, *_ in classes.values():
+        observer = getattr(kwargs.get("frame"), "observer", None)
+        if getattr(observer, "obstime", None) is not None:
+            return (observer.cartesian - get_earth(observer.obstime).cartesian).xyz.to_value(u.AU)
+    return np.zeros(3)
+
+
+def _near(data, other):
+    """Whether the observers of ``data`` and ``other`` are within `_NEAR` of each other."""
+    return np.linalg.norm(_observer(data) - _observer(other)) <= _NEAR
+
+
 def link_hpc(data_collection, others=()):
     """
     The links, for the caller to add, of the helioprojective longitude and latitude of every IRIS dataset and of
     those of ``others`` to the first IRIS dataset's, else, with no IRIS data, to the first of ``others``, by
     physical type, in arcsec (`LinkSame`) or converted (`LinkSameWithUnits`), and of each stack's scan and each SST
     cube's time to the frames of the others, and of each SST cube's time to the other SST cubes' scans, skipping pairs
-    linked already; see the loading guide's Linking. The plain WCS of each other dataset linked goes behind
-    ``WCS_LOCK`` in place; each SST cube's ``meta['IRIS observation']`` names the IRIS observation timed nearest it, if
-    linked. A DKIST dataset's time and the IRIS data's are linked at the nearest frames, and a DKIST raster's step and
-    slit pixel to the IRIS data's longitude and latitude.
+    linked already; see the loading guide's Linking. A dataset of ``others`` whose observer is farther than `_NEAR` from
+    the first's, such as STEREO or Solar Orbiter from the Earth, links to the first of ``others`` `_near` it instead, if
+    any. The plain WCS of each other dataset linked goes behind ``WCS_LOCK`` in place; each SST cube's
+    ``meta['IRIS observation']`` names the IRIS observation timed nearest it, if linked. A DKIST dataset's time and the
+    IRIS data's are linked at the nearest frames, and a DKIST raster's step and slit pixel to the IRIS data's longitude
+    and latitude.
     """
     from glue_solar import describe  # which imports this module
     from glue_solar.sources.dkist import (  # which imports this module
@@ -973,23 +999,26 @@ def link_hpc(data_collection, others=()):
     keys = {describe.observation_key(data) for data in iris if describe.role(data) in ("raster", "sji")} - {None}
     iris |= {data for data in read if describe.observation_key(data) in keys}
     anchors, links, cubes, placed = {}, [], set(), set(iris)
-    # IRIS datasets first, AIA cutouts and SOT cubes last of them, so that the first is the one every dataset links to,
-    # whatever the load order
+    # IRIS datasets first, AIA cutouts and SOT cubes last of them, so that the first is the one every dataset seen from
+    # near the Earth links to, whatever the load order
     for data in sorted(data_collection, key=lambda data: (data not in iris, describe.role(data) == "aia")):
         asked = data in iris or data in others
         # glue's world components are in numpy order, the reverse of the WCS world axes
         physical_types = getattr(data.coords, "world_axis_physical_types", None) or ()
         for physical_type, cid in zip(physical_types[::-1], data.world_component_ids):
             if physical_type and physical_type.startswith("custom:pos.helioprojective."):
-                # the first IRIS dataset, sorted first, else the first dataset asked for
-                anchor = anchors.setdefault(physical_type, cid) if asked else anchors.get(physical_type, cid)
-                pair = frozenset((anchor, cid))
-                if not (asked or pair in linked):
+                # the first IRIS dataset, sorted first, and the first dataset asked for seen from each other place
+                firsts = anchors.setdefault(physical_type, [])
+                if asked:
+                    anchor = next((first for first in firsts if data in iris or _near(data, first.parent)), None)
+                    if anchor is None:  # placed and locked too
+                        firsts.append(cid)
+                    elif frozenset((anchor, cid)) not in linked:
+                        # LinkSame only between two datasets in arcsec, such as IRIS pairs, not a sunpy map's degrees
+                        same = isinstance(data.coords, _GlueWCS) and isinstance(anchor.parent.coords, _GlueWCS)
+                        links.append((LinkSame if same else LinkSameWithUnits)(anchor, cid))
+                elif not any(frozenset((first, cid)) in linked for first in firsts):
                     continue
-                if anchor is not cid and pair not in linked:  # an asked anchor is placed and locked too
-                    # LinkSame only between two datasets in arcsec, such as IRIS pairs, not a sunpy map's degrees
-                    same = isinstance(data.coords, _GlueWCS) and isinstance(anchor.parent.coords, _GlueWCS)
-                    links.append((LinkSame if same else LinkSameWithUnits)(anchor, cid))
                 placed.add(data)
                 if describe.role(data) == "sst":
                     cubes.add(data)
@@ -1072,7 +1101,7 @@ def link_hpc(data_collection, others=()):
         # a raster's step and slit pixel at IRIS data's places, which glue cannot invert from fewer world values than
         # the raster's (`_SlitAt`): a scanning raster's at the first IRIS dataset's, a sit-and-stare's at each's frames
         # too (below); and at its pixels the longitude or latitude glue gives none of its axes (`_SlitPlace`)
-        hpc = [anchors[kind] for kind in _HPC if kind in anchors]
+        hpc = [first for kind in _HPC for first in anchors.get(kind, ()) if _near(dataset, first.parent)]
         raster = None
         if len(axes) == 1 and datasets and len(hpc) == 2 and wcs.world_n_dim > wcs.pixel_n_dim:
             raster = _slit(dataset, axes[0])
@@ -1163,9 +1192,9 @@ def _linked_to_iris(data_collection, removed=None):
     """
     The datasets of ``data_collection`` other than IRIS data, AIA cutouts and SOT cubes among them, whose
     helioprojective longitude or latitude a link pairs with the first IRIS dataset's, as `link_hpc` links them on
-    request; not one linked by hand, in glue's Link Data dialog, to another IRIS dataset. With no IRIS data, those a
-    link pairs with another such dataset's. ``removed`` is the dataset glue has just taken out of the collection
-    and whose links it is yet to drop, counted as its first.
+    request; not one linked by hand, in glue's Link Data dialog, to another IRIS dataset. With no IRIS data, or seen
+    from elsewhere (`_near`), those a link pairs with another such dataset's. ``removed`` is the dataset glue has just
+    taken out of the collection and whose links it is yet to drop, counted as its first.
     """
     from glue_solar import describe  # which imports this module
 
@@ -1183,7 +1212,7 @@ def _linked_to_iris(data_collection, removed=None):
         ends = {link.get_to_id(), *link.get_from_ids()}
         found = {others[cid] for cid in ends & others.keys()}
         # two datasets', not one's own coordinate link of its longitude and latitude
-        if ends & anchors or (not anchors and len(found) > 1):
+        if ends & anchors or len(found) > 1 and not any(_near(a.parent, data) for a in anchors for data in found):
             linked |= found
     return linked
 

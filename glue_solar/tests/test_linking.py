@@ -1,3 +1,4 @@
+import itertools
 import shutil
 import sys
 import threading
@@ -436,18 +437,103 @@ def test_copies_of_data_linked_on_request_are_linked_as_it_is(app, qtbot, monkey
     assert linked_data(collection) == {*sns, sot, *copies[:2]}
 
 
-def _sunpy_map(lon, lat, scale, shape, label, rotation=0, obstime="2021-09-05T00:30"):
+def _sunpy_map(lon, lat, scale, shape, label, rotation=0, obstime="2021-09-05T00:30", observer="earth"):
     """A map of ``shape`` pixels of ``scale``″ around (``lon``, ``lat``)″ seen from Earth, as glue-solar loads one."""
     import sunpy.map
     from sunpy.coordinates import frames
 
     from glue_solar.sources.maps import _parse_sunpy_map
 
-    center = SkyCoord(lon * u.arcsec, lat * u.arcsec, obstime=obstime, observer="earth", frame=frames.Helioprojective)
+    center = SkyCoord(lon * u.arcsec, lat * u.arcsec, obstime=obstime, observer=observer, frame=frames.Helioprojective)
     header = sunpy.map.make_fitswcs_header(
         shape, center, scale=[scale, scale] * u.arcsec / u.pix, rotation_angle=rotation * u.deg
     )
     return _parse_sunpy_map(sunpy.map.Map(np.zeros(shape), header), label)
+
+
+def _place(lon, share, time="2021-09-05T00:30"):
+    """An observer at ``time``, ``lon`` degrees west of the Earth, at ``share`` of its distance from the Sun."""
+    from sunpy.coordinates import HeliographicStonyhurst, get_earth
+
+    earth = get_earth(time)
+    return HeliographicStonyhurst(lon * u.deg, earth.lat, share * earth.radius, obstime=time)
+
+
+@pytest.mark.parametrize("order", list(itertools.permutations(range(3))))
+def test_maps_seen_from_one_place_are_linked_whichever_is_opened_first(order):
+    # beside STEREO's, opened first, AIA's and HMI's were linked to nothing
+    maps = [
+        _sunpy_map(0, 0, 12, (20, 20), label, observer=observer)
+        for label, observer in (("aia", "earth"), ("hmi", "earth"), ("euvi", _place(-40, 0.96)))
+    ]
+    dc = DataCollection([maps[i] for i in order])
+    link_iris(None, dc)
+    assert linked_data(dc) == set(maps[:2])
+
+
+def test_maps_seen_from_elsewhere_are_linked_to_each_other_beside_iris_data(qtbot, sns):
+    # in a restored session too, and again once the one they were linked through is removed
+    euvi = [_sunpy_map(0, 0, 12, (20, 20), f"euvi {i}", observer=_place(-40, 0.96)) for i in range(3)]
+    collection = DataCollection([euvi[0], *sns, *euvi[1:]])
+    link_iris(None, collection)
+    restored = next(twice(collection))
+    first, sji, raster, *others = restored
+
+    def linked():
+        return {frozenset((link.data1, link.data2)) for link in restored.external_links}
+
+    assert linked() == {frozenset((sji, raster)), *(frozenset((first, data)) for data in others)}
+    assert {type(data.coords) for data in (first, *others)} == {_LockedWCS}
+    restored.remove(first)
+    qtbot.waitUntil(lambda: linked() == {frozenset((sji, raster)), frozenset(others)})
+
+
+def test_a_map_seen_from_elsewhere_is_left_out_and_the_menu_entry_says_what_it_linked(app, sns):
+    # a point on one was drawn on the other at the same arcsec, another place on the Sun
+    def labels(*among):
+        return ", ".join(data.label for data in among)
+
+    status, dc = app.statusBar(), app.data_collection
+    link_iris(app.session, dc)
+    assert status.currentMessage() == "Nothing to link: fewer than two datasets have helioprojective coordinates."
+    aia = _sunpy_map(0, 0, 4, (200, 200), "aia")
+    euvi = _sunpy_map(0, 0, 4, (200, 200), "euvi", observer=_place(-40, 0.96))
+    dc.extend([aia, euvi])
+    link_iris(app.session, dc)
+    assert not dc.external_links
+    alone = "Not linked, as no other is seen from the same place"
+    route = "Link Data → Create advanced link → Astronomy → WCS link"
+    route = f"To link two seen from different places, use {route}."
+    assert status.currentMessage() == f"{alone}: {labels(aia, euvi)}. {route}"
+    dc.add_link(LinkSame(aia.main_components[0], euvi.main_components[0]))  # their values, which gives no place
+    link_iris(app.session, dc)
+    assert status.currentMessage() == f"{alone}: {labels(aia, euvi)}. {route}"
+    dc.remove_link(dc.external_links[-1])
+    # as Solar Orbiter's on the Sun-Earth line; from L1, or the Earth on another day, they are linked
+    eui = _sunpy_map(0, 0, 12, (200, 200), "eui", observer=_place(0, 0.5))
+    eit = _sunpy_map(0, 0, 12, (200, 200), "eit", observer=_place(0, 0.99))
+    later = "2022-03-05T00:30"
+    hmi = _sunpy_map(0, 0, 12, (200, 200), "hmi", obstime=later, observer=_place(0, 1, later))
+    dc.extend([eui, eit, hmi, Data(label="image", x=np.zeros((3, 4))), Data(label="table", x=np.zeros(3))])
+    link_iris(app.session, dc)
+    assert linked_data(dc) == {aia, eit, hmi}
+    bare = "Left out, without helioprojective coordinates: image."
+    assert status.currentMessage() == (
+        f"{alone}: {labels(euvi, eui)}. {route} Linked 3 datasets: {labels(aia, eit, hmi)}. {bare}"
+    )
+    # one linked by the WCS link it names, whose links are of pixels, is linked
+    dc.add_link(WCSLink(aia, euvi))
+    link_iris(app.session, dc)
+    assert status.currentMessage() == (
+        f"{alone}: {labels(eui)}. {route} Linked 4 datasets: {labels(aia, euvi, eit, hmi)}. {bare}"
+    )
+    dc.remove_link(dc.external_links[-1])
+    # with IRIS data, those linked to it, and a cube whose header names no observer, as seen from the Earth
+    header = {"CTYPE1": "HPLN-TAN", "CTYPE2": "HPLT-TAN", "CTYPE3": "WAVE", "CUNIT3": "nm"}
+    cube = Data(label="cube", x=np.zeros((2, 3, 4)), coords=WCS(header))
+    dc.extend([*sns, cube])
+    link_iris(app.session, dc)
+    assert linked_data(dc) == {aia, eit, hmi, cube, *sns}
 
 
 @pytest.mark.parametrize("frame", [0, -1])

@@ -178,9 +178,48 @@ def link_iris(session, data_collection):
 
     Selections then carry over between them through their world coordinates. The observation browser, a quicklook and
     the analyses link IRIS rasters and slit-jaw images, and data made from them or from data linked here, only, and the
-    links are kept when a dataset is removed.
+    links are kept when a dataset is removed. glue's status bar says what is linked and what is not (`_linked_note`).
     """
     keep_hpc_linked(data_collection, others=data_collection)
+    status = analysis.status_bar(data_collection)
+    if status is not None:
+        status.showMessage(_linked_note(data_collection))
+
+
+def _linked_note(data_collection):
+    """
+    Which images and cubes of ``data_collection`` are linked to each other, by any link of coordinates, such as glue's
+    WCS link, and which `link_hpc` left out, and why.
+    """
+    groups, bare = [], []  # of helioprojective coordinates, and with none
+    for data in data_collection:
+        if set(_HPC) & set(getattr(data.coords, "world_axis_physical_types", None) or ()):
+            groups.append({data})
+        elif data.ndim > 1:  # not a table or a curve
+            bare.append(data)
+    if len(groups) < 2:
+        return "Nothing to link: fewer than two datasets have helioprojective coordinates."
+    places = {cid for data in data_collection for cid in data.coordinate_components}  # not a flux, which gives no place
+    for link in data_collection.links:
+        ends = {cid.parent for cid in (link.get_to_id(), *link.get_from_ids()) if cid in places}
+        first, *others = [group for group in groups if group & ends] or [set()]
+        for group in others:
+            first |= group
+            groups.remove(group)
+
+    def labels(among):
+        return ", ".join(data.label for data in data_collection if data in among)
+
+    alone, notes = [data for group in groups if len(group) == 1 for data in group], []
+    if alone:
+        notes.append(f"Not linked, as no other is seen from the same place: {labels(alone)}.")
+    if len(groups) > 1:
+        route = "Link Data → Create advanced link → Astronomy → WCS link"
+        notes.append(f"To link two seen from different places, use {route}.")
+    notes += [f"Linked {len(group)} datasets: {labels(group)}." for group in groups if len(group) > 1]
+    if bare:
+        notes.append(f"Left out, without helioprojective coordinates: {labels(bare)}.")
+    return " ".join(notes)
 
 
 def _ask_offset(data, chosen):

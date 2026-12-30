@@ -39,7 +39,8 @@ Linking
 Data added in the terminal are not linked. ``link_hpc`` gives the helioprojective links the browser
 makes between the IRIS data and the aligned AIA cutouts and SOT cubes of their observation. It also
 links the datasets named in ``others``, such as a map or an SST cube, and leaves out links already
-made. ``others=data_collection`` links every dataset, as "Link helioprojective coordinates" does::
+made. ``others=data_collection`` links every dataset seen from about the same place, as "Link
+helioprojective coordinates" does::
 
     from glue_solar.sources.loaders.iris import link_hpc
 
