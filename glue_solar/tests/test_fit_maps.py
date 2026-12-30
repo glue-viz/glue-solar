@@ -118,6 +118,37 @@ def test_the_button_follows_the_viewer_s_iris_fit(app, qtbot, scan_path):
     assert button.toolTip() == f"Fit every spectrum of {raster.label} with this viewer's last IRIS fit"
 
 
+def test_a_failed_fit_shows_its_reason_alone(app, qtbot, monkeypatch, scan_path):
+    [raster] = raster_data([scan_path], ["Si IV 1403"])
+    app.data_collection.append(raster)
+    tools = profile(app, raster)
+    log = tools.ui.text_log
+    reason = (
+        "Gaussian + constant needs at least 4 finite, unsaturated samples in the range, one per free parameter, and "
+        "has 2: widen the range"
+    )
+
+    def broken(*args, **kwargs):
+        raise ValueError("x < 3 & y")
+
+    for narrow, said in ((True, reason), (False, "x < 3 & y")):
+        fit(qtbot, tools)
+        assert "Converged" in log.toPlainText()
+        assert log.lineWrapMode() == log.LineWrapMode.NoWrap  # its columns
+        assert tools._fit_artists
+        with monkeypatch.context() as patch:
+            if narrow:
+                tools.rng_mode.state.x_max = LINE[0] + 0.5
+            else:
+                patch.setattr(GaussianConstantFitter, "fit", broken)
+            tools.ui.button_fit.click()
+            tools.wait_for_fit()
+            qtbot.waitUntil(tools.ui.button_fit.isEnabled)
+        assert log.toPlainText() == f"Error during fitting: {said}"
+        assert log.lineWrapMode() == log.LineWrapMode.WidgetWidth
+        assert tools._fit_artists == []  # not the curve of the fit before
+
+
 def test_each_viewer_fits_the_window_with_its_own_fit(app, qtbot, scan_path, calls, once):
     """Of two Profile viewers of a window, each button takes its own viewer's fit, the second's the newer."""
     [raster] = raster_data([scan_path], ["Si IV 1403"])

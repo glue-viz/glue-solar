@@ -4,6 +4,7 @@ window fitted to every spectrum of the window, or of each scan of a stack, with 
 as irispy's ``maps_from_fit`` maps in one new dataset.
 """
 
+import html
 import math
 from concurrent.futures import ProcessPoolExecutor
 from functools import partial
@@ -305,7 +306,16 @@ _original_report_fit = ProfileTools._report_fit
 
 
 def _report_fit(self, report):
-    """glue-qt's report of a fit, on the main thread once it ends, then 'Fit every spectrum' following it."""
+    """
+    glue-qt's report of a fit, on the main thread once it ends, a failed one's reason alone, wrapped, not the traceback,
+    which glue-qt gives on one long line, and no curve of the fit before; then 'Fit every spectrum' following it.
+    """
+    failed = report.startswith("Error during fitting:")
+    if failed:
+        kind, _, reason = report.strip().rpartition("\n\n")[2].partition(": ")  # the last entry of the traceback
+        report = f"Error during fitting: {html.escape(reason or kind)}"
+        self._clear_fit()
+    self.ui.text_log.setLineWrapMode(QtWidgets.QTextEdit.WidgetWidth if failed else QtWidgets.QTextEdit.NoWrap)
     _original_report_fit(self, report)
     _refresh(self)
 
