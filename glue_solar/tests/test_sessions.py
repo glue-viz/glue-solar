@@ -265,6 +265,24 @@ def test_a_session_restores_the_metadata_of_a_raster_and_a_slit_jaw_image(irispy
         assert _pointing(restored[1].meta, 5) == _pointing(sji.meta, 5)  # the Frame time tooltip
 
 
+def test_sessions_lose_the_units_of_derived_attributes(scan_path):
+    """
+    The canary for the user guide's sentence (known-issues.rst, Saving) that glue-core 1.28.0 does not save them: once a
+    glue release does, this fails and that sentence goes.
+    """
+    [raster] = raster_data([scan_path], ["Si IV 1403"])
+    derived = [
+        f"{raster.main_components[0].label} DN / s",
+        radiometric_calibration(raster).label,
+        subtract_mean_spectrum(raster).label,
+    ]
+    assert all(raster.get_component(raster.id[label]).units for label in derived)
+    [restored] = next(twice(DataCollection([raster])))
+    for label in derived:
+        assert not restored.get_component(restored.id[label]).units
+        np.testing.assert_array_equal(restored[label], raster[label])
+
+
 def test_a_session_reads_each_raster_file_once_for_all_its_windows(monkeypatch, stack_paths):
     files = stack_paths
     stack, copy = (raster_data(files, THREE, stack=True) for _ in range(2))  # one observation opened twice
