@@ -156,10 +156,11 @@ submenu of another Image viewer. Each plot follows the point. It opens in the ro
 quicklook's panels, light curves in a row of their own.
 
 - **"Light curves at the point"**, for IRIS, AIA or SOT data once a raster has a point, as a
-  quicklook's does, plots the value at the point, in DN / s, against time in one Scatter viewer. It has
-  a curve for each window with exposures or scans, and one for each slit-jaw channel the quicklook
-  shows. A window's curve is over the wavelength or band its map shows when the entry is chosen, else
-  its line core. Each curve is a new dataset: ``<label> light curve <wavelength>``, a band's written as
+  quicklook's does, plots the value at the point, in DN / s, against UTC clock time in one Scatter
+  viewer. The legend is hidden while the plot is narrower than the names in it. There is a curve for
+  each window with exposures or scans, and one for each slit-jaw channel the quicklook shows. A
+  window's curve is over the wavelength or band its map shows when the entry is chosen, else its line
+  core. Each curve is a new dataset: ``<label> light curve <wavelength>``, a band's written as
   ``2796.17–2796.37``, or ``<label> light curve`` for a slit-jaw image. That one ends in
   ``under the slit`` where the point is under it in most frames, so that the curve is of the slit's
   shadow: on a sit-and-stare raster, and on one of a few steps at the step its slit-jaw channel is
@@ -274,8 +275,8 @@ as "SST Ca II 8542". Its panels are in three rows:
 - the map at the line core, the tuning nearest the cube's line; a second map at the first tuning,
   the blue wing; and the virtual slit, wavelength against y at the point's x;
 - the spectra at the point of Stokes I, Q, U and V;
-- wavelength against scan at the point, and the light curve at the point. The curve is against
-  "Scan Time", the scans' time in s since the cube's ``DATEREF``, which also names the scan slider.
+- wavelength against scan at the point, and the light curve at the point against UTC clock time. The
+  scan slider, "Scan Time", counts the s since the cube's ``DATEREF``.
 
 Both maps open zoomed to the field, without a mosaic's NaN border. The second map opens with
 "Per-frame limits" on, as the whole cube's limits wash the brighter wing out.

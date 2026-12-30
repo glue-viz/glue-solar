@@ -664,7 +664,7 @@ def test_the_quicklook_axes_give_their_units(bare_app, qtbot, irispy_test_files)
     menu_action(viewers["map"], POINT_CURVES).trigger()
     plot = bare_app.viewers[-1][-1]
     qtbot.waitUntil(lambda: bool(markers(bare_app)))  # glue labels the plot again as the exposure's subset joins
-    assert (plot.state.x_axislabel, plot.state.y_axislabel) == ("Time", "DN / s")
+    assert (plot.state.x_axislabel, plot.state.y_axislabel) == ("Time on 2021-09-05", "DN / s")
 
 
 def test_the_quicklook_panels_status_lines_are_short(bare_app, irispy_test_files):
@@ -1594,6 +1594,24 @@ def test_light_curves_at_the_point(bare_app, qtbot, tmp_path, irispy_test_files)
     bare_app.data_collection.remove(mg_ii)
     qtbot.waitUntil(lambda: follower._synced not in coord._listeners)
     assert [curve for curve, *_ in follower.curves] == [curves[2]]
+
+
+def test_the_light_curves_have_clock_times_that_fit(bare_app, irispy_test_files):
+    raster, sji = sit_and_stare(irispy_test_files)
+    menu_action(quicklook(bare_app, [raster, sji])["map"], POINT_CURVES).trigger()
+    plot = bare_app.viewers[-1][-1]
+    times = raster[raster.id["Time"]][:, 0, 0]
+    assert plot.state.x_axislabel == f"Time on {times[0].astype('datetime64[D]')}"
+    start = times[0].astype("datetime64[m]")
+    plot.state.x_min, plot.state.x_max = start, start + np.timedelta64(134, "m")  # an observation's
+    for size, step in (((2.9, 1.5), 60), ((4.4, 2.1), 30), ((10.8, 1.9), 10)):  # a small plot, then as below the panels
+        shown = check_labels(plot, *size)
+        clock = [f"{start + np.timedelta64(minute, 'm')}"[11:] for minute in range(135)]
+        assert shown == [time for time in clock if int(time[-2:]) % step == 0]
+        # the curves' names only where they do not hide the axis's
+        assert plot.axes.get_legend().get_visible() == (size[0] > 3)
+    plot.state.x_max = start + np.timedelta64(20, "s")
+    assert check_labels(plot, 10.8, 1.9)[1] == f"{start + np.timedelta64(2, 's')}"[11:]
 
 
 def test_light_curves_at_a_stack_point(bare_app, qtbot, monkeypatch, scans):

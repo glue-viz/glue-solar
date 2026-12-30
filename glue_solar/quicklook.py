@@ -42,6 +42,7 @@ from glue_qt.viewers.image import ImageViewer
 from glue_qt.viewers.profile import ProfileViewer
 from glue_qt.viewers.scatter import ScatterViewer
 from matplotlib.colors import to_hex
+from matplotlib.dates import AutoDateLocator
 from matplotlib.lines import Line2D
 from matplotlib.path import Path
 from matplotlib.transforms import Bbox
@@ -64,6 +65,7 @@ import astropy.units as u
 from glue_solar import describe
 from glue_solar.describe import nearest, observation_key, sji_to_raster
 from glue_solar.glue_patches import busy, stop_playing
+from glue_solar.lines import ClockTicks
 from glue_solar.sources.dkist import (
     DKISTData,
     _context_imager,
@@ -3139,13 +3141,25 @@ def _curve_sources(app):
 
 class _LightCurves(ScatterViewer):
     """
-    The plot of the light curves at the point (`_point_curves`): their units on its y axis, where glue says 'Value', and
-    each name once in its legend; a class of its own, by which a session opens it again so.
+    The plot of the light curves at the point (`_point_curves`): clock times on its x axis and their date, their units
+    on its y axis, where glue says 'Value', and each name once in its legend, unless wider than the plot; a class of
+    its own, by which a session opens it again so.
     """
+
+    def _update_ticks(self, *args):
+        super()._update_ticks(*args)
+        axis = self.axes.xaxis
+        if isinstance(axis.get_major_locator(), AutoDateLocator):  # glue's for times, whose labels meet in a small plot
+            ticks = ClockTicks()
+            axis.set_major_locator(ticks)
+            axis.set_major_formatter(ticks.text)
 
     def _update_axes(self, *args):
         super()._update_axes(*args)
-        if self.state.y_axislabel == "Value":  # not once the user plots another attribute
+        time = self.state.x_att
+        if time is not None and isinstance(self.axes.xaxis.get_major_locator(), ClockTicks):  # until the user plots another attribute
+            self.state.x_axislabel = f"Time on {np.nanmin(time.parent[time])!s:.10}"  # its day
+        if self.state.y_axislabel == "Value":
             shown = [layer.layer for layer in self.state.layers if isinstance(layer.layer, Data)]
             curves = [data for data in shown if data.find_component_id("Value")]  # not another dataset the user added
             units = dict.fromkeys(curve.get_component("Value").units for curve in curves)
@@ -3156,6 +3170,19 @@ class _LightCurves(ScatterViewer):
         handles, labels, handlers = super().get_handles_legend()
         named = dict(zip(labels, handles))
         return list(named.values()), list(named), handlers
+
+    def draw_legend(self, *args):
+        super().draw_legend(*args)
+        self._fit_legend()
+
+    def _on_resize(self, *args):
+        super()._on_resize(*args)
+        self._fit_legend()
+
+    def _fit_legend(self):
+        legend = self.axes.get_legend()
+        if legend is not None:  # wider, it hides the axis's labels and is cut itself
+            legend.set_visible(legend.get_window_extent().width < self.axes.bbox.width)
 
 
 def _point_curves(viewer):

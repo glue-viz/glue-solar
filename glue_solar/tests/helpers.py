@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from matplotlib.backend_bases import MouseEvent
+from matplotlib.backend_bases import MouseEvent, ResizeEvent
 from qtpy import QtWidgets
 from qtpy.QtCore import QPoint, Qt
 from qtpy.QtTest import QTest
@@ -65,18 +65,23 @@ def answer(monkeypatch, accept=True, **typed):
 
 
 def check_labels(viewer, width, height):
-    """Check that the axes' labels are whole, and no two of the x axis's ticks' meet, in a plot of that many inches."""
+    """
+    Check that the axes' labels are whole, and no two of the x axis's ticks' meet, in a plot of that many inches; returns
+    the ticks' labels.
+    """
     figure, axes = viewer.figure, viewer.axes
     figure.set_size_inches(width, height, forward=False)
-    axes.resizer.on_resize(None)
+    figure.canvas.callbacks.process("resize_event", ResizeEvent("resize_event", figure.canvas))
     figure.canvas.draw()
     low, high = axes.get_xlim()
-    ticks = [tick.label1.get_window_extent() for tick in axes.xaxis.get_major_ticks() if low <= tick.get_loc() <= high]
+    labels = [tick.label1 for tick in axes.xaxis.get_major_ticks() if low <= tick.get_loc() <= high]
+    ticks = [label.get_window_extent() for label in labels]
     for box in (*ticks, axes.xaxis.label.get_window_extent(), axes.yaxis.label.get_window_extent()):
         assert 0 <= box.x0 < box.x1 <= figure.bbox.width
         assert 0 <= box.y0 < box.y1 <= figure.bbox.height
     assert ticks
     assert all(left.x1 < right.x0 for left, right in pairwise(ticks))
+    return [label.get_text() for label in labels]
 
 
 def count_tick_work(monkeypatch, axes):

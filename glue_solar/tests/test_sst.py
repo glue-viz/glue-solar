@@ -45,7 +45,7 @@ from glue_solar.sources.iris import iris_quicklook, link_iris, quicklook_cube
 from glue_solar.sources.loaders.iris import WCS_LOCK, _LockedWCS, keep_hpc_linked, link_hpc
 from glue_solar.sources.loaders.scan import scan_directory
 from glue_solar.sources.sst import _Cube, _line_core, _LockedTabularWCS, _TabularWCS, sst_data
-from glue_solar.tests.helpers import linked_data, mouse, mouse_click, press, restore, select_point
+from glue_solar.tests.helpers import check_labels, linked_data, mouse, mouse_click, press, restore, select_point
 from glue_solar.tests.test_linking import _sunpy_map
 from glue_solar.tests.test_quicklook import (
     bare_app_for,
@@ -1123,6 +1123,18 @@ def test_a_path_diagram_of_a_stokes_cube_labels_its_wavelength_alone(sst_app, qt
     assert [coord.get_ticklabel_position() for coord in shown[2:]] == [[]]
     diagram.state.y_att = diagram.state.reference_data.pixel_component_ids[1]
     assert diagram.state.y_axislabel == "Stokes"
+
+
+def test_an_sst_light_curve_has_clock_times(sst_app, tmp_path):
+    write_sst_cube(tmp_path / "cube.fits", start=8 * 3600 + 60)  # s since midnight UTC, as the archive's
+    curve = quicklook(sst_app, [sst_data(tmp_path / "cube.fits")])["curve"]
+    assert curve.state.x_axislabel == "Time on 2021-09-05"
+    assert check_labels(curve, 4, 2) == ["08:01:00", "08:01:30", "08:02:00", "08:02:30", "08:03:00"]
+    assert check_labels(curve, 2.9, 1.5) == ["08:01", "08:02", "08:03"]
+    curve.state.x_display_unit = "min"
+    assert check_labels(curve, 2.9, 1.5) == ["08:01", "08:02", "08:03"]
+    curve.state.x_att = curve.state.reference_data.pixel_component_ids[0]
+    assert check_labels(curve, 2.9, 1.5) == ["0", "2"]
 
 
 def test_the_spectra_and_curve_refit_as_the_point_moves_until_zoomed(sst_app, tmp_path):
