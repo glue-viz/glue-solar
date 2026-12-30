@@ -1185,6 +1185,27 @@ def application_gluestate(self, context):
 GlueApplication.__gluestate__ = application_gluestate
 
 
+_original_reset_session = GlueApplication._reset_session
+_original_is_empty = GlueApplication.is_empty
+
+
+def reset_session(self, *args, warn=True, **kwargs):
+    """glue-qt's ``GlueApplication._reset_session``, asking first: its File → Reset Session does not."""
+    return _original_reset_session(self, *args, warn=warn, **kwargs)
+
+
+GlueApplication._reset_session = reset_session
+
+
+@property
+def is_empty(self):
+    """glue-qt's ``GlueApplication.is_empty``, but not with regions left without data: glue-qt closed them unasked."""
+    return _original_is_empty.fget(self) and not self.data_collection.subset_groups
+
+
+GlueApplication.is_empty = is_empty
+
+
 _original_load_log_gluestate = LoadLog.__gluestate__
 
 

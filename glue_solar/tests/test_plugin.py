@@ -198,6 +198,26 @@ def test_glue_shows_glue_solars_icon(app, tmp_path):
         assert icon.pixmap(32).toImage() == ours
 
 
+def test_reset_session_asks_before_it_closes_everything(app, qtbot, monkeypatch):
+    # qglue's window, its process's first, loads glue-solar within glue-qt's own ``__init__``
+    monkeypatch.setattr(GlueApplication, "__init__", glue_solar._glue_init)
+    qtbot.addWidget(first := GlueApplication())
+    monkeypatch.delenv("GLUE_TESTING")  # glue-qt asks nothing while testing
+    asked = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args, **kwargs: asked.append(args[0]) or QMessageBox.Cancel)
+    for window in (app, first):
+        collection, data = window.data_collection, Data(label="kept", x=[1])
+        collection.append(data)
+        region = collection.new_subset_group()
+        window._actions["session_reset"].trigger()
+        assert not hasattr(window, "_new_application")  # no other window took its place
+        assert (list(collection), collection.subset_groups) == ([data], (region,))
+        collection.remove(data)
+        window._actions["session_reset"].trigger()  # as the region is left
+        assert not hasattr(window, "_new_application")
+    assert asked == [app, app, first, first]
+
+
 def test_data_actions_show_only_for_the_data_they_take(app, monkeypatch, tmp_path, irispy_test_files, iris_tree):
     """Each data action is offered only where its own guard takes the data selected."""
     windows = ["C II 1336", "Si IV 1403", "Mg II k 2796"]
