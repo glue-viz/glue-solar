@@ -4,7 +4,10 @@ Toolbar tools for glue's viewers.
 
 import os
 import re
+import shutil
 from functools import partial
+from threading import Lock
+from uuid import uuid4
 
 import numpy as np
 from echo import add_callback, delay_callback
@@ -2230,13 +2233,29 @@ def _ask_range(viewer, title, slider, *rows):
 _SEQUENCE_FILTERS = {".png": "PNG frames (*.png)", ".mp4": "MP4 movie (*.mp4)", ".gif": "GIF movie (*.gif)"}
 _MOVIE_FPS = 10
 _SAVING = {}  # the viewer whose frames `SaveSequenceTool` is drawing, one at a time: what ends it
+_WRITING = Lock()  # held to write a movie: in turn, so that of two saved under one name the later stays
 # The lengths a scale bar takes, in arcsec
 _SCALE_BARS = (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000)
 
 
-def _write_movie(writer):
-    """Write ``writer``'s movie, its frames grabbed; on any thread."""
-    writer.finish()
+def _write_movie(writer, path, failed):
+    """
+    Write ``writer``'s movie, its frames grabbed, and once whole put it at ``path``, whose file stays until then, its
+    permissions after too; or drop one whose save ``failed``, which a box has said. On any thread.
+    """
+    with _WRITING:
+        try:
+            writer.finish()
+            if not failed:
+                if os.path.exists(path):
+                    shutil.copymode(path, writer.outfile)
+                os.replace(writer.outfile, path)
+        except Exception:
+            if not failed:
+                raise
+        finally:
+            if os.path.exists(writer.outfile):
+                os.remove(writer.outfile)
 
 
 def finish_saving(app):
@@ -2288,7 +2307,8 @@ class SaveSequenceTool(Tool):
         try:
             self._save()
         finally:
-            _keep_mouse_mode(self.viewer)
+            if self.viewer is not None:  # not closed as its first frame was drawn
+                _keep_mouse_mode(self.viewer)
 
     def _save(self):
         if _SAVING:
@@ -2321,6 +2341,7 @@ class SaveSequenceTool(Tool):
         stem, suffix = os.path.splitext(path)
         if suffix.lower() not in _SEQUENCE_FILTERS:  # none typed: the chosen filter's
             stem, suffix = path, next((s for s, text in _SEQUENCE_FILTERS.items() if text == chosen), ".png")
+            path += suffix
         # shortcut: PillowWriter holds every GIF frame in memory until the end (+0.7 GiB for 400 frames of 788 × 597),
         # where an MP4 streams to ffmpeg; stream the frames to Pillow if long GIFs matter
         movie = {".mp4": animation.FFMpegWriter, ".gif": animation.PillowWriter}.get(suffix.lower())
@@ -2363,7 +2384,7 @@ class SaveSequenceTool(Tool):
         writer = None
         ended = False
 
-        def end():  # once: after the last frame, Cancel, an error, the viewer's close or a resize
+        def end(failed=False):  # once: after the last frame, Cancel, an error, the viewer's close or a resize
             nonlocal ended
             ended = True
             del _SAVING[viewer]
@@ -2371,8 +2392,8 @@ class SaveSequenceTool(Tool):
             canvas.resize_begin.disconnect(end)
             timer.stop()
             if writer is not None:
-                text, title = f"Saving {os.path.basename(writer.outfile)}…", "Could not save the frames or movie"
-                analysis.start(viewer._data, text, title, _write_movie, writer)
+                text, title = f"Saving {os.path.basename(path)}…", "Could not save the frames or movie"
+                analysis.start(viewer._data, text, title, _write_movie, writer, path, failed)
             progress.deleteLater()
             for widget in held:
                 widget.setEnabled(True)
@@ -2388,6 +2409,7 @@ class SaveSequenceTool(Tool):
 
         @messagebox_on_error("Could not save the frames or movie")
         def tick():
+            nonlocal writer
             try:
                 if progress.wasCanceled():
                     return
@@ -2396,6 +2418,17 @@ class SaveSequenceTool(Tool):
                 QtWidgets.QApplication.processEvents()  # the time sync, its overlays and Cancel, as in playback
                 if ended:  # the viewer closed meanwhile
                     return
+                shown = getattr(state.slices[axis], "center", state.slices[axis])  # of a wavelength band
+                if shown != index:
+                    leader = "Another dataset" if master is None else master.label
+                    raise ValueError(
+                        f"The viewer went back from {index} to {shown}: {leader} leads the time. Choose "
+                        f"'{_TimeMasterEntry.action_text}' in this viewer's Coordinate menu to save its own frames."
+                    )
+                if movie is not None and writer is None:  # with a frame to write, as a movie of none is no movie
+                    started = movie(fps=_MOVIE_FPS)
+                    started.setup(figure, os.path.join(os.path.dirname(path), f"saving_{uuid4().hex}{suffix}"))
+                    writer = started  # finished once set up
                 if stamp is not None:
                     stamp.set_text(_frame_time(data, _shown_slice(state), 2))
                 if number is not None:
@@ -2413,6 +2446,9 @@ class SaveSequenceTool(Tool):
                 progress.setValue(count)
                 if count < len(indices) and not progress.wasCanceled():
                     timer.start()
+            except Exception:
+                end(failed=True)
+                raise
             finally:
                 if not ended and not timer.isActive():  # the timer dies with the dialog once ended
                     end()
@@ -2430,10 +2466,6 @@ class SaveSequenceTool(Tool):
             canvas.manager = None
             for layer in per_frame:
                 layer.stretch_global = True
-            if movie is not None:
-                started = movie(fps=_MOVIE_FPS)
-                started.setup(figure, stem + suffix)
-                writer = started  # finished once set up
         except BaseException:
             end()
             raise

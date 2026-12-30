@@ -1,5 +1,6 @@
 """'Save frames or movie…' on an Image viewer: each frame the image at its index, and how a save ends."""
 
+import os
 import subprocess
 import time
 
@@ -16,10 +17,19 @@ from qtpy.QtGui import QCloseEvent
 
 import glue_solar
 from glue_solar.conftest import find_irispy_test_file
+from glue_solar.quicklook import quicklook
 from glue_solar.sources.loaders.iris import image_data
 from glue_solar.tests.helpers import resized
 from glue_solar.tests.test_lazy import SJI
-from glue_solar.tests.test_quicklook import refusals, saved, type_in_dialog
+from glue_solar.tests.test_quicklook import (
+    LEAD,
+    bare_app_for,
+    menu_action,
+    refusals,
+    saved,
+    sit_and_stare,
+    type_in_dialog,
+)
 from glue_solar.tools import _SAVING
 
 
@@ -88,6 +98,38 @@ def test_cancel_between_frames_keeps_those_saved(viewer, qtbot, monkeypatch, tmp
     assert viewer.state.slices == (20, 0, 0)
 
 
+def test_a_panel_led_in_time_says_so_and_saves_no_frame_under_anothers_index(
+    qtbot, monkeypatch, tmp_path, irispy_test_files
+):
+    raster, sji = sit_and_stare(irispy_test_files)
+    viewers = quicklook(bare_app_for(qtbot, monkeypatch), [raster, sji])
+    viewer, shown = viewers["spectrogram"], refusals(monkeypatch)
+    menu_action(viewers["sji"][0], LEAD).trigger()
+    save(monkeypatch, viewer, tmp_path / "raster.png")  # the time sync puts it back to the slit-jaw image's exposure
+    qtbot.waitUntil(saved)
+    [text] = shown
+    assert f"The viewer went back from 1 to 0: {sji.label} leads the time. Choose '{LEAD}'" in text
+    assert [path.name for path in tmp_path.glob("raster_*.png")] == ["raster_0000.png"]
+    # a name about as long as a system takes, but for Windows, which limits its folder's with it
+    movie = tmp_path / f"{'raster' * (1 if os.name == 'nt' else 40)}.gif"
+    movie.write_bytes(b"saved before")
+    movie.chmod(0o600)
+    mode = movie.stat().st_mode
+    for refused, typed in enumerate(("5 7", "0 4"), 2):  # put back at the first frame, and at the second
+        save(monkeypatch, viewer, movie, typed)
+        qtbot.waitUntil(saved)
+        assert (len(shown), list(tmp_path.glob("*.gif")), movie.read_bytes()) == (refused, [movie], b"saved before")
+    menu_action(viewer, LEAD).trigger()
+    save(monkeypatch, viewer, tmp_path / "raster.png")
+    qtbot.waitUntil(saved)
+    save(monkeypatch, viewer, movie)
+    assert movie.read_bytes() == b"saved before"  # until the movie is whole
+    qtbot.waitUntil(saved)
+    with Image.open(movie) as gif:
+        assert (gif.n_frames, list(tmp_path.glob("*.gif")), movie.stat().st_mode) == (5, [movie], mode)
+    assert (len(list(tmp_path.glob("raster_*.png"))), len(shown)) == (5, 3)
+
+
 def test_a_movie_writer_that_cannot_start_ends_the_save(viewer, qtbot, monkeypatch, tmp_path):
     shown = refusals(monkeypatch)
     missing = tmp_path / "ffmpeg"
@@ -104,16 +146,46 @@ def test_a_movie_writer_that_cannot_start_ends_the_save(viewer, qtbot, monkeypat
     assert (len(list(tmp_path.glob("sji_*.png"))), len(shown)) == (2, 1)
 
 
-def test_a_movie_that_cannot_be_finished_says_why(viewer, qtbot, monkeypatch, tmp_path):
-    shown = refusals(monkeypatch)
+def test_a_movie_that_cannot_be_finished_says_why_and_leaves_the_one_there(viewer, qtbot, monkeypatch, tmp_path):
+    shown, movie = refusals(monkeypatch), tmp_path / "sji.gif"
+    movie.write_bytes(b"saved before")
 
     def finish(writer):  # on glue-qt's Worker
+        with open(writer.outfile, "wb") as file:
+            file.write(b"GIF89a")
         raise OSError("No space left on device")
 
     monkeypatch.setattr(animation.PillowWriter, "finish", finish)
-    save(monkeypatch, viewer, tmp_path / "sji.gif", "0 1")
+    save(monkeypatch, viewer, movie, "0 1")
     qtbot.waitUntil(saved)
     assert shown == ["Could not save the frames or movie\nNo space left on device"]
+    assert (list(tmp_path.iterdir()), movie.read_bytes()) == ([movie], b"saved before")
+
+
+def test_a_viewer_closed_as_its_first_frame_is_drawn_leaves_the_movie_there(viewer, qtbot, monkeypatch, tmp_path):
+    shown, movie = refusals(monkeypatch), tmp_path / "sji.gif"
+    movie.write_bytes(b"saved before")
+    QTimer.singleShot(0, lambda: viewer.close(warn=False))  # clicked meanwhile
+    save(monkeypatch, viewer, movie)
+    qtbot.waitUntil(saved)
+    assert (shown, list(tmp_path.iterdir()), movie.read_bytes()) == ([], [movie], b"saved before")
+
+
+def test_the_later_of_two_movies_of_one_name_stays(viewer, qtbot, monkeypatch, tmp_path):
+    finish, movie, finished = animation.PillowWriter.finish, tmp_path / "sji.gif", []
+
+    def first_slowly(writer):  # on glue-qt's Worker, as a long GIF
+        finished.append(writer)
+        time.sleep(1 if len(finished) == 1 else 0)
+        finish(writer)
+
+    monkeypatch.setattr(animation.PillowWriter, "finish", first_slowly)
+    for typed in ("0 0", "0 1"):
+        save(monkeypatch, viewer, movie, typed)
+        qtbot.waitUntil(lambda: not _SAVING)
+    qtbot.waitUntil(saved)
+    with Image.open(movie) as gif:
+        assert (len(finished), gif.n_frames) == (2, 2)
 
 
 @pytest.mark.parametrize("drawn", [True, False])

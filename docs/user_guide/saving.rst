@@ -58,10 +58,13 @@ Frames and movies
 
 PNG files take the index after the name: ``sji.png`` gives ``sji_0000.png``, ``sji_0001.png``, ….
 Movies play at 10 frames per second. A GIF is held in memory until written: save long sequences as
-MP4 or PNG.
+MP4 or PNG. A movie replaces one of the same name only once written: after an error, the one there
+stays.
 
 Each frame is what "Save plot to file" saves at that index, and the other viewers follow, as when the
-slider plays. Every frame has the same color limits, the whole cube's with "Per-frame limits" on.
+slider plays. Where another dataset leads the time and puts the viewer back, a message ends the save:
+choose "Lead the time" in the viewer's Coordinate menu first. Every frame has the same color limits,
+the whole cube's with "Per-frame limits" on.
 glue stays usable while the viewer saves, grayed. "Cancel", closing the viewer or resizing it keeps
 the frames saved so far, as does quitting glue, even if you then press "Cancel" to
 keep glue open.

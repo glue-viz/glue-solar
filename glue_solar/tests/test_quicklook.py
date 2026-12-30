@@ -4065,7 +4065,8 @@ def test_frames_and_movies_save_what_save_plot_saves(bare_app, qtbot, monkeypatc
     # off the sky, as on the spectrogram, a status message says why there is no scale bar
     spectrogram = viewers["spectrogram"]
     button = spectrogram.toolbar.widgetForAction(spectrogram.toolbar.actions["save"])
-    type_in_dialog(monkeypatch, "0 1", True)
+    exposure = spectrogram.state.slices[0]  # at the one shown, as the slit-jaw image leads the time
+    type_in_dialog(monkeypatch, f"{exposure} {exposure}", True)
     next(action for action in button.menu().actions() if action.text() == "Save frames or movie…").trigger()
     qtbot.waitUntil(saved)
     message = "No scale bar: the displayed axes are not a longitude and a latitude"
