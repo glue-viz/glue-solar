@@ -362,7 +362,8 @@ class FrameTimeTool(Tool, HubListener):
     def __init__(self, viewer):
         super().__init__(viewer)
         self.label = QtWidgets.QLabel()
-        self.label.setContentsMargins(0, 0, 12, 0)  # keep clear of the window edge and size grip
+        # clear of the text under the mouse, which it cuts in a narrow panel, and of the window edge and size grip
+        self.label.setContentsMargins(12, 0, 12, 0)
         viewer.statusBar().addPermanentWidget(self.label)
         # grays a follower with no frame near the time master's
         self._gray = viewer.axes.add_patch(

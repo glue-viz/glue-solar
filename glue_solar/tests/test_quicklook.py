@@ -675,6 +675,18 @@ def test_the_quicklook_panels_status_lines_are_short(bare_app, irispy_test_files
     assert bare_app.statusBar().currentMessage() == ""
 
 
+def test_the_frame_time_stands_clear_of_the_text_under_the_mouse(bare_app, irispy_test_files):
+    viewers = quicklook(bare_app, sit_and_stare(irispy_test_files))
+    viewer = viewers["map"]
+    bar, label = viewer.statusBar(), viewer.toolbar.tools["solar:frame_time"].label
+    bare_app.show()
+    bar.showMessage("8" * 1000)  # Qt cuts it at the label
+    image = bar.grab().toImage()
+    ratio, row = image.devicePixelRatio(), range(image.height())
+    gap = range(round(label.x() * ratio), round((label.x() + 10) * ratio))
+    assert len({image.pixel(x, y) for x in gap for y in row[len(row) // 4 : -len(row) // 4]}) == 1  # blank
+
+
 def test_the_frame_time_reads_one_exposure_a_frame(bare_app, monkeypatch, irispy_test_files):
     raster, sji = sit_and_stare(irispy_test_files)
     [sji_viewer] = quicklook(bare_app, [raster, sji])["sji"]
