@@ -23,6 +23,10 @@ Loading
   from it as they are viewed, and glue can crash.
 - **Mosaics of many tiles:** linking the tiles of a large mosaic, such as DL-NIRSP's, takes a while,
   and so does each draw of them all in one Image viewer. Show only the tiles you need in a viewer.
+- **DKIST coordinates** are those of the dataset's ASDF file, less exact than its FITS headers'. Its
+  wavelengths are linear, up to 0.09 Å (Cryo-NIRSP) and 0.02 Å (ViSP) off the headers'
+  grating solution, or 2.6 and 0.7 km / s. On a Cryo-NIRSP raster of several measurements a step,
+  the position drifts by up to 1.3″ from a step's first measurement, at the headers' place, to its last.
 
 Viewers
 -------

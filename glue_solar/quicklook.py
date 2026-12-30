@@ -1379,6 +1379,7 @@ class _RasterRoiSubsetState(RoiSubsetState):
     def __init__(self, xatt, yatt, roi, world):
         super().__init__(xatt, yatt, roi)
         self.world = world
+        self._planes = {}  # by dataset, the last plane placed on it (`to_mask`), after what it was placed by
 
     def to_mask(self, data, view=None):
         if any(is_equivalent_cid(data, self.xatt, cid) for cid in data.pixel_component_ids):
@@ -1391,9 +1392,17 @@ class _RasterRoiSubsetState(RoiSubsetState):
         # as glue does for a region of pixels, place one plane along the axes on which longitude and latitude do not
         # depend, such as a raster's wavelength, and spread it along them: a spectrum over every pixel takes seconds
         flat = ~data.coords.axis_correlation_matrix[angles].any(axis=0)[::-1]
-        ranges = [range(*s.indices(n)) for s, n in zip(view, data.shape)]
-        plane = tuple(slice(r.start, r.start + 1) if f else s for f, r, s in zip(flat, ranges, view))
-        return np.broadcast_to(self.world.to_mask(data, plane), [len(r) for r in ranges])
+        if not flat.any():
+            return self.world.to_mask(data, view)
+        plane = tuple(slice(0, 1) if f else s for f, s in zip(flat, view))
+        # remembered, as glue asks for the same plane for each of a spectrum's chunks of wavelengths, 30 of a long stack,
+        # while the angles at its corners stay: a pointing shifted or a link edited moves them, a link gone raises here
+        corners = tuple(slice(0, 1) if f else slice(None, None, max(n - 1, 1)) for f, n in zip(flat, data.shape))
+        key = str((plane, [np.asarray(data[angle, corners]).tolist() for angle in self.world.attributes]))
+        placed = self._planes.get(data.uuid)
+        if placed is None or placed[0] != key:
+            placed = self._planes[data.uuid] = key, self.world.to_mask(data, plane)
+        return np.broadcast_to(placed[1], [len(range(*s.indices(n))) for s, n in zip(view, data.shape)])
 
     def copy(self):  # glue applies a copy
         return _RasterRoiSubsetState(self.xatt, self.yatt, self.roi, self.world)
@@ -1585,8 +1594,15 @@ def _sji_title(data):
     return f"{title} (deconvolved)" if " deconvolved" in data.label else title
 
 
+def _first_frame(sji, raster):
+    """The slit-jaw frame nearest the raster's first exposure: a late scan's can be hours after the first frame."""
+    start = np.sort(describe.times(raster, 0))[:1]  # a negative-step raster's times descend, and NaT sorts last
+    [frame], _ = nearest(start, describe.times(sji, None))
+    return int(frame)
+
+
 def _footprint_limits(viewer, raster):
-    """Zoom a slit-jaw viewer to the raster's field of view in its first frame, with a margin."""
+    """Zoom a slit-jaw viewer to the raster's field of view in its `_first_frame`, with a margin."""
     shape = raster.shape
     step_axis = raster.ndim - 3
     corners = []
@@ -1596,7 +1612,8 @@ def _footprint_limits(viewer, raster):
             pixel[step_axis], pixel[step_axis + 1] = step, slit
             corners.append(describe.lon_lat(raster, pixel))
     lon, lat = (np.array([corner[i] for corner in corners], dtype=float) for i in (0, 1))
-    x, y = describe.frame_pixels(viewer.state.reference_data, [0, 0, 0], lon, lat)
+    sji = viewer.state.reference_data
+    x, y = describe.frame_pixels(sji, [_first_frame(sji, raster), 0, 0], lon, lat)
     if not (np.isfinite(x).all() and np.isfinite(y).all()):
         return
     _zoom(viewer, x, y, max(10.0, 0.1 * max(np.ptp(x), np.ptp(y))))
@@ -1877,12 +1894,15 @@ def _iris_table(app, datasets, window, main):
             panels += _raster_panels(other, name, roles, other=True)[0]
             panels.append(_Panel("spectrum", other, f"{name} spectrum", window=name))
     for sji in sjis:
-        panels.append(_Panel("sji", sji, _sji_title(sji), sji.ndim - 1, sji.ndim - 2, (0,) * sji.ndim, "equal"))
+        at = (_first_frame(sji, raster) if rasters else 0, 0, 0)
+        panels.append(_Panel("sji", sji, _sji_title(sji), sji.ndim - 1, sji.ndim - 2, at, "equal"))
     labels = {}
     # the observation's AIA cutouts and SOT cubes: a panel each as a slit-jaw image's, made once ticked
     for cube in [data for data in datasets if describe.role(data) == "aia" and describe.placeable(data)]:
         kind = str(cube.meta["INSTRUME"])[:3]  # AIA or SOT
         name = f"{kind} {_sji_title(cube)}"
+        if kind == "SOT":  # as the labels of its band's cubes, which can hold some hours each
+            name += f" from {np.datetime_as_string(describe.times(cube, None)[0], 'm')[11:]}"
         name = name if name not in labels else f"{name} ({sum(each.startswith(name) for each in labels) + 1})"
         labels[name] = kind
         panels.append(_Panel("sji", cube, name, cube.ndim - 1, cube.ndim - 2, (0,) * cube.ndim, "equal", name))
@@ -2746,18 +2766,23 @@ def _rate(source):
     return source.find_component_id(f"{cid.label} DN / s") or cid
 
 
+# The end of the label of a slit-jaw light curve of the slit's shadow (`_curve`)
+_SHADOW = " under the slit"
+
+
 def _curve(source, raster, pixel, band):
     """
     The times and values (`_rate`) of ``source`` at ``pixel`` of ``raster`` (wavelength aside): a raster window's along
     its first axis, the mean, NaN left out, over the wavelength pixels ``band``, as a cut's Profile (#183); a slit-jaw
     image's at the raster pixel's place in each frame at the nearest exposure or scan, NaN past half a cadence or
-    off the frame.
+    off the frame. Then `_SHADOW` where that place is under the slit in most frames, as on a sit-and-stare, or on a
+    raster of few steps whose slit-jaw channel is taken at that step alone, else "".
     """
     cid = _rate(source)
     if describe.role(source) == "raster":
         view = (slice(None), *pixel[1:])
         values = compute_statistic("mean", source[cid, (*view, band)], axis=-1)
-        return source[source.id["Time"], (*view, band.start)], values
+        return source[source.id["Time"], (*view, band.start)], values, ""
     frames = np.arange(source.shape[0])
     times, lead, match = describe.times(source, None), list(pixel), True
     if describe.time_axis(raster) == 0:
@@ -2769,7 +2794,9 @@ def _curve(source, raster, pixel, band):
     inside = match & (0 <= y) & (y < source.shape[1]) & (0 <= x) & (x < source.shape[2])  # NaN never is
     values = np.full(frames.shape, np.nan)
     values[inside] = source[cid, (frames[inside], y[inside].astype(int), x[inside].astype(int))]
-    return times, values
+    under = abs(x - source.meta.get("slit x position", np.nan))[inside] <= 1  # its slit is 1 or 2 pixels wide
+    shadow = describe.is_sit_and_stare(raster) or np.count_nonzero(under) > under.size / 2
+    return times, values, _SHADOW if shadow else ""
 
 
 class _PointCurves(QObject):
@@ -2784,7 +2811,8 @@ class _PointCurves(QObject):
         super().__init__()
         self.coordinator, self.group, self.raster = coordinator, group, raster
         self.plot = self.fitted = None  # their Scatter viewer while open, and the y range `fit` gave it
-        self.curves, self.shown = [], None  # (curve, its dataset, its wavelength pixels), and the `point` they show
+        # (curve, its dataset, its wavelength pixels, its label but for `_SHADOW`), and the `point` they show
+        self.curves, self.shown = [], None
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(250)
@@ -2808,8 +2836,15 @@ class _PointCurves(QObject):
         if point in (None, self.shown):
             return
         self.shown, (pixel, _) = point, point
-        for curve, source, band in self.curves:
-            times, values = _curve(source, self.raster, pixel, band)
+        legend = None if self.plot is None else self.plot.axes.get_legend()
+        for curve, source, band, label in self.curves:
+            times, values, shadow = _curve(source, self.raster, pixel, band)
+            if curve.label in (label, label + _SHADOW):  # else the user's name
+                # in the legend too, which glue names once: in place, as one drawn anew leaves where the user dragged it
+                for text in () if legend is None else legend.get_texts():
+                    if text.get_text() == curve.label:
+                        text.set_text(label + shadow)
+                curve.label = label + shadow
             curve.update_components({curve.id["Time"]: times, curve.id["Value"]: values})
         if self.plot is not None and (self.plot.state.y_min, self.plot.state.y_max) == self.fitted:  # not zoomed since
             self.fit()
@@ -2896,17 +2931,15 @@ def _point_curves(viewer):
             label = f"{source.label} light curve {at}"
         else:
             band, label = None, f"{source.label} light curve"
-            if describe.is_sit_and_stare(raster):
-                label += " under the slit"  # whose shadow covers the point in every frame
-        times, values = _curve(source, raster, pixel, band)
-        curve = Data(label=label, Time=times, Value=values)
+        times, values, shadow = _curve(source, raster, pixel, band)
+        curve = Data(label=label + shadow, Time=times, Value=values)
         rate = _rate(source)  # by its name, as a session opened again has lost its unit
         curve.get_component("Value").units = (
             "DN / s" if rate.label.endswith(" DN / s") else source.get_component(rate).units
         )
         curve.meta = {name: source.meta[name] for name in ("OBSID", "STARTOBS")}
         curve.style.color = to_hex(f"C{i % 10}")  # glue gives every dataset the same gray
-        follower.curves.append((curve, source, band))
+        follower.curves.append((curve, source, band, label))
     follower.shown = follower.point()
     curves = [curve for curve, *_ in follower.curves]
     collection.extend(curves)

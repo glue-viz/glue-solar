@@ -72,8 +72,10 @@ rest × (1 ± v / c): positive where the red wing is brighter, as for a redshift
 **Red-blue asymmetry** is irispy's red-blue asymmetry of the wavelengths within 1 Å of the rest
 wavelength. It is the mean of the red wing, 30 to 55 km / s above the peak, less that of the blue
 wing as far below, over the peak. The wings and step are those of SolarSoft's iris_xfiles. It is
-positive for excess red emission. ``quality`` is 0 where it is computed and 8 where a sample is
-saturated. The peak is the brightest sample within 55 km / s of the rest wavelength: on Mg II and
+positive for excess red emission. ``quality`` is 0 where it is computed, else 1 with no data within
+55 km / s of the rest wavelength, 2 where the profile still rises at the edge of that range, 3 with too
+few samples, 4 where the interpolation fails, 5 for a peak of zero, 6 where over a fifth of a wing is
+missing and 8 where a sample is saturated. The peak is the brightest sample within 55 km / s of the rest wavelength: on Mg II and
 C II, the brighter of the two about the central reversal. A cosmic ray in a wing of a faint line can
 give an asymmetry well beyond ±1.
 

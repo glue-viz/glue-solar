@@ -708,6 +708,8 @@ def _image_cube_data(cube, path, scaling=None):
         # and an observation's sets of maps, each a slit scan, differ by the time in their files' names
         if stamp := re.search(r"_(\d\d)(\d\d)(\d\d)_[a-z0-9]+_index", Path(path).name):
             scan = "scan {}:{}:{}".format(*stamp.groups())
+    elif instrument.startswith("SOT"):  # and some of a band's hours in a file each: each by its first frame's time
+        scan = f"from {cube.meta['DATE_OBS'][11:16]}"
     if instrument.startswith(("AIA", "SOT")):  # as the browser lists them
         desc = f"{instrument[:3]} {desc}"
     wave, label = int(cube.meta["TWAVE1"]), _label(desc, cube.meta, scan)

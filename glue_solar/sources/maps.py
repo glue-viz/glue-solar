@@ -63,9 +63,13 @@ def _parse_sunpy_map(data, label):
     """
     scan_map = data
     label = label + "-" + scan_map.name
+    try:
+        unit = scan_map.unit
+    except AttributeError:  # sunpy's error at a BUNIT that is a number
+        unit = None
     result = Data(label=label)
     result.coords = scan_map.wcs  # preferred way, preserves more info in some cases
-    result.add_component(Component(scan_map.data), scan_map.name)
+    result.add_component(Component(scan_map.data, units=str(unit or "")), scan_map.name)
     # FITS-case keys: a session restores sunpy's MetaDict as a dict of its lowercase keys, where Measure's DSUN_OBS and
     # the INSTRUME of `describe.role` were missed (#370)
     result.meta = {key.upper(): value for key, value in scan_map.meta.items()}
@@ -85,4 +89,3 @@ def read_sunpy_map(sunpy_map_file):
     if isinstance(maps, list):
         return [_parse_sunpy_map(each, "sunpy-map") for each in maps]
     return _parse_sunpy_map(maps, "sunpy-map")
-

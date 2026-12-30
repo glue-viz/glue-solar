@@ -44,6 +44,8 @@ from astropy.stats import mad_std
 from astropy.time import Time
 from astropy.wcs.utils import pixel_to_pixel
 
+from sunpy.coordinates import get_earth
+
 from glue_solar import describe, glue_patches
 from glue_solar.conftest import find_irispy_test_file, int16_copy
 from glue_solar.quicklook import coordinator, quicklook
@@ -1274,6 +1276,27 @@ def vbi_like(label, north=0, later=0, program="op", frames=4, drift=0):
         },
         ("VBI", program),
     )
+
+
+def test_dkist_data_measure_in_km_and_give_a_track_s_speed(app):
+    # DKIST's headers have no DSUN_OBS, and its dataset no date but its frames' times: Measure gave arcsec alone, and
+    # Slope 'No speed here'
+    from glue_solar.tests.test_plugin import _click, _draw_path
+    from glue_solar.tools import sky_length
+
+    tile = vbi_like("VBI")
+    app.data_collection.append(tile)
+    viewer = app.new_data_viewer(ImageViewer, data=tile)
+    _, arcsec, km = sky_length(viewer, [2, 12], [4, 4])
+    earth = get_earth("2023-11-14T22:13:20").radius.to_value(u.km)  # 1.7e9 s of Unix time
+    assert (arcsec, km) == (pytest.approx(2.5, rel=1e-4), pytest.approx(np.radians(arcsec / 3600) * earth))
+    _draw_path(viewer, [2, 12], [4, 4])
+    diagram = viewer.toolbar.tools["solar:path"]._slice_viewer
+    tool = diagram.toolbar.tools["solar:slope"]
+    diagram.toolbar.active_tool = tool.tool_id
+    _click(tool, 0, 0)
+    _click(tool, 10, 3)
+    assert tool.label.text() == f"Speed {km / 27:.2f} km / s"  # 3 frames of 9 s
 
 
 def test_a_dkist_raster_s_quicklook_shows_its_context_imager_s_mosaic_slit_and_point_synced_both_ways(

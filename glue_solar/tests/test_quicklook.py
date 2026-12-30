@@ -1530,6 +1530,38 @@ def test_light_curves_at_a_stack_point(bare_app, qtbot, monkeypatch, scans):
     assert shown == ["Could not add the light curves\nSelect a point on a raster first."]
 
 
+@pytest.mark.filterwarnings("ignore:Attempting to set identical low and high ylims")  # the scans', of one file's values
+def test_a_slit_jaw_light_curve_says_when_its_channel_is_taken_at_the_point_s_step_alone(
+    bare_app, qtbot, tmp_path, irispy_test_files
+):
+    # as each channel of a raster of 2 or 4 steps can be: the point there is under the slit in every frame, a third to
+    # four fifths as bright as beside it on 3860356063
+    stack, _ = drifting_stack(tmp_path, irispy_test_files)
+    sji = image_data(find_irispy_test_file(irispy_test_files, SNS.format("SJI_1400_t000")))
+    lon, lat = describe.lon_lat(stack, (0, 56, 20, 0))
+    sji.meta["slit x position"] = describe.frame_pixels(sji, [np.arange(sji.shape[0]), 0, 0], lon, lat)[0]
+    raster_map = quicklook(bare_app, [stack, sji])["map"]
+    select_point(raster_map, 56, 20)
+    menu_action(raster_map, POINT_CURVES).trigger()
+    plot = bare_app.viewers[-1][-1]
+    [_, curve] = [layer.layer for layer in plot.state.layers if isinstance(layer.layer, Data)]
+    label = f"{sji.label} light curve"
+    assert curve.label == f"{label} under the slit"
+    legends = []
+    for step, named in ((80, label), (56, f"{label} under the slit")):  # as the point moves, 4 pixels off the slit
+        select_point(raster_map, step, 20)
+        qtbot.waitUntil(lambda named=named: curve.label == named)
+        plot.figure.canvas.draw()
+        legends.append(plot.axes.get_legend())
+        assert named in [text.get_text() for text in legends[-1].get_texts()]
+    assert legends[0] is legends[1]  # not made anew, back from where the user dragged it
+    # but a curve the user named keeps the name
+    curve.label, before = "loop top", curve["Value"].copy()
+    select_point(raster_map, 80, 20)
+    qtbot.waitUntil(lambda: not np.array_equal(curve["Value"], before, equal_nan=True))
+    assert curve.label == "loop top"
+
+
 def test_a_light_curve_of_nan_alone_leaves_the_others_their_range(bare_app, irispy_test_files):
     raster, sji = sit_and_stare(irispy_test_files)
     quicklook(bare_app, [raster, sji])
@@ -1559,7 +1591,7 @@ def test_a_slit_jaw_light_curve_at_a_stack_point(irispy_data):
     """3620107423's 29 scans of a 4-step raster and its SJI 1400: each frame at the scan nearest it at the step."""
     [stack] = raster_data(irispy_data("iris_l2_20250613_123658_3620107423_raster.tar.gz"), ["C II 1336"], stack=True)
     sji = image_data(irispy_data("iris_l2_20250613_123658_3620107423_SJI_1400_t000.fits.gz"))
-    times, values = _curve(sji, stack, (0, 2, 200), None)
+    times, values, _ = _curve(sji, stack, (0, 2, 200), None)
     np.testing.assert_array_equal(times, sji[sji.id["Time"]][:, 0, 0])
     np.testing.assert_array_equal(values, expected_sji_curve(stack, sji, 200, step=2))
     assert np.isfinite(values).all()  # the first frame too, 0.508 of the 20.6 s cadence before its scan
@@ -1570,9 +1602,10 @@ def test_a_slit_jaw_light_curve_at_a_scanning_raster_point(irispy_data):
     """3620106076's 128-step scan and its SJI 2832: one place in every frame, placed with that frame's own pointing."""
     [raster] = raster_data([irispy_data("iris_l2_20170305_164021_3620106076_cutout_2832_raster.fits.gz")])
     sji = image_data(irispy_data("iris_l2_20170305_164021_3620106076_cutout_SJI_2832.fits.gz"))
-    _, values = _curve(sji, raster, (64, 194), None)
+    _, values, shadow = _curve(sji, raster, (64, 194), None)
     np.testing.assert_array_equal(values, expected_sji_curve(raster, sji, 194, step=64))
     assert np.isfinite(values).all()
+    assert shadow == ""  # the slit passes it in one frame
 
 
 def test_an_sji_point_moves_no_raster_panel(bare_app, qtbot, irispy_test_files):
@@ -2442,10 +2475,26 @@ def test_the_master_exposure_shows_on_a_datetime_scatter_plot(bare_app, qtbot, i
     assert group.subset_state.lo == lo
 
 
-def footprint(raster, sji):
-    """The raster's four corners in the slit-jaw image's first frame, from both datasets' own coordinates."""
+def footprint(raster, sji, frame=0):
+    """The raster's four corners in the slit-jaw image's ``frame``, from both datasets' own coordinates."""
     corners = [(step, slit) for step in (0, raster.shape[0] - 1) for slit in (0, raster.shape[1] - 1)]
-    return np.transpose([raster_point_on_sji(raster, sji, step, slit) for step, slit in corners])
+    return np.transpose([raster_point_on_sji(raster, sji, step, slit, frame) for step, slit in corners])
+
+
+def test_a_late_scan_s_slit_jaw_panel_opens_on_its_field_in_the_frame_nearest_it(bare_app, irispy_test_files):
+    # hours into an observation, the slit-jaw image has followed the Sun: zoomed to where the scan is in the first frame,
+    # its panel was 171 pixels off the slit, and with no frame in time showed the first
+    raster, sji = sit_and_stare(irispy_test_files)
+    last = sji.shape[0] - 1
+    late = sji["Time"][last, 0, 0] - raster["Time"][0, 0, 0] + np.timedelta64(300, "s")
+    raster.update_components({raster.id["Time"]: raster["Time"] + late})
+    [viewer] = quicklook(bare_app, [raster, sji])["sji"]
+    assert viewer.state.slices[0] == last
+    assert "NO MATCH" in readout(viewer)
+    x, _ = footprint(raster, sji, last)
+    first, _ = footprint(raster, sji)
+    assert abs(x.mean() - first.mean()) > 5
+    assert (viewer.state.x_min + viewer.state.x_max) / 2 == pytest.approx((x.min() + x.max()) / 2, abs=0.5)
 
 
 def test_slit_jaw_panels(bare_app, qtbot, tmp_path, monkeypatch, irispy_test_files):
@@ -3261,6 +3310,59 @@ def test_a_region_on_a_map_with_its_axes_swapped(bare_app, monkeypatch, irispy_t
     check_outline(monkeypatch, raster, sji, region, pixels)
 
 
+def test_a_slit_jaw_region_s_spectrum_places_it_once(bare_app, monkeypatch, irispy_test_files):
+    # glue computes a long stack's spectrum by chunks of wavelengths: placing the region for each took it 16 s
+    raster, sji = sit_and_stare(irispy_test_files)
+    viewers = quicklook(bare_app, [raster, sji])
+    region = draw_region(bare_app, viewers["sji"][0], RectangularROI(10.2, 25.6, 8.3, 30.7))
+    placed = []
+    monkeypatch.setattr(region.world, "to_mask", lambda data, view=None: placed.append(view) or real(data, view))
+    real = type(region.world).to_mask.__get__(region.world)
+    value = raster.main_components[0]
+    expected = np.nansum(np.where(region.copy().to_mask(raster), raster[value], np.nan), axis=(0, 1))
+    assert expected.any()
+    placed.clear()
+    spectrum = raster.compute_statistic("sum", value, region, axis=(0, 1), n_chunk_max=raster.size // 5)
+    np.testing.assert_allclose(np.nan_to_num(spectrum), expected, rtol=1e-5)
+    assert len(placed) == 1
+    # and again once its pointing is shifted, or its link is gone, or another
+    before = raster.get_mask(region)
+    raster.coords.pointing_offset = (3.0, 0.0)
+    assert (raster.get_mask(region) != before).any()
+    raster.coords.pointing_offset = (0.0, 0.0)
+    np.testing.assert_array_equal(raster.get_mask(region), before)
+    collection = bare_app.data_collection
+    collection.remove_link(list(collection.external_links))
+    with pytest.raises(IncompatibleAttribute):
+        raster.get_mask(region)
+    lon, lat = (cid for name in ("Longitude", "Latitude") for cid in raster.world_component_ids if name in cid.label)
+    raster.add_component_link(lat + 5, "north")
+    collection.add_link([LinkSame(a, b) for a, b in zip((lon, raster.id["north"]), region.world.attributes)])
+    moved = raster.get_mask(region)
+    assert (moved != before).any()
+    np.testing.assert_array_equal(moved, raster.get_mask(region.copy()))
+
+
+def test_a_slit_jaw_region_s_spectra_of_two_windows_place_it_once_each(bare_app, monkeypatch, irispy_test_files):
+    # their workers ask in turn: with one plane remembered, three windows' spectra placed the region 30 times
+    raster, sji = sit_and_stare(irispy_test_files)
+    other, _ = sit_and_stare(irispy_test_files)
+    other.coords.pointing_offset = (3.0, 0.0)
+    viewers = quicklook(bare_app, [raster, sji])
+    bare_app.data_collection.append(other)
+    keep_hpc_linked(bare_app.data_collection)
+    region = draw_region(bare_app, viewers["sji"][0], RectangularROI(10.2, 25.6, 8.3, 30.7)).copy()
+    expected = [data.get_mask(region.copy()) for data in (raster, other)]
+    assert (expected[0] != expected[1]).any()
+    placed = []
+    monkeypatch.setattr(region.world, "to_mask", lambda data, view=None: placed.append(data) or real(data, view))
+    real = type(region.world).to_mask.__get__(region.world)
+    for _ in range(3):
+        for data, mask in zip((raster, other), expected):
+            np.testing.assert_array_equal(data.get_mask(region), mask)
+    assert placed == [raster, other]
+
+
 def test_a_region_over_missing_exposures_is_outlined_by_the_others():
     """
     irispy's data_gap 3620104038 r00049, whose steps 7 to 15 have no pointing: a NaN corner would select nothing. The
@@ -3409,7 +3511,7 @@ def test_a_slit_jaw_region_is_a_new_subset(bare_app, monkeypatch, tmp_path, iris
     assert expected.sum() >= 20 * raster.shape[2]
     placed, contains = [], PolygonalROI.contains
     monkeypatch.setattr(PolygonalROI, "contains", lambda self, x, y: placed.append(np.size(x)) or contains(self, x, y))
-    np.testing.assert_array_equal(raster.get_mask(region.subset_state), expected)
+    np.testing.assert_array_equal(raster.get_mask(region.subset_state.copy()), expected)  # the viewers' is placed
     assert placed == [raster.shape[0] * raster.shape[1]]
     # a Pixel click on the slit-jaw image still moves the point to the raster there, and leaves the region
     drawn = region.subset_state
@@ -3535,7 +3637,8 @@ def test_the_three_entry_points_open_the_same_quicklook(qtbot, monkeypatch, tmp_
             # IRIS data on glue-core (with glue-viz/glue#2595 it asks, before any startup action)
             app.data_collection.extend([data for p in sorted(folder.iterdir()) for data in as_list(load_data(str(p)))])
             if path == "action":  # 'Quicklook…' on the slit-jaw image
-                quicklook_cube(app.data_collection[0], app.data_collection)
+                # by name: Windows sorts the files without regard to case, the raster first
+                quicklook_cube(next(d for d in app.data_collection if "SJI" in d.label), app.data_collection)
             else:
                 iris_quicklook(app.session, app.data_collection)
         rows.append(viewer_rows(app))
@@ -6479,18 +6582,19 @@ def test_a_slit_jaw_only_quicklook_turns_its_panels_on_and_off(bare_app, qtbot, 
 
 
 def test_a_slit_jaw_only_quicklook_lists_its_sot_cubes_each_by_a_name_of_its_own(bare_app, qtbot, irispy_test_files):
-    # with no raster and so no point: two SOT cubes of one band, as an observation's SOTFG files give, each a
-    # panel once ticked
-    cubes = [image_data(find_irispy_test_file(irispy_test_files, SNS.format("SJI_1400_t000"))) for _ in range(2)]
-    for cube in cubes:  # read as SOT cubes are, with the slit-jaw image's frames
+    # with no raster and so no point: SOT cubes of one band, as an observation's SOTFG files give for some hours each,
+    # each a panel once ticked
+    cubes = [image_data(find_irispy_test_file(irispy_test_files, SNS.format("SJI_1400_t000"))) for _ in range(3)]
+    for cube, hours in zip(cubes, (0, 3, 3)):  # read as SOT cubes are, with the slit-jaw image's frames
         cube.meta.update(INSTRUME="SOT/WB", TDESC1="G band 4305")
+        cube.update_components({cube.id["Time"]: cube["Time"] + np.timedelta64(hours, "h")})
     viewers = quicklook(bare_app, [*slit_jaws(irispy_test_files)[:1], *cubes])
     panels = panels_list(bare_app)
     assert entries(panels) == [
         ("SJI 1400", True),
-        ("SOT", False, [("SOT G band 4305", False), ("SOT G band 4305 (2)", False)]),
+        ("SOT", False, [(f"SOT G band 4305 from {at}", False) for at in ("00:18", "03:18", "03:18 (2)")]),
     ]
-    tick(panels, "SOT G band 4305 (2)")
+    tick(panels, "SOT G band 4305 from 03:18")
     qtbot.waitUntil(lambda: viewers["windows"] != [])
     assert viewers["windows"][0]["sji"].state.reference_data is cubes[1]
     assert not viewers["windows"][0]["sji"].parent().isHidden()

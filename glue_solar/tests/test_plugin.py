@@ -56,6 +56,7 @@ from irispy.io import read_sji
 from matplotlib.backend_bases import KeyEvent, MouseButton, MouseEvent, key_press_handler
 from matplotlib.backends.backend_qt import NavigationToolbar2QT
 from matplotlib.colors import to_hex, to_rgb
+from matplotlib.lines import Line2D
 from matplotlib.text import Text
 from qtpy.QtCore import QCoreApplication, QEvent, Qt
 from qtpy.QtGui import QCursor, QDesktopServices, QIcon, QKeySequence
@@ -91,11 +92,11 @@ from sunpy.coordinates import get_earth
 
 import glue_solar
 from glue_solar import describe, glue_patches, tools
-from glue_solar.conftest import MD5, OBS_A, find_irispy_test_file
+from glue_solar.conftest import MD5, OBS_A, find_irispy_test_file, int16_copy
 from glue_solar.fitters import GaussianConstantFitter, _component, _label, _Settings
 from glue_solar.lines import rest_wavelength_iris
 from glue_solar.quicklook import QuicklookImageViewer
-from glue_solar.regrid import north_up_iris, rebin_iris, regrid_iris, regrid_on_time
+from glue_solar.regrid import north_up_iris, rebin, rebin_iris, regrid_iris, regrid_on_time
 from glue_solar.sources.bursts import bursts_iris
 from glue_solar.sources.calibration import radiometric_calibration_iris, remove_dust_iris
 from glue_solar.sources.dkist_actions import download_dkist, frame_quality_dkist, mosaic_dkist
@@ -397,8 +398,21 @@ def test_quicklook_opens_each_kind(app, tmp_path, irispy_test_files):
     for data in [sns[0], sji, *app.data_collection[-2:]]:
         quicklook_cube(data, app.data_collection)
     assert app.tab_names[1:] == ["IRIS 3620258102", "IRIS 3620258102", "SST sst", "cube"]
-    for tab in (1, 2):  # the observation's quicklook from either, as the browser opens it
-        assert {viewer.state.reference_data.label for viewer in app.viewers[tab]} == {sns[1].label, sji.label}
+    for tab, raster in ((1, sns[0]), (2, sns[1])):  # the window chosen, or from a slit-jaw image Mg II k, as the browser
+        assert {viewer.state.reference_data.label for viewer in app.viewers[tab]} == {raster.label, sji.label}
+
+
+def test_quicklook_opens_the_scan_and_window_chosen(app, irispy_test_files):
+    # a late scan of an observation's files opened one by one: its quicklook was of the first, 2 hours earlier
+    files = [path for path in sorted(irispy_test_files) if "3860258481_raster" in path.name]
+    app.data_collection.extend(raster_data(files, ["Si IV 1403", "Mg II k 2796"]))
+    late = app.data_collection["Si IV 1403 2014-03-29 14:09 scan 2"]
+    exposures = raster_data([find_irispy_test_file(irispy_test_files, RASTER)], ["Mg II k 2796"])
+    regridded = regrid_on_time(exposures[0])  # and one regridded on time was of the original
+    app.data_collection.extend([*exposures, regridded])
+    for chosen in (late, regridded):
+        quicklook_cube(chosen, app.data_collection)
+        assert {viewer.state.reference_data for viewer in app.viewers[-1]} == {chosen}
 
 
 _QT_5_IMPORT = """
@@ -539,9 +553,10 @@ def test_a_file_of_two_image_hdus_opens_as_a_sunpy_map_each(tmp_path):
 
     center = SkyCoord(0 * u.arcsec, 0 * u.arcsec, obstime="2020-01-01", observer="earth", frame=frames.Helioprojective)
     hdus = []
-    for hdu, wavelength in ((fits.PrimaryHDU, 171), (fits.ImageHDU, 193)):
+    for hdu, wavelength, unit in ((fits.PrimaryHDU, 171, "G"), (fits.ImageHDU, 193, 0)):  # a number, as some files'
         header = sunpy.map.make_fitswcs_header((4, 5), center, scale=[1, 1] * u.arcsec / u.pix,
                                                wavelength=wavelength * u.AA)
+        header["bunit"] = unit
         hdus.append(hdu(np.full((4, 5), float(wavelength)), fits.Header(header)))
     fits.HDUList(hdus).writeto(tmp_path / "maps.fits")
     maps = load_data(str(tmp_path / "maps.fits"), factory=read_sunpy_map)  # as the file type "sunpy Map" opens it
@@ -550,6 +565,7 @@ def test_a_file_of_two_image_hdus_opens_as_a_sunpy_map_each(tmp_path):
         "sunpy-map- 193.0 Angstrom 2020-01-01 00:00:00",
     ]
     assert [data[data.main_components[0]][0, 0] for data in maps] == [171, 193]
+    assert [data.get_component(data.main_components[0]).units for data in maps] == ["G", ""]  # the map's own, if any
 
 
 def test_open_real_sji_through_load_data(irispy_test_files):
@@ -581,8 +597,8 @@ def test_open_real_aia_cutout_through_load_data(irispy_data):
 @pytest.mark.parametrize(
     ("name", "label", "units"),
     [
-        ("_Gband4305_FG_", "SOT G band 4305 2015-08-30 07:09", "DN"),
-        ("_TFNaI5896_MG_", "SOT TF Na I 5896 2016-01-08 19:12", ""),
+        ("_Gband4305_FG_", "SOT G band 4305 2015-08-30 07:09 from 10:04", "DN"),
+        ("_TFNaI5896_MG_", "SOT TF Na I 5896 2016-01-08 19:12 from 19:04", ""),
         ("_blapp_index_", "SOT 6302A B_LOS 2016-01-08 19:12 scan 18:50:06", "G"),  # a slit scan of its file's time
     ],
 )
@@ -656,6 +672,22 @@ def test_frame_time_tool_follows_the_sliders(app, irispy_test_files):
     assert other.toolbar.tools["solar:frame_time"].label.text() == "12:00:00"
     other.figure.canvas.draw()  # WCSAxes only formats positions once drawn
     assert other.axes.format_coord(1, 1).endswith(" (world) · 2020-01-01T12:00:00.000 UTC")  # the mouse-over readout
+
+
+def test_the_frame_time_says_that_a_frame_holds_no_data(app, tmp_path, irispy_test_files):
+    # the last hour's frames of an AIA cutout drew blank under a time and an exposure time as any other's
+    path = int16_copy(find_irispy_test_file(irispy_test_files, SJI), tmp_path / SJI, [0])
+    with fits.open(path, mode="update", do_not_scale_image_data=True) as hdul:
+        hdul[0].data[-2:] = -32768  # the fill value, -200
+        hdul[0].data[-1, 3, 4] = 0
+    sji = load_data(str(path))
+    for data in (sji, rebin(sji, (1, 2, 2))):  # rebinned, held as numbers with NaN in place of the fill value
+        app.data_collection.append(data)
+        viewer = app.new_data_viewer(ImageViewer, data=data)
+        label = viewer.toolbar.tools["solar:frame_time"].label
+        for back, said in ((3, False), (2, True), (1, False)):
+            viewer.state.slices = (data.shape[0] - back, 0, 0)
+            assert (" · no data" in label.text()) == said
 
 
 @pytest.mark.filterwarnings("ignore:Mean of empty slice:RuntimeWarning")  # glue's Collapse of the NaN beside the image
@@ -1299,6 +1331,50 @@ def test_physical_aspect_gives_square_pixels_off_the_sky(app, irispy_test_files,
     assert (state.y_max - state.y_min) / (state.x_max - state.x_min) == pytest.approx(viewer.axes_ratio, rel=1e-3)
 
 
+@pytest.mark.parametrize("source", ["synoptic map", "raster"])
+def test_physical_aspect_off_gives_the_view_it_had(app, irispy_test_files, source):
+    # glue's 'Square Pixels', as an Image viewer opens: each on and off showed a raster's map 3 times smaller, and a map
+    # of the whole Sun, whose first and last columns are 1° apart, 300 times wider than itself
+    data = synoptic_map() if source == "synoptic map" else None
+    data = data or raster_data([find_irispy_test_file(irispy_test_files, SCANNING)])[0]
+    app.data_collection.append(data)
+    viewer = app.new_data_viewer(ImageViewer, data=data)
+    state = viewer.state
+    if source == "raster":
+        state.x_att, state.y_att = data.pixel_component_ids[0], data.pixel_component_ids[1]  # step against slit
+
+    def limits():
+        return [state.x_min, state.x_max, state.y_min, state.y_max]
+
+    def zoom(x_min, x_max, y_min, y_max):
+        with delay_callback(state, "x_min", "x_max", "y_min", "y_max"):
+            state.x_min, state.x_max, state.y_min, state.y_max = x_min, x_max, y_min, y_max
+
+    state.reset_limits()
+    assert state.aspect == "equal"
+    whole, button = limits(), viewer.toolbar.actions["solar:physical_aspect"]
+    # 359° of longitude by nearly 180° of latitude, in 359 by 179 pixels; and at 60° of latitude, by columns of 0.5° and
+    # rows of 1.27°
+    for view, ratio in ((None, 1), ((100, 120, 162, 173), 0.6366 / 0.5**2)):
+        if view is not None:
+            zoom(*(view if source == "synoptic map" else (2, 4, 40, 60)))
+        shown = limits()
+        button.trigger()
+        if source == "synoptic map":
+            proportions = (state.y_max - state.y_min) / (state.x_max - state.x_min) / viewer.axes_ratio
+            assert proportions == pytest.approx(1 / ratio, rel=0.1)
+        else:
+            assert limits() != pytest.approx(shown)
+        button.trigger()
+        assert state.aspect == "equal"
+        assert limits() == pytest.approx(shown)
+    # the whole image shown meanwhile, as by Home, stays whole
+    button.trigger()
+    state.reset_limits()
+    button.trigger()
+    assert limits() == pytest.approx(whole)
+
+
 def _separation(lon, lat, unit):
     """The great-circle angle in arcsec between two world positions, longitudes ``lon`` and latitudes ``lat``."""
     return angular_separation(lon[0] * unit, lat[0] * unit, lon[1] * unit, lat[1] * unit).to_value(u.arcsec)
@@ -1351,6 +1427,38 @@ def test_sky_length_of_a_map_in_degrees_without_an_observer_distance(app):
     lon, lat = data.coords.pixel_to_world_values(x, y)
     expected = sum(_separation(lon[i : i + 2], lat[i : i + 2], u.deg) for i in (0, 1))
     assert (pixels, arcsec, km) == (pytest.approx(np.hypot(23, 270) + 180), pytest.approx(expected), None)
+
+
+def synoptic_map():
+    """A heliographic map of the whole Sun as GONG's: 1° of longitude a column, and rows even in sine of latitude."""
+    wcs = WCS(naxis=2)
+    wcs.wcs.ctype, wcs.wcs.cunit = ("CRLN-CEA", "CRLT-CEA"), ("deg", "deg")
+    wcs.wcs.crpix, wcs.wcs.crval, wcs.wcs.cdelt = (180.5, 90.5), (180, 0), (-1, np.degrees(2 / 180))
+    data = Data(label="synoptic", field=np.zeros((180, 360)), coords=wcs)
+    data.meta["DATE-OBS"] = "2019-10-04"
+    return data
+
+
+def test_measure_gives_degrees_and_km_on_the_sun_on_a_heliographic_map(app):
+    # 10° of the equator were 26.8 million km, as seen from the Earth
+    data = synoptic_map()
+    app.data_collection.append(data)
+    viewer = app.new_data_viewer(ImageViewer, data=data)
+    assert sky_length(viewer, [100, 110], [89.5, 89.5]) == pytest.approx((10, 36000, np.radians(10) * 695700))
+    viewer.toolbar.active_tool = "solar:measure"
+    tool = viewer.toolbar.tools["solar:measure"]
+    mouse(viewer, "button_press_event", 100, 89.5)
+    mouse(viewer, "button_release_event", 110, 89.5)
+    lon, lat = data.coords.pixel_to_world_values(*tool._line.get_data())
+    degrees = _separation(lon, lat, u.deg) / 3600
+    assert tool.label.text().endswith(f"px · {degrees:.2f}° · {np.radians(degrees) * 695700:,.0f} km")
+    # along the line drawn, as its path diagram's table: not the short way round the Sun, nor over the pole
+    for y, columns, degrees in ((89.5, 340, 340), (134.5, 120, 120 * np.cos(np.radians(30)))):
+        length = sky_length(viewer, [10, 10 + columns], [y, y])
+        assert length == pytest.approx((columns, degrees * 3600, np.radians(degrees) * 695700), rel=1e-4)
+    bar, label = Line2D([], []), Text()  # as 'Save frames or movie…' draws on a cube of such maps
+    tools._place_scale_bar(viewer, bar, label)
+    assert (label.get_text(), np.ptp(bar.get_xdata())) == ("50°", pytest.approx(50))
 
 
 def test_sky_length_on_a_raster_map(app, irispy_test_files):
@@ -1885,10 +1993,17 @@ def test_a_path_on_an_sst_cube_has_its_sky_coordinates(app, monkeypatch, tmp_pat
     assert offered == ["other"]
     assert [data.original_data for data in app.data_collection if isinstance(data, PathData)] == [cube, other]
 
-    # scans against the path: from scan 0 to scan 2, 120 s later, 5 samples along it
-    diagram.state.y_att = path.pixel_component_ids[0]
+    # as it opens, wavelengths against the path, each at its own time: a tilt there is no motion
     tool = diagram.toolbar.tools["solar:slope"]
     diagram.toolbar.active_tool = tool.tool_id
+    assert describe.spectral_axes(path) == {diagram.state.y_att.axis}
+    _click(tool, 0, 0)
+    _click(tool, 5, 2)
+    assert tool.label.text() == "No speed here"
+    _key(diagram, "escape")
+
+    # scans against the path: from scan 0 to scan 2, 120 s later, 5 samples along it
+    diagram.state.y_att = path.pixel_component_ids[0]
     _click(tool, 0, 0)
     _click(tool, 5, 2)
     _key(diagram, "enter")

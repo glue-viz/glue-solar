@@ -30,7 +30,9 @@ Image viewer
      - Esc
    * - Pencil → "Measure"
      - Drag a line: the status bar gives its length in pixels, arcsec and km, in the plane of the sky.
-       Data without ``DSUN_OBS``, such as SST cubes, take Earth's distance from the Sun.
+       Data without ``DSUN_OBS``, such as SST cubes and DKIST images, take Earth's distance from the
+       Sun. On a heliographic map, such as a synoptic one, it gives degrees and km on the Sun's
+       surface. On a DKIST raster's map, whose steps are also times, it gives pixels alone.
      - U
    * - Pencil → "Path diagram"
      - Click a path and press Enter for the data along it (see `Path diagrams`_).
@@ -42,7 +44,8 @@ Image viewer
    * - Pencil → "Slope"
      - In a diagram of frames or exposures against the path, click points along a track and press
        Enter. The diagram's table gets a row with the speed in km / s, and the acceleration from
-       three times.
+       three times. The diagram of an SST cube or DKIST raster opens with its wavelengths along y:
+       choose "Scan Time" or "Time" there first.
      - Enter, Esc
    * - Pencil → "Save path as ECSV…", "Open path from ECSV…", "Path from points…", "Path on other data…"
      - Save, reopen, type and reuse a path (see `Path diagrams`_).

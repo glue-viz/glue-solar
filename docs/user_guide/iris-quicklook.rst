@@ -26,7 +26,8 @@ Opening a quicklook
 - In glue's Terminal, call ``glue_solar.quicklook.quicklook(application, datasets)``, with
   ``window="Si IV 1403"`` to choose the window.
 
-The quicklook shows Mg II k 2796 when it is loaded, else the first window. An observation with only
+The quicklook shows Mg II k 2796 when it is loaded, else the first window; "Quicklook…" on a raster
+window shows that window, of the scan or stack you chose. An observation with only
 AIA or SOT cubes has no quicklook: its first cube opens in an Image viewer.
 
 The panels
@@ -109,10 +110,12 @@ and can lead it. Every Image viewer of the leading dataset moves with the one wh
 one opened later shows the same frame.
 
 The "Frame time" line under each panel gives the time of day of the frame shown, such as
-``17:19:13``; its tooltip gives the date and milliseconds. It also says "leads time", or gives the
-offset Δt from the leading dataset's time. A dataset with nothing within half its time step of that
-time keeps its frame, is grayed and says "NO MATCH" with that frame's offset. A slit-jaw image keeps
-the frame you click, and is not grayed, until the point moves again.
+``17:19:13``; its tooltip gives the date and milliseconds. "no data" there means that exposure
+or frame holds only missing values and draws blank, as the later frames of some AIA cutouts do. It
+also says "leads time", or gives the offset Δt from the leading dataset's time. A dataset with nothing
+within half its time step of that time keeps its frame, is grayed and says "NO MATCH" with that
+frame's offset. A slit-jaw image keeps the frame you click, and is not grayed, until the point moves
+again.
 
 - **Go to a time.** "Go to UTC…" in the Coordinate menu moves the dataset that leads the time to its
   frame nearest a typed time, such as ``2013-09-02T17:00:00``.
@@ -141,14 +144,15 @@ Light curves, rows and columns
 
 The Coordinate menu's "Point" submenu plots the data through the point. Each plot follows the point.
 
-- **"Light curves at the point"**, on any Image viewer of IRIS, AIA or SOT data, plots the value at
-  the point, in DN / s, against time in one Scatter viewer. It has a curve for each window with
-  exposures or scans, and one for each slit-jaw channel the quicklook shows. A window's curve is over
-  the wavelength or band its map shows when the entry is chosen, else its line core. Each curve is a
-  new dataset: ``<label> light curve <wavelength>``, a band's written as ``2796.17–2796.37``, or
-  ``<label> light curve`` for a slit-jaw image. On a sit-and-stare raster that one ends in
-  ``under the slit``: the point is under the slit in every frame, so the curve is of the slit's shadow.
-  "ECSV (with Time)" exports a curve (see :ref:`Exporting derived data
+- **"Light curves at the point"**, on any Image viewer of IRIS, AIA or SOT data once a raster has a
+  point, as a quicklook's does, plots the value at the point, in DN / s, against time in one Scatter
+  viewer. It has a curve for each window with exposures or scans, and one for each slit-jaw channel
+  the quicklook shows. A window's curve is over the wavelength or band its map shows when the entry
+  is chosen, else its line core. Each curve is a new dataset: ``<label> light curve <wavelength>``,
+  a band's written as ``2796.17–2796.37``, or ``<label> light curve`` for a slit-jaw image. That one
+  ends in ``under the slit`` where the point is under it in most frames, so that the curve is of the
+  slit's shadow: on a sit-and-stare raster, and on one of a few steps at the step its slit-jaw
+  channel is taken at. "ECSV (with Time)" exports a curve (see :ref:`Exporting derived data
   <glue_solar_users_guide_exporting_derived_data>`).
 - **"Row at the point"** and **"Column at the point"**, on any raster map: the map's row along x, or
   its column along the slit, through the point.

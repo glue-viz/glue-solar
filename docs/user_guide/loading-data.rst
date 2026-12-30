@@ -69,8 +69,10 @@ What a dataset holds
 Each dataset is labeled by its window or channel and its observation's start, to the minute:
 ``Si IV 1403 2013-09-02 16:39`` or ``SJI 1400 2013-09-02 16:39``. A raster window of an observation
 of several rasters adds its scan, as ``Si IV 1403 2013-09-02 18:29 scan 0``, and a stack adds
-``stack``, as ``Mg II k 2796 2025-03-28 22:56 stack``. Data made from one are labeled after it, such
-as ``… stack moments 2796.35``.
+``stack``, as ``Mg II k 2796 2025-03-28 22:56 stack``. A Hinode/SOT filtergram cube adds its first
+frame's time, as ``SOT Ca II H line 2015-03-11 15:19 from 16:02``, and a spectropolarimeter map the time
+in its file's name, as ``scan 18:50:06``, since an observation can have several of a band.
+Data made from one are labeled after it, such as ``… stack moments 2796.35``.
 
 Each raster window, stack, slit-jaw image and AIA cutout has these attributes, ``<window>`` being
 its window or channel, such as ``Si IV 1403``:

@@ -73,6 +73,7 @@ from mpl_scatter_density.base_image_artist import BaseImageArtist
 from qtpy import QtCore, QtWidgets
 
 import astropy.units as u
+from astropy.constants import R_sun
 from astropy.coordinates import Angle, SkyCoord, angular_separation
 from astropy.table import Column, Table, hstack
 from astropy.time import Time
@@ -346,6 +347,19 @@ def _frame_time(data, view, decimals=3, clock=False):
     return f"{first} UTC" if first == last else f"{first} – {last} UTC"
 
 
+def _blank(data, view):
+    """
+    Whether ``view``, a `_shown_slice` of ``data``, is one exposure or frame of IRIS or AIA data, and holds the fill
+    value alone, as an AIA cutout's frames past the last it has: such a frame draws nothing.
+    """
+    whole = slice(None)
+    if view[-2:] != (whole, whole) or not all(isinstance(index, int | np.integer) for index in view[:-2]):
+        return False
+    if not isinstance(data, Data) or describe.role(data) not in describe.IRIS_ROLES:  # as a path diagram
+        return False
+    return bool(np.isnan(data[data.main_components[0], view]).all())
+
+
 @viewer_tool
 class FrameTimeTool(Tool, HubListener):
     """
@@ -531,6 +545,8 @@ class FrameTimeTool(Tool, HubListener):
             missing, files = data._missing(view)
             if missing:
                 text += " · file missing" if files == 1 else f" · {missing} of {files} files missing"
+        elif _blank(data, view):
+            text += " · no data"
         exposure = data.find_component_id("Exposure time")
         if exposure is not None:
             seconds = unbroadcast(data[exposure, view])  # one per frame, as the time
@@ -841,21 +857,21 @@ def _sky_coords(viewer):
 
 def _arcsec_ratio(viewer):
     """
-    The angle a pixel spans along the viewer's y axis over the angle it spans along x, on average across the image
-    through the view center, or None off the sky (`_sky_coords`). Averaged between the outer pixel centers, since a
-    raster's steps differ by up to 15 % from one to the next and it has no coordinates past its outer pixels.
+    The angle a pixel spans along the viewer's y axis over the angle it spans along x (`sky_length`), on average across
+    the image through the view center, or None off the sky (`_sky_coords`). Averaged between the outer pixel centers,
+    since a raster's steps differ by up to 15 % from one to the next and it has no coordinates past its outer pixels; on
+    a heliographic map, whose proportions change with latitude, across the part shown.
     """
-    state, angles = viewer.state, _sky_coords(viewer)
-    if angles is None or None in (state.x_min, state.y_min):
+    state = viewer.state
+    if _sky_coords(viewer) is None or None in (state.x_min, state.y_min):
         return None
-    lon, lat = angles
     nx, ny = (state.reference_data.shape[att.axis] - 1 for att in (state.x_att, state.y_att))
     x, y = np.clip((state.x_min + state.x_max) / 2, 0, nx), np.clip((state.y_min + state.y_max) / 2, 0, ny)
-    world = lon.transform.transform(np.array([[0, y], [nx, y], [x, 0], [x, ny]]))
-    lons, lats = (u.Quantity(world[:, coord.coord_index], coord.coord_unit) for coord in (lon, lat))
-    along_x, along_y = angular_separation(lons[::2], lats[::2], lons[1::2], lats[1::2]) / [nx, ny]
-    ratio = (along_y / along_x).to_value(u.one)
-    return ratio if np.isfinite(ratio) and ratio > 0 else None
+    row, column = (0, nx), (0, ny)
+    if _heliographic(state.reference_data):
+        row, column = np.clip((state.x_min, state.x_max), 0, nx), np.clip((state.y_min, state.y_max), 0, ny)
+    (nx, along_x, _), (ny, along_y, _) = sky_length(viewer, row, (y, y)), sky_length(viewer, (x, x), column)
+    return along_y / ny / (along_x / nx) if along_x and along_y else None
 
 
 @viewer_tool
@@ -873,7 +889,8 @@ class PhysicalAspectTool(Tool):
     def __init__(self, viewer):
         super().__init__(viewer)
         self.ratio = None  # `_arcsec_ratio`, or 1, while on
-        self._aspect = None  # glue's aspect before
+        self._aspect = None  # glue's aspect before,
+        self._views = None  # and the limits before and as it came on
         state = viewer.state
         # glue gives the state the axes' height over width through this at each resize, and 'Square Pixels' fits the
         # limits to it: scaled by the ratio, it fits them to the sky's proportions
@@ -888,22 +905,32 @@ class PhysicalAspectTool(Tool):
         """Whether the image shows in its proportions on the sky, as the View menu entry's check mark says."""
         return self.ratio is not None
 
+    def _limits(self):
+        state = self.viewer.state
+        return state.x_min, state.x_max, state.y_min, state.y_max
+
     def activate(self):
         state = self.viewer.state
         if self.ratio is None:
+            before = self._limits()
             self._aspect, self.ratio = state.aspect, _arcsec_ratio(self.viewer) or 1.0
             self._fit()  # glue widens the limits to it now under 'Square Pixels' already,
             state.aspect = "equal"  # else as it switches to it
+            self._views = before, self._limits()
         else:
             self.ratio = None
-            state.aspect = self._aspect
-            self._fit()
+            state.aspect = "auto"  # else glue widens each limit set to the other's
             data = state.reference_data
-            if self._aspect == "auto" and None not in (data, state.x_att, state.y_att, state.x_min):
-                nx, ny = data.shape[state.x_att.axis], data.shape[state.y_att.axis]
-                with delay_callback(state, "x_min", "x_max", "y_min", "y_max"):  # the image fills the axes again
-                    state.x_min, state.x_max = max(state.x_min, -0.5), min(state.x_max, nx - 0.5)
-                    state.y_min, state.y_max = max(state.y_min, -0.5), min(state.y_max, ny - 0.5)
+            if None not in (data, state.x_att, state.y_att, state.x_min):
+                view, shown = self._views
+                if self._limits() != shown:  # zoomed or resized since: the image fills the axes again
+                    nx, ny = data.shape[state.x_att.axis], data.shape[state.y_att.axis]
+                    view = max(state.x_min, -0.5), min(state.x_max, nx - 0.5)
+                    view += max(state.y_min, -0.5), min(state.y_max, ny - 0.5)
+                with delay_callback(state, "x_min", "x_max", "y_min", "y_max"):
+                    state.x_min, state.x_max, state.y_min, state.y_max = view
+            self._fit()
+            state.aspect = self._aspect  # glue widens them to 'Square Pixels' as it switches to it
 
     def close(self):
         state = self.viewer.state
@@ -1262,29 +1289,43 @@ class DKISTFootprintsTool(Tool, HubListener):
         viewer.figure.canvas.draw_idle()
 
 
+def _heliographic(data):
+    """Whether the longitude and latitude of ``data`` are angles at the Sun's center, as a synoptic map's."""
+    return any("heliographic" in str(kind) for kind in getattr(data.coords, "world_axis_physical_types", None) or ())
+
+
 def _observer_distance(data):
     """
     The observer's distance from the Sun of ``data``, in m: its ``DSUN_OBS``, else Earth's at its ``DATE-OBS``, as
-    SSTRED files have no ``DSUN_OBS``, or ``STARTOBS``, the only time IRIS analyses' maps keep; None without any.
+    SSTRED files have no ``DSUN_OBS``, or ``STARTOBS``, the only time IRIS analyses' maps keep, or ``DATE-AVG``, as a
+    stitched DKIST mosaic's, or its first ``Time``, as DKIST datasets have it alone; None without any. That of heliographic
+    angles, seen from the Sun's center, is its radius.
     """
+    if _heliographic(data):
+        return R_sun.to_value(u.m)
     meta = data.meta
     if distance := meta.get("DSUN_OBS"):
         return distance
-    date = meta.get("DATE-OBS") or meta.get("STARTOBS")
+    date = meta.get("DATE-OBS") or meta.get("STARTOBS") or meta.get("DATE-AVG")
+    if not date and (time := _time_component(data)) is not None:
+        first = data[time, (0,) * data.ndim]
+        date = None if np.isnat(first) else first
     return get_earth(date).radius.to_value(u.m) if date else None
 
 
 def sky_length(viewer, x, y):
     """
     The length of the line through ``x``, ``y`` on the viewer's axes as ``(pixels, arcsec, km)``: great-circle arcsec,
-    and km at `_observer_distance` in the plane of the sky, without foreshortening (#147); None off the sky
-    (`_sky_coords`).
+    and km at `_observer_distance`, in the plane of the sky, without foreshortening (#147), or on the Sun's surface on a
+    heliographic map, along the line as drawn; None off the sky (`_sky_coords`).
     """
     x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
     pixels = float(np.hypot(np.diff(x), np.diff(y)).sum())
     angles = _sky_coords(viewer)
     if angles is None:
         return pixels, None, None
+    if _heliographic(viewer.state.reference_data):  # else the short way round the Sun from one point to the next
+        x, y = (np.linspace(each[:-1], each[1:], 361).ravel("F") for each in (x, y))
     world = angles[0].transform.transform(np.column_stack([x, y]))
     lon, lat = (u.Quantity(world[:, coord.coord_index], coord.coord_unit) for coord in angles)
     arcsec = angular_separation(lon[:-1], lat[:-1], lon[1:], lat[1:]).sum().to_value(u.arcsec)
@@ -1360,7 +1401,8 @@ class MeasureTool(ToolbarModeBase):
         if arcsec is None:
             text += " (no sky length here)"
         else:
-            text += f" · {_world_text(arcsec * u.arcsec)}" + ("" if km is None else f" · {km:,.0f} km")
+            angle = f"{arcsec / 3600:.2f}°" if _heliographic(self.viewer.state.reference_data) else _world_text(arcsec * u.arcsec)
+            text += f" · {angle}" + ("" if km is None else f" · {km:,.0f} km")
         self.label.setText(text)
         self.viewer.figure.canvas.draw_idle()
 
@@ -1838,10 +1880,13 @@ def _track(viewer, x, y):
     """
     The motion through ``x, y`` on a distance-time `PathData` diagram (path along x, one time a row): the first and last
     times and km, and the speed (km / s) and acceleration (m / s2, NaN at two times) of the least-squares line or
-    parabola; None without times, sky coordinates or `_observer_distance` (#175).
+    parabola; None without times, sky coordinates or `_observer_distance` (#175), or over wavelength, whose tilt is a
+    line's, although an SST cube's tunings each have their time.
     """
     state, path = viewer.state, viewer.state.reference_data
     if not isinstance(path, PathData) or getattr(state.x_att, "axis", None) != path.ndim - 1:
+        return None
+    if getattr(state.y_att, "axis", None) in describe.spectral_axes(path):
         return None
     data, time = path.original_data, _time_component(path)
     observer = _observer_distance(data)
@@ -2309,7 +2354,7 @@ _SEQUENCE_FILTERS = {".png": "PNG frames (*.png)", ".mp4": "MP4 movie (*.mp4)", 
 _MOVIE_FPS = 10
 _SAVING = {}  # the viewer whose frames `SaveSequenceTool` is drawing, one at a time: what ends it
 _WRITING = Lock()  # held to write a movie: in turn, so that of two saved under one name the later stays
-# The lengths a scale bar takes, in arcsec
+# The lengths a scale bar takes, in arcsec, or in degrees on a heliographic map
 _SCALE_BARS = (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000)
 
 
@@ -2352,7 +2397,8 @@ def _place_scale_bar(viewer, line, label):
     state, axes = viewer.state, viewer.axes
     nx, ny = (state.reference_data.shape[att.axis] - 1 for att in (state.x_att, state.y_att))
     y = np.clip((state.y_min + state.y_max) / 2, 0, ny)
-    per_pixel = (sky_length(viewer, [0, nx], [y, y])[1] or 0) / max(nx, 1)
+    unit, sign = (3600, "°") if _heliographic(state.reference_data) else (1, '"')
+    per_pixel = (sky_length(viewer, [0, nx], [y, y])[1] or 0) / unit / max(nx, 1)
     (x0, _), (x1, _) = (axes.transAxes + axes.transData.inverted()).transform([(0.7, 0), (0.95, 0)])
     length = max((n for n in _SCALE_BARS if n <= abs(x1 - x0) * per_pixel), default=None)
     line.set_visible(length is not None)
@@ -2361,7 +2407,7 @@ def _place_scale_bar(viewer, line, label):
         x0 = x1 - np.sign(x1 - x0) * length / per_pixel
         line.set_data([x0, x1], [0.05, 0.05])
         label.set_position(((x0 + x1) / 2, 0.065))
-        label.set_text(f'{length}"')
+        label.set_text(f"{length}{sign}")
 
 
 class _ScriptTool(PythonExportTool):
