@@ -126,10 +126,11 @@ Regions
 -------
 
 Draw a region with glue's region tools, such as "Rectangular ROI" (:kbd:`R`), and the spectrum panel
-adds its mean spectrum. A region on the map or a slit-jaw image also selects that place on the Sun
-in the other data; one on the spectrogram or the wavelength panel selects on that
-raster only. The Pixel tool still moves the point. To change a region, such as adding to it, pick it
-as the toolbar's "Active Subset" first, and pick "Point" again after.
+adds its spectrum, the mean until you pick another function: on a stack that of every scan the region
+covers, not of the one shown, as the panel says. A region on the map or a slit-jaw image also selects
+that place on the Sun in the other data; one on the spectrogram or the wavelength panel selects on
+that raster only. The Pixel tool still moves the point. To change a region, such as adding to it, pick
+it as the toolbar's "Active Subset" first, and pick "Point" again after.
 
 Light curves, rows and columns
 ------------------------------

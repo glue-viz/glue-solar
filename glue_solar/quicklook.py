@@ -2487,6 +2487,34 @@ def _fit_spectrum(viewer, group):
     viewer.toolbar.actions["mpl:home"].triggered.connect(lambda *_: _fit(viewer))  # Home resumes the refits
     [subset] = [subset for subset in group.subsets if subset.data is data]
     viewer._solar_fit = _Refit(viewer, subset)  # the hub holds its listeners weakly
+    if describe.role(data) == "raster" and data.ndim == 4:
+        viewer._solar_note = _RegionNote(viewer, data)
+
+
+class _RegionNote(HubListener):
+    """
+    Says on ``viewer``, a Profile of ``stack``, while it shows a region, that glue collapses the scans the region covers
+    too, not the one shown alone, and with which function.
+    """
+
+    def __init__(self, viewer, stack):
+        self.viewer = viewer
+        # above the axes, clear of the lines' names
+        self.text = viewer.axes.text(0, 1.02, "", transform=viewer.axes.transAxes, fontsize=8)
+        for prop in ("layers", "function"):
+            viewer.state.add_callback(prop, self.refresh)  # echo holds a method weakly, but a function for good
+        stack.hub.subscribe(self, SubsetUpdateMessage, handler=self.refresh, filter=lambda m: m.subset.data is stack)
+        self.refresh()
+
+    def refresh(self, *_):
+        state = self.viewer.state
+        shown = [layer.layer.subset_state for layer in state.layers if layer.visible and isinstance(layer.layer, Subset)]
+        # the point and the cuts hold one scan alone, and a cleared point is empty
+        region = any(type(on) is not SubsetState and not isinstance(on, SliceSubsetState) for on in shown)
+        text = f"region: {state.function} of every scan it covers" if region else ""
+        if text != self.text.get_text():
+            self.text.set_text(text)
+            self.viewer.figure.canvas.draw_idle()
 
 
 class _Cut(HubListener):

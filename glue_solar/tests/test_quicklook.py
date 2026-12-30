@@ -6,6 +6,7 @@ import threading
 import time
 import weakref
 from collections import Counter
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -30,6 +31,7 @@ from glue_qt.viewers.image import ImageViewer
 from glue_qt.viewers.profile import ProfileViewer
 from glue_qt.viewers.scatter import ScatterViewer
 from matplotlib.backend_bases import KeyEvent, MouseEvent
+from matplotlib.figure import Figure
 from matplotlib.text import Text
 from qtpy import QtWidgets, sip
 from qtpy.QtCore import QEventLoop, QPoint, Qt, QTimer
@@ -52,6 +54,7 @@ from glue_solar.quicklook import (
     QuicklookImageViewer,
     _curve,
     _PointCurves,
+    _RegionNote,
     _viewers,
     coordinator,
     quicklook,
@@ -1066,6 +1069,40 @@ def test_an_added_dataset_or_a_deleted_region_leaves_the_point_to_the_next_click
     select_point(viewers["map"], 0, 31)
     assert [s.start for s in point.subset_state.slices[:2]] == [0, 31]
     assert (mode.edit_subset, collection.subset_groups) == ([point], (point,))
+
+
+def test_a_stacks_spectrum_panel_says_how_the_scans_a_region_covers_are_collapsed(bare_app, scans):
+    for data, on_stack in zip(scans, (False, True)):
+        viewers = quicklook(bare_app, [data])
+        spectrum = viewers["spectrum"]
+
+        def notes():
+            texts = [text for text in spectrum.axes.texts if text.get_visible()]
+            return [text.get_text() for text in texts if text.get_text().startswith("region")]
+
+        assert notes() == []  # with the point alone
+        viewers["map"].apply_roi(RectangularROI(0.5, 2.5, 10.5, 20.5))
+        assert notes() == ["region: mean of every scan it covers"] * on_stack
+        spectrum.state.function = "median"
+        median = ["region: median of every scan it covers"] * on_stack
+        assert notes() == median
+        bare_app.session.command_stack.undo()
+        assert notes() == []
+        subset = data.new_subset()  # a script's, of no group, and empty
+        assert notes() == []
+        subset.subset_state = data.pixel_component_ids[-2] > 5
+        assert notes() == median
+
+
+def test_the_note_on_a_stacks_regions_lets_its_closed_viewer_go(scans):
+    # as glue-qt and echo keep a closed viewer themselves, without them
+    collection, figure = DataCollection([scans[1]]), Figure()
+    viewer = SimpleNamespace(state=ProfileViewerState(), figure=figure, axes=figure.add_subplot())
+    viewer._solar_note = _RegionNote(viewer, collection[0])
+    state = weakref.ref(viewer.state)
+    del viewer
+    gc.collect()
+    assert state() is None
 
 
 def test_no_turn_of_the_event_loop_as_a_quicklook_opens_takes_clicks_or_keys(bare_app, monkeypatch, scans):
