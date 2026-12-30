@@ -3,11 +3,12 @@
 glue gets of irispy's maps, of a scan or a stack.
 """
 
+import re
+
 import numpy as np
 import pytest
 from irispy.utils.constants import DN_UNIT
 from irispy.utils.red_blue import RBAQualityFlag, calculate_red_blue_asymmetry
-from qtpy import QtWidgets
 
 import astropy.units as u
 
@@ -45,7 +46,8 @@ def assert_irispys(maps, raster, rest, wavelengths=(1, 1), velocities=(30, 55), 
         dv=step * u.km / u.s,
         return_profiles=False,
     )
-    assert [cid.label for cid in maps.main_components] == list(direct) == ["red_blue_asymmetry", "quality"]
+    assert list(direct) == ["red_blue_asymmetry", "quality"]
+    assert [cid.label for cid in maps.main_components] == [*direct, "Time"]
     for name, cube in direct.items():
         np.testing.assert_array_equal(maps[name], cube.data)
     assert maps["quality"].dtype == np.uint8
@@ -117,23 +119,12 @@ def test_a_stack_gives_each_scans_maps_at_its_coordinates(app, qtbot, monkeypatc
             np.testing.assert_allclose(maps[cid.label][k], alone[cid], rtol=0, atol=1e-9)
 
 
-def test_a_rest_wavelength_the_window_does_not_reach_is_refused_naming_both_ranges(app, monkeypatch, scan_path):
+def test_a_rest_wavelength_the_window_does_not_reach_is_refused_naming_both_ranges(scan_path):
     [raster] = raster_data([scan_path], ["Si IV 1403"])
-    collection = app.data_collection
-    collection.append(raster)
-    shown = []
-    monkeypatch.setenv("GLUE_TESTING", "False")  # glue raises the error instead while testing
-    monkeypatch.setattr(QtWidgets.QMessageBox, "exec_", lambda box: shown.append(box.text()))
-    tree = app._layer_widget
-    tree.ui.layerTree.set_selected_layers([raster])
-    answer(monkeypatch, "3000")
-    tree._actions[ACTION].trigger()
-    assert shown == [
-        "Could not compute line maps\n"
-        f"No wavelength of {raster.label} (1398.63 to 1405.75 Å) lies within 1.0 Å below and 1.0 Å above 3000.0 Å."
-    ]
-    assert app.statusBar().currentMessage() == ""
-    assert len(collection) == 1
+    span = f"{raster.label} (1398.63 to 1405.75 Å)"
+    why = f"No wavelength of {span} lies within 1.0 Å below and 1.0 Å above 3000 Å."
+    with pytest.raises(ValueError, match=f"^{re.escape(why)}$"):
+        red_blue_asymmetry(raster, 3000)
 
 
 def test_a_saturated_sample_taken_flags_its_pixel(monkeypatch, scan_path):

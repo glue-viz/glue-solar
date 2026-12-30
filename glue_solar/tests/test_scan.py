@@ -1,3 +1,5 @@
+import gzip
+import shutil
 import tarfile
 import threading
 from pathlib import Path
@@ -132,6 +134,33 @@ def test_recursive_scan_follows_linked_folders_each_once(iris_tree, tmp_path):
     (tmp_path / "up").symlink_to(tmp_path, target_is_directory=True)  # a link back up
     expected = [(o.obsid, o.nfiles, len(o.archives)) for o in scan_directory(iris_tree)]
     assert [(o.obsid, o.nfiles, len(o.archives)) for o in scan_directory(tmp_path)] == expected
+
+
+def test_a_file_beside_its_gzipped_copy_is_listed_once_and_read_plain(iris_tree, tmp_path, irispy_test_files):
+    # a raster's copy was another scan and a SOT cube's another entry, and a slit-jaw image's or AIA cutout's was read
+    tree = shutil.copytree(iris_tree, tmp_path / "tree")
+    [sot] = [path for path in irispy_test_files if "_Gband4305_FG_" in path.name]
+    shutil.copy2(sot, tree)
+    expected = [(o.obsid, o.nfiles) for o in scan_directory(tree)]
+    assert sum(count for _, count in expected) == 6
+    for path in list(tree.rglob("*.fits.gz")):
+        path.with_suffix("").write_bytes(gzip.decompress(path.read_bytes()))
+    for path in list(tree.rglob("*.fits")):
+        path.with_name(f"{path.name}.gz").write_bytes(gzip.compress(path.read_bytes(), 1))
+    found = scan_directory(tree)
+    assert [(o.obsid, o.nfiles) for o in found] == expected
+    files = [path for o in found for path in (*o.rasters, *o.sji.values(), *o.sdo.values(), *o.sot.values())]
+    assert {path.suffix for path in files} == {".fits"}
+
+    def gone(percent):  # the plain files, once every header is read: the scan ended in an error
+        if percent == 100:
+            for path in tree.rglob("*.fits"):
+                path.unlink()
+
+    found = scan_directory(tree, report=gone)
+    assert [(o.obsid, o.nfiles) for o in found] == expected
+    files = [path for o in found for path in (*o.rasters, *o.sji.values(), *o.sdo.values(), *o.sot.values())]
+    assert all(path.exists() for path in files)
 
 
 def test_filename_time_groups_one_second_header_mismatch_without_merging_repeats(tmp_path):

@@ -20,7 +20,8 @@ Browsing observations
    files. For another folder, type it in "Folder" and press Return, or pick it with "Change…".
 3. Expand an observation and tick what to load, or tick the observation for all of it:
 
-   - a raster window, such as ``Mg II k 2796 — 8 raster file(s)``, with every scan;
+   - a raster window, such as ``Mg II k 2796 — 8 raster file(s)``, with every scan, and
+     ``no scan 2`` after it where that file is missing between its first and last;
    - a slit-jaw channel, such as ``SJI_1400`` or ``SJI_2796 (deconvolved)``;
    - an aligned AIA cutout, such as ``AIA 1700``, or Hinode/SOT cube, such as ``SOT G band 4305``
      or ``SOT 6302A B_LOS`` (`ITN 32 <https://iris.lmsal.com/itn32/>`__);
@@ -39,7 +40,8 @@ Unticked, the first slit-jaw image or AIA cutout opens in an Image viewer.
 stack are read together, the longest part of its load, which "Stop" waits for with the bar near its
 end: about 15 s for 1,200 files. If an entry
 fails to load, or an archive to unpack, a message under the progress bar names the file and the
-error, and the browser stays open.
+error, and the browser stays open. After a search the message names the Level 2 files it cannot read,
+such as one an interrupted download left empty: download them again.
 
 To narrow the list:
 
@@ -54,10 +56,12 @@ To narrow the list:
    :width: 800
    :alt: Two raster windows of a multi-scan observation ticked, with "Stack sequential raster scans"
 
-**Stacking scans.** Tick "Stack sequential raster scans" to load each window's scans as one cube,
-indexed by scan, raster step, slit pixel and wavelength, without resampling. The scan slider picks a
-scan, and each scan keeps its own coordinates and times. Scans that differ in shape or wavelengths,
-or that hold the same exposure, are not stacked: the browser says so and loads nothing.
+**Stacking scans.** With "Stack sequential raster scans" ticked, as it is at first, each window's
+scans load as one cube, indexed by scan, raster step, slit pixel and wavelength, without resampling.
+The scan slider picks a scan, and each scan keeps its own coordinates and times. Scans that differ in
+shape or wavelengths, or that hold the same exposure, are not stacked: the browser says so and loads
+nothing. Untick the box to load each scan as a dataset of its own, which takes glue long to link for
+many scans.
 
 What a dataset holds
 --------------------
@@ -98,6 +102,9 @@ terminal. With the file type "Auto":
 - an IRIS slit-jaw image, aligned AIA cutout or SOT cube loads as one cube;
 - an IRIS raster file loads a dataset per window, labeled with its raster number (``… scan 3``) if
   its observation has several;
+- an IRIS full-disk mosaic (``IRISMosaic_20150222_MgIIk.fits``) loads as one cube, whose pixels are 6
+  times wider than high: choose the "aspect" "Automatic" in its viewer, then press Home. To compare
+  it with an AIA map, link them (see `Linking`_), then drag the map onto the mosaic's viewer;
 - an SST CRISP or CHROMIS cube loads as one cube;
 - a DKIST dataset's ASDF file loads as one dataset, a VBI or DL-NIRSP mosaic as one per tile.
 
@@ -126,10 +133,9 @@ observation, the instrument as its OBSID.
 
 The cube's quicklook is described under :ref:`Other spectral cubes
 <glue_solar_users_guide_sst_quicklook>`. For a spectrum in a Profile viewer, draw a region on the
-cube: a cube's own profile reads the whole file, so glue-solar adds the cube hidden. For the order
-to open maps and SST cubes in, see :ref:`Known issues <glue_solar_users_guide_known_issues>`. The
-IRIS–SST Level 3 files made for CRISPEX (``iris_l3_…_im.fits``) open with glue's "FITS file"
-reader, without these coordinates.
+cube: a cube's own profile reads the whole file, so glue-solar adds the cube hidden. The IRIS–SST
+Level 3 files made for CRISPEX (``iris_l3_…_im.fits``) open with glue's "FITS file" reader, without
+these coordinates.
 
 .. _glue_solar_users_guide_loading_dkist_datasets:
 
@@ -144,9 +150,11 @@ next to the ASDF file: a view reads only the parts of the files it shows.
 - Each axis shows one world coordinate: a slit raster's step axis its longitude, or its time if the
   pointing moves less than a pixel along the slit (sit-and-stare). Longitudes are from -180° to
   180°.
-- A frame whose FITS file is missing reads as NaN, and glue's Error Console says how many files
-  are there. A file that is part-written, as during a transfer, or corrupt reads as NaN too until
-  it is whole, and the Error Console names it.
+- A frame whose FITS file is missing, not downloaded or moved away since, reads as NaN and draws
+  blank, with "file missing" beside its time under the image, or how many of a map's files are, which
+  counts those moved away since only once the map's first file is gone too. glue's Error Console says
+  how many files are there as the dataset opens. A file that is part-written, as during a transfer, or
+  corrupt reads as NaN too until it is whole, and the Error Console names it.
 - A file that arrives once the dataset is open, as by a transfer started earlier, is read the next
   time its frame is drawn. It counts for the color limits the next time they are taken, as in a new
   viewer or at another choice of the layer's limits, and "Download these frames…" leaves it out.
@@ -218,7 +226,12 @@ on one selects the same place on the Sun in the others. Maps, SST cubes, AIA cut
 another observation, and files opened with "File → Open Data Set" link only on request. Choose
 "Link helioprojective coordinates" in the "Plugins" menu once they are loaded, and again after
 loading more. With no IRIS data loaded, they link to the first of them, so SST cubes link to each
-other.
+other. The status bar then says what is linked, and what is left out and why.
+
+Maps seen from different places, such as STEREO's or Solar Orbiter's and AIA's, are not linked to each
+other, as their coordinates of the same place on the Sun differ: each links to the data seen from its
+own place. Link two of them with glue's "WCS link", which converts between them: click "Link Data" in
+glue's toolbar, select both datasets, then choose "Create advanced link → Astronomy → WCS link".
 
 - A region on a raster map or a map selects, in each slit-jaw frame, the pixels inside it at that
   frame's own pointing.

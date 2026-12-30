@@ -36,6 +36,7 @@ from glue_solar.sources.loaders.iris import (
     iris_data,
     keep_hpc_linked,
     last_directory,
+    mosaic_data,
 )
 from glue_solar.sources.loaders.scan import _is_supported_file, _primary_header, strip_pooch
 
@@ -49,6 +50,7 @@ __all__ = [
     "link_iris",
     "quicklook_cube",
     "read_iris_file",
+    "read_iris_mosaic",
     "shift_pointing_iris",
 ]
 
@@ -74,6 +76,24 @@ def read_iris_file(file_path):
     raster file.
     """
     return iris_data(file_path)
+
+
+def is_iris_mosaic(filename, **_kwargs):
+    """A full-disk mosaic of an IRIS window, known by the names of its axes and its line's rest wavelength, ``LAMREF``."""
+    try:
+        header = _primary_header(filename)
+    except (OSError, ValueError, EOFError):  # not a FITS file
+        return False
+    axes = [str(header.get(f"CTYPE{i}")).strip() for i in (1, 2, 3)]
+    return axes == ["Solar X", "Solar Y", "Wavelength"] and "LAMREF" in header
+
+
+@data_factory("IRIS full-disk mosaic", is_iris_mosaic, priority=200)  # as "IRIS Level 2 FITS"
+def read_iris_mosaic(file_path):
+    """Read a full-disk mosaic of an IRIS window as one dataset, which links to AIA's maps."""
+    if not is_iris_mosaic(file_path):
+        raise ValueError(f"{file_path} is not an IRIS full-disk mosaic: choose another file type")
+    return mosaic_data(file_path)
 
 
 @layer_artist_maker("IRIS: transparent NaN pixels")
@@ -178,9 +198,48 @@ def link_iris(session, data_collection):
 
     Selections then carry over between them through their world coordinates. The observation browser, a quicklook and
     the analyses link IRIS rasters and slit-jaw images, and data made from them or from data linked here, only, and the
-    links are kept when a dataset is removed.
+    links are kept when a dataset is removed. glue's status bar says what is linked and what is not (`_linked_note`).
     """
     keep_hpc_linked(data_collection, others=data_collection)
+    status = analysis.status_bar(data_collection)
+    if status is not None:
+        status.showMessage(_linked_note(data_collection))
+
+
+def _linked_note(data_collection):
+    """
+    Which images and cubes of ``data_collection`` are linked to each other, by any link of coordinates, such as glue's
+    WCS link, and which `link_hpc` left out, and why.
+    """
+    groups, bare = [], []  # of helioprojective coordinates, and with none
+    for data in data_collection:
+        if set(_HPC) & set(getattr(data.coords, "world_axis_physical_types", None) or ()):
+            groups.append({data})
+        elif data.ndim > 1:  # not a table or a curve
+            bare.append(data)
+    if len(groups) < 2:
+        return "Nothing to link: fewer than two datasets have helioprojective coordinates."
+    places = {cid for data in data_collection for cid in data.coordinate_components}  # not a flux, which gives no place
+    for link in data_collection.links:
+        ends = {cid.parent for cid in (link.get_to_id(), *link.get_from_ids()) if cid in places}
+        first, *others = [group for group in groups if group & ends] or [set()]
+        for group in others:
+            first |= group
+            groups.remove(group)
+
+    def labels(among):
+        return ", ".join(data.label for data in data_collection if data in among)
+
+    alone, notes = [data for group in groups if len(group) == 1 for data in group], []
+    if alone:
+        notes.append(f"Not linked, as no other is seen from the same place: {labels(alone)}.")
+    if len(groups) > 1:
+        route = "Link Data → Create advanced link → Astronomy → WCS link"
+        notes.append(f"To link two seen from different places, use {route}.")
+    notes += [f"Linked {len(group)} datasets: {labels(group)}." for group in groups if len(group) > 1]
+    if bare:
+        notes.append(f"Left out, without helioprojective coordinates: {labels(bare)}.")
+    return " ".join(notes)
 
 
 def _ask_offset(data, chosen):
@@ -261,7 +320,7 @@ def export_iris_fits(filename, data, components=None):
     WCS: every pixel's longitude and latitude as glue gives them, in degrees, in a ``WCS-TABLE`` extension, and the
     frame's observer and time. A ``Time`` component is a ``TIME`` image of the same pixels, every pixel of a subset
     too, in seconds since its ``DATEREF``, UTC, NaN where missing; ``OBSID`` and ``STARTOBS`` go in every component's
-    header. glue shows why for other data.
+    header, and the settings of the analysis that made it as ``HISTORY`` cards. glue shows why for other data.
     """
     maps = data.data if isinstance(data, Subset) else data
     coords = maps.coords
@@ -275,21 +334,12 @@ def export_iris_fits(filename, data, components=None):
     world, axes = coords.pixel_to_world_values(x, y), [types.index(kind) for kind in _HPC]  # longitude, latitude
     lonlat = np.stack([u.Unit(coords.world_axis_units[i]).to(u.deg, world[i]) for i in axes], -1)
     table = fits.BinTableHDU(np.array([(lonlat,)], dtype=[("COORDS", float, lonlat.shape)]), name="WCS-TABLE")
-    header = fits.Header({key: str(maps.meta[key]) for key in ("OBSID", "STARTOBS") if key in maps.meta})
     frame = HighLevelWCSWrapper(coords).pixel_to_world(0, 0).frame
-    header.update(celestial_frame_to_wcs(frame, projection="TAB").to_header())
+    header = celestial_frame_to_wcs(frame, projection="TAB").to_header()
     for i in (1, 2):  # world axis i is element i of COORDS, whose axis i pixel axis i indexes directly
         header.update({f"CUNIT{i}": "deg", f"CRPIX{i}": 1, f"CRVAL{i}": 1, f"CDELT{i}": 1})
         header.update({f"PS{i}_0": table.name, f"PS{i}_1": "COORDS", f"PV{i}_3": i})
-    extensions = [table]
-    time = maps.find_component_id("Time")
-    if time is not None and maps.get_kind(time) == "datetime" and (components is None or time in components):
-        times = maps[time]
-        start = np.nanmin(times)
-        seconds = fits.ImageHDU((times - start) / np.timedelta64(1, "s"), name="TIME")
-        seconds.header.update(BUNIT="s", TIMESYS="UTC", DATEREF=np.datetime_as_string(start))
-        extensions.insert(0, seconds)
-    export_fits(filename, data, components, header, extensions)
+    export_fits(filename, data, components, header, [table])
 
 
 @data_exporter("ECSV (with Time)", extension=["ecsv"])

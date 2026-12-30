@@ -10,6 +10,7 @@ import gc
 import json
 import os
 import shutil
+import threading
 import weakref
 
 import dask.array as da
@@ -18,6 +19,7 @@ import glue_qt.viewers.common.tools
 import numpy as np
 import pytest
 from glue.core import Data, DataCollection, Subset
+from glue.core.data_factories import load_data
 from glue.core.link_helpers import LinkCollection
 from glue.core.roi import RectangularROI, XRangeROI
 from glue.core.state import GlueSerializer, GlueUnSerializer
@@ -29,6 +31,7 @@ from glue_qt.app.application import GlueApplication
 from glue_qt.viewers.image import ImageViewer
 from glue_qt.viewers.profile import ProfileViewer
 from matplotlib import colormaps
+from qtpy import compat
 from qtpy.QtCore import Qt
 from qtpy.QtGui import QFontInfo
 from qtpy.QtWidgets import QDialog, QFileDialog, QInputDialog, QMessageBox
@@ -45,11 +48,13 @@ from glue_solar import describe, glue_patches
 from glue_solar.conftest import MD5, OBS_A, SCAN, find_irispy_test_file
 from glue_solar.quicklook import MARK, _off, _PointWindow, _viewers, coordinator, quicklook
 from glue_solar.regrid import north_up, rebin, regrid_on_time
+from glue_solar.sources import analysis
 from glue_solar.sources.bursts import si_iv_bursts, sji_bursts
 from glue_solar.sources.calibration import radiometric_calibration, remove_dust
 from glue_solar.sources.iris import browse_iris, link_iris
 from glue_solar.sources.loaders.iris import (
     _RESTORING,
+    _RUNNING,
     QtIRISImporter,
     _raster_windows_data,
     image_data,
@@ -88,6 +93,7 @@ from glue_solar.tests.test_quicklook import (
     panels_list,
     past,
     readout,
+    refusals,
     repointed,
     sit_and_stare,
     slide,
@@ -259,6 +265,24 @@ def test_a_session_restores_the_metadata_of_a_raster_and_a_slit_jaw_image(irispy
         headers = restored[1].meta["frame_wcs_headers"]
         assert WCS(headers[5]).to_header_string() == WCS(sji.meta["frame_wcs_headers"][5]).to_header_string()
         assert _pointing(restored[1].meta, 5) == _pointing(sji.meta, 5)  # the Frame time tooltip
+
+
+def test_sessions_lose_the_units_of_derived_attributes(scan_path):
+    """
+    The canary for the user guide's sentence (known-issues.rst, Saving) that glue-core 1.28.0 does not save them: once a
+    glue release does, this fails and that sentence goes.
+    """
+    [raster] = raster_data([scan_path], ["Si IV 1403"])
+    derived = [
+        f"{raster.main_components[0].label} DN / s",
+        radiometric_calibration(raster).label,
+        subtract_mean_spectrum(raster).label,
+    ]
+    assert all(raster.get_component(raster.id[label]).units for label in derived)
+    [restored] = next(twice(DataCollection([raster])))
+    for label in derived:
+        assert not restored.get_component(restored.id[label]).units
+        np.testing.assert_array_equal(restored[label], raster[label])
 
 
 def test_a_session_reads_each_raster_file_once_for_all_its_windows(monkeypatch, stack_paths):
@@ -502,6 +526,31 @@ def test_a_session_refers_to_the_files_the_browser_loads_and_opens_after_they_mo
     assert json.loads((tmp_path / "moved" / "again.glu").read_text()).keys() == records.keys()
 
 
+@pytest.mark.parametrize("missing", ["later scan", "table"])
+def test_a_session_whose_data_file_is_missing_names_where_it_goes_back(app, qtbot, monkeypatch, stack_paths, missing):
+    folder = stack_paths[0].parent
+    table = folder / "table.csv"
+    table.write_text("a,b\n1,2\n3,4\n")
+    app.data_collection.extend([*raster_data(stack_paths, ["Si IV 1403"], stack=True), load_data(str(table))])
+    (folder / "sessions").mkdir()
+    app.save_session(str(folder / "sessions" / "session.glu"), absolute_paths=False)
+    folder = shutil.copytree(folder, folder / "copy")  # as Windows refuses to move a file in use
+    session = folder / "sessions" / "session.glu"
+    # glue's own reader does not say the table is missing
+    file = folder / {"later scan": stack_paths[1], "table": table}[missing].name
+    away = file.rename(folder / "away")
+    shown = refusals(monkeypatch)
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args, **kwargs: (str(session), ""))
+    app.data_collection.clear()  # else glue asks before it closes them
+    app._restore_session()
+    [text] = shown
+    title, message = text.split("\n")
+    assert title == "Failed to restore session"
+    assert message == f"{file} is missing. Put the file back there, and the session opens."
+    away.rename(file)
+    assert len(restore(qtbot, monkeypatch, session).data_collection) == 2
+
+
 def test_a_session_with_relative_paths_refers_by_its_whole_path_to_a_file_on_another_drive(
     app, qtbot, monkeypatch, tmp_path, irispy_test_files
 ):
@@ -672,8 +721,13 @@ def test_a_restored_quicklook_has_the_aia_panels_ticked(app, qtbot, monkeypatch,
     panels = panels_list(app)
     tick(panels, "AIA 1700")
     qtbot.waitUntil(lambda: viewers["windows"] != [])
+    zoomed = viewers["windows"][0]["sji"].state
+    zoomed.x_min, zoomed.x_max = 5, 15
     app.save_session(str(tmp_path / "aia.glu"), absolute_paths=False)
     restored = restore(qtbot, monkeypatch, tmp_path / "aia.glu")
+    [again] = restored.tab(1)._solar_quicklook.viewers["windows"][0].values()
+    for limit in ("x_min", "x_max", "y_min", "y_max"):  # its zoom, not its whole image
+        assert getattr(again.state, limit) == pytest.approx(getattr(zoomed, limit))
     assert entries(panels)[-1] == ("AIA", False, [("AIA 1600", False), ("AIA 1700", True)])
     assert entries(panels_list(restored)) == entries(panels)
     titles = [[viewer.state.title for viewer in each.viewers[-1]] for each in (restored, app)]
@@ -724,6 +778,29 @@ def test_a_restored_quicklook_keeps_a_dataset_dragged_onto_a_panel(
     [again] = restored.tab(1)._solar_quicklook.viewers["sji"]
     assert shown_on(again) == shown_on(panel)
     assert shown_on(again)[0] == other.label
+
+
+def test_a_layer_removed_from_a_quicklook_s_panel_stays_removed(app, qtbot, monkeypatch, tmp_path, irispy_test_files):
+    files = [find_irispy_test_file(irispy_test_files, SNS.format(name)) for name in SNS_FILES]
+    raster, other = raster_data(files[:1], ["Si IV 1403", "Mg II k 2796"])
+    viewers = quicklook(app, [raster, other, *map(image_data, files[1:2])], window=["Si IV 1403", "Mg II k 2796"])
+    draw_region(app, viewers["map"], RectangularROI(80.3, 100.6, 10.3, 19.8))
+    for panel in (viewers["sji"][0], viewers["spectrum"]):
+        [region] = [layer.layer for layer in panel.layers if layer.layer.label == "Subset 2"]
+        panel.remove_subset(region)
+
+    def shows(tab):
+        viewers = tab._solar_quicklook.viewers
+        panels = (viewers["map"], viewers["sji"][0], viewers["spectrum"])
+        return ["Subset 2" in [layer.layer.label for layer in panel.state.layers] for panel in panels]
+
+    assert shows(app.tab(1)) == [True, False, False]
+    app.save_session(str(tmp_path / "removed.glu"), absolute_paths=False)
+    restored = restore(qtbot, monkeypatch, tmp_path / "removed.glu")
+    assert shows(restored.tab(1)) == [True, False, False]
+    # nor does it come back as 'Show this window's panels' opens the panels again
+    switch(qtbot, with_windows(qtbot, viewers)["windows"][0]["spectrum"])
+    assert shows(app.tab(1))[1] is False
 
 
 def test_a_restored_quicklook_neither_asks_about_nor_profiles_a_cube_hidden_on_its_spectrum_panel(
@@ -827,8 +904,7 @@ def test_a_restored_quicklook_keeps_its_light_curves_where_they_were(
     raster = spectrogram.state.reference_data
     spectrogram.state.slices = (7, *spectrogram.state.slices[1:])
     [marker] = [group for group in opened.data_collection.subset_groups if group.label == MARK]
-    start = raster[raster.id["Time"]][7, 0, 0]
-    qtbot.waitUntil(lambda: getattr(marker.subset_state, "lo", None) == start)
+    qtbot.waitUntil(lambda: marks(opened, raster, 7))
     assert coordinator(opened.data_collection).marker is marker
     assert [group for group in opened.data_collection.subset_groups if group.label == MARK] == [marker]  # no second one
     assert marker.subset_state.att.parent.label in saved
@@ -849,7 +925,8 @@ def test_a_restored_sst_quicklook_keeps_its_second_map_point_and_panels_off(app,
     slide(viewers["wing"], 2, 4)  # its own wavelength
     select_point(viewers["map"], 3, 7)
     slide(viewers["map"], 0, 2)
-    qtbot.waitUntil(lambda: viewers["slit"].state.slices[0] == viewers["wing"].state.slices[0] == 2)  # synced
+    qtbot.waitUntil(lambda: _off(viewers["wavelength"]))
+    assert viewers["slit"].state.slices[0] == viewers["wing"].state.slices[0] == 2
     app.save_session(str(tmp_path / "sst.glu"))
     restored = restore(qtbot, monkeypatch, tmp_path / "sst.glu")
     again = restored.tab(1)._solar_quicklook.viewers
@@ -1106,6 +1183,7 @@ def test_a_quicklook_kept_as_glue_quits_restores_from_the_menu(qtbot, monkeypatc
     browse_iris(app.session, app.data_collection)  # a quicklook of its slit-jaw image and two stacked windows
     panels = panels_list(app)
     tick(panels, entries(panels)[1][0], on=False)  # its first panel off
+    app.viewers[-1][0].toolbar.actions["solar:per_frame_limits"].trigger()  # which glue alone cannot restore
     qtbot.waitUntil(lambda: not panels._timer.isActive())
     expected = app.tab_names, [[type(viewer) for viewer in tab] for tab in app.viewers]
     labels, shown = [data.label for data in app.data_collection], entries(panels)
@@ -1123,6 +1201,7 @@ def test_a_quicklook_kept_as_glue_quits_restores_from_the_menu(qtbot, monkeypatc
     assert (restored.tab_names, [[type(viewer) for viewer in tab] for tab in restored.viewers]) == expected
     assert [data.label for data in restored.data_collection] == labels
     assert entries(panels_list(restored)) == shown  # its Panels list, beside its Point window
+    assert restored.viewers[-1][0].toolbar.tools["solar:per_frame_limits"].checked
 
 
 def test_the_last_session_with_a_path_diagram_restores_twice_alike(qtbot, monkeypatch, tmp_path):
@@ -1134,6 +1213,7 @@ def test_the_last_session_with_a_path_diagram_restores_twice_alike(qtbot, monkey
     app.data_collection.append(cube)
     x, y = cube.pixel_component_ids[2], cube.pixel_component_ids[1]
     app.data_collection.append(PathData(cube, x, np.array([0.0, 3.0]), y, np.array([0.0, 2.0]), label="path"))
+    cube.meta["note"] = "x" * 5_000_000  # as much as the links of a repeated raster of 1230 scans
     app.show()
     app.close()  # as File → Quit does
     assert (tmp_path / "glue-solar-last-session.glu").exists()
@@ -1147,7 +1227,31 @@ def test_the_last_session_with_a_path_diagram_restores_twice_alike(qtbot, monkey
     qtbot.addWidget(app)
 
 
-@pytest.mark.parametrize("kind", ["empty", "values over 1 MB", "over 1 MB", "unserializable", "unwritable"])
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_run_that_outlives_its_window_adds_and_raises_nothing(qtbot, monkeypatch, fails):
+    glue_solar.setup()
+    app = GlueApplication()  # not given to qtbot, as above
+    collection, go = app.data_collection, threading.Event()
+    collection.append(Data(x=np.ones(3), label="x"))
+
+    def compute():
+        go.wait(60)
+        if fails:
+            raise ValueError("failed")
+        return Data(label="result", x=np.ones((2, 2)))
+
+    analysis.start(collection, "Computing…", "Could not compute", compute, view=True)
+    new = app._reset_session()  # as Open Session and 'Restore last session' replace it
+    qtbot.addWidget(new)
+    go.set()
+    qtbot.waitUntil(lambda: not _RUNNING)  # an error in a slot fails the test
+    assert [data.label for data in collection] == ["x"]
+    assert len(new.data_collection) == 0
+
+
+@pytest.mark.parametrize(
+    "kind", ["empty", "values over 1 MB", "over 10 MB", "unserializable", "unwritable", "per-frame limits"]
+)
 def test_a_session_glue_cannot_keep_leaves_the_last_one_and_shows_why(qtbot, monkeypatch, tmp_path, kind):
     monkeypatch.setattr(glue.config, "CFG_DIR", str(tmp_path))
     last = tmp_path / "glue-solar-last-session.glu"
@@ -1156,30 +1260,72 @@ def test_a_session_glue_cannot_keep_leaves_the_last_one_and_shows_why(qtbot, mon
     app = GlueApplication()  # not given to qtbot, which cannot close it once glue-qt has deleted it as it closed
     values = {
         "values over 1 MB": np.random.default_rng(0).random(150_000),  # 1.2 MB of values, not encoded
-        "over 1 MB": np.random.default_rng(0).random(100_000),  # 0.8 MB of values, 1.07 MB encoded
+        "over 10 MB": np.ones(3),
         "unserializable": da.ones(3),  # as data regridded on time from data read as they are viewed
         "unwritable": np.ones(3),
+        "per-frame limits": np.ones((3, 4, 5)),
     }
     if kind in values:
         app.data_collection.append(Data(x=values[kind], label="x"))
+    if kind == "over 10 MB":  # as links that hold a number for each of many scans
+        app.data_collection[0].meta["note"] = "x" * 10_000_000
+    if kind == "per-frame limits":
+        viewer = app.new_data_viewer(ImageViewer, data=app.data_collection[0])
+        viewer.toolbar.actions["solar:per_frame_limits"].trigger()
     if kind == "unwritable":
 
         def replace(*args):
             raise PermissionError("read-only")
 
         monkeypatch.setattr(os, "replace", replace)
-    shown = []
+    export = "To keep such work, press Cancel and choose File → Export Session."
+    reasons = {
+        "values over 1 MB": f"its datasets hold 1.2 MB of values not in files, over 1 MB. {export}",
+        "over 10 MB": f"it takes 10.0 MB, over 10 MB. {export}",
+        "per-frame limits": "'Per-frame limits' is on in an Image viewer outside a quicklook, and glue cannot open "
+        "such a session. To keep it, press Cancel and turn that off.",
+    }
+    shown, told = [], []
     monkeypatch.setenv("GLUE_TESTING", "False")  # glue raises the error instead while testing
     monkeypatch.setattr(QMessageBox, "exec_", lambda box: shown.append(box.text()))
+    answers = [QMessageBox.Cancel, QMessageBox.Ok]
+
+    def answer(parent, title, text, buttons, default):
+        told.append(text)
+        assert (buttons, default) == (QMessageBox.Ok | QMessageBox.Cancel, QMessageBox.Cancel)
+        return answers.pop(0)
+
+    monkeypatch.setattr(QMessageBox, "information", answer)
     app.show()
-    app.close()
+    assert app.close() is (kind not in reasons)
+    if kind in reasons:  # canceled: glue stays, whole
+        assert app.isVisible()
+        assert [[type(viewer) for viewer in tab] for tab in app.viewers] == [[ImageViewer] * (kind[0] == "p")]
+        assert app.close()
     assert [path.name for path in tmp_path.glob("*.glu")] == [last.name]  # nor a temporary file
     assert last.read_text() == "the session before"
-    assert len(shown) == (kind != "empty")
-    reasons = {
-        "values over 1 MB": "MB of values, over 1 MB",
-        "over 1 MB": "MB, over 1 MB",
-        "unserializable": "serialize dask.array",
-        "unwritable": "read-only",
-    }
-    assert all(text.startswith("Could not keep this session") and reasons[kind] in text for text in shown)
+    assert told == ([f"This session was not kept: {reasons[kind]} OK quits without it."] * 2 if kind in reasons else [])
+    failed = {"unserializable": "serialize dask.array", "unwritable": "read-only"}
+    assert len(shown) == (kind in failed)
+    assert all(text.startswith("Could not keep this session") and failed[kind] in text for text in shown)
+
+
+def test_a_session_exported_or_opened_since_its_last_change_quits_without_a_question(qtbot, monkeypatch, tmp_path):
+    monkeypatch.setattr(glue.config, "CFG_DIR", str(tmp_path / ".glue"))
+    asked = []
+    monkeypatch.setattr(QMessageBox, "information", lambda *args: asked.append(args) or QMessageBox.Cancel)
+    path = str(tmp_path / "session.glu")
+    monkeypatch.setattr(compat, "getsavefilename", lambda **kwargs: (path, "Glue Session with absolute paths"))
+    glue_solar.setup()
+    app = GlueApplication()  # not given to qtbot, as above
+    app.data_collection.append(Data(x=np.random.default_rng(0).random(150_000), label="x"))  # 1.2 MB of values
+    app.show()
+    assert not app.close()
+    app._choose_save_session()  # File → Export Session
+    app.data_collection.new_subset_group("work", app.data_collection[0].id["x"] > 0.5)
+    assert not app.close()
+    app._choose_save_session()
+    assert app.close()
+    app = GlueApplication.restore_session(path)
+    assert app.close()
+    assert len(asked) == 2

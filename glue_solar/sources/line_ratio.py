@@ -15,7 +15,7 @@ from astropy.io import ascii
 from glue_solar import describe
 from glue_solar.glue_patches import layer_action
 from glue_solar.sources import analysis
-from glue_solar.sources.loaders.iris import keep_hpc_linked
+from glue_solar.sources.loaders.iris import one_observer
 
 __all__ = ["line_ratio", "line_ratio_iris", "o_iv_density"]
 
@@ -32,15 +32,20 @@ LOG_TEMPERATURES = (4.5, 6.0)
 
 
 def _same_grid(a, b):
-    """Whether datasets ``a`` and ``b`` have the same shape and the same world coordinates at every pixel."""
+    """Whether datasets ``a`` and ``b`` have one shape, and at every pixel the same world coordinates from one observer."""
     if a.shape != b.shape:
         return False
     if a.coords is None or b.coords is None:
         return a.coords is b.coords
-    if a.coords.world_n_dim != b.coords.world_n_dim:
+    for name in ("world_axis_units", "world_axis_physical_types"):
+        if list(getattr(a.coords, name)) != list(getattr(b.coords, name)):
+            return False
+    if not one_observer(a, b):
         return False
-    pixels = np.indices(a.shape)  # in numpy order, as given to both
-    return np.allclose(a.coords.pixel_to_world_values(*pixels), b.coords.pixel_to_world_values(*pixels), equal_nan=True)
+    pixels = np.indices(a.shape)[::-1]  # in the WCS's order
+    worlds = (data.coords.pixel_to_world_values(*pixels) for data in (a, b))
+    # within 1e-6 of a degree, arcsec or second: allclose's own tolerance grows with the longitude, to 13" at 360 deg
+    return np.allclose(*worlds, rtol=0, atol=1e-6, equal_nan=True)
 
 
 def line_ratio(numerator, denominator, quantity, ratio, name=QUANTITIES[0]):
@@ -50,8 +55,9 @@ def line_ratio(numerator, denominator, quantity, ratio, name=QUANTITIES[0]):
     as one dataset on that grid.
 
     Its components are ``ratio``, NaN where the denominator is 0, and ``name``, interpolated linearly in ``quantity``,
-    NaN where the ratio is missing or outside the theoretical one. ``meta`` holds the numerator's ``OBSID`` and
-    ``STARTOBS``, and ``ratio_numerator`` and ``ratio_denominator``, each ``<dataset label>: <component label>``.
+    NaN where the ratio is missing or outside the theoretical one, and the numerator's ``Time``, if any. ``meta`` holds
+    the numerator's ``OBSID`` and ``STARTOBS``, ``ratio_numerator`` and ``ratio_denominator``, each
+    ``<dataset label>: <component label>``, and ``ratio_curve``, the points of the theoretical ratio as text.
 
     Parameters
     ----------
@@ -68,10 +74,13 @@ def line_ratio(numerator, denominator, quantity, ratio, name=QUANTITIES[0]):
     Raises
     ------
     ValueError
-        For components on different grids or in different units, or a ``ratio`` irispy cannot map from.
+        For components on different grids or in different units, a ``ratio`` irispy cannot map from, or a ``name`` of the
+        dataset's other components.
     """
     from irispy.utils.density import density_diagnostic
 
+    if name.lower() in ("ratio", "time"):  # a FITS file's extensions have them in capitals
+        raise ValueError(f"{name} names another component of the map: give the quantity another name.")
     # a table's blank cells, which astropy reads as masked with 0 beneath
     quantity, ratio = (x.astype(float).filled(np.nan) if np.ma.isMaskedArray(x) else x for x in (quantity, ratio))
     ratio = u.Quantity(ratio, u.one, dtype=float).value
@@ -84,7 +93,7 @@ def line_ratio(numerator, denominator, quantity, ratio, name=QUANTITIES[0]):
 
     def mapped(over, under):
         result = density_diagnostic(over, under, quantity, ratio)
-        return result["ratio"].value, result["density"]
+        return result["ratio"].value, result["density"], (u.Quantity(quantity).value[known], at)
 
     return _map(numerator, denominator, name, mapped)
 
@@ -153,18 +162,18 @@ def o_iv_density(numerator, denominator, log_densities=LOG_DENSITIES, log_temper
     grid = _o_iv_grid(log_densities, log_temperature)
 
     def mapped(over, under):
-        result = density_diagnostic(over, under, *_o_iv_curve(*grid))
-        return result["ratio"].value, u.Quantity(np.log10(result["density"].to_value(u.cm**-3)))
+        densities, ratio = _o_iv_curve(*grid)
+        result = density_diagnostic(over, under, densities, ratio)
+        log_n_e, points = (np.log10(x.to_value(u.cm**-3)) for x in (result["density"], densities))
+        return result["ratio"].value, u.Quantity(log_n_e), (points, ratio)
 
     result = _map(numerator, denominator, QUANTITIES[0], mapped)
     result.meta.update(ratio_preset=O_IV, ratio_log_n_e=tuple(log_densities), ratio_log_t=log_temperature)
     return result
 
 
-def _map(numerator, denominator, name, mapped):
-    """
-    The dataset of `line_ratio`, with ``mapped(numerator values, denominator values)`` giving its ratio and ``name``.
-    """
+def _names(numerator, denominator):
+    """The names of the two components in `_map`'s ``meta``; raises why for others than of one grid and one unit."""
     top, bottom = numerator.parent, denominator.parent
     if not _same_grid(top, bottom):
         raise ValueError(f"{top.label} and {bottom.label} are not on the same grid.")
@@ -172,12 +181,26 @@ def _map(numerator, denominator, name, mapped):
     units = [cid.parent.get_component(cid).units for cid in (numerator, denominator)]
     if units[0] != units[1]:
         raise ValueError(f"{names[0]} is in '{units[0]}' but {names[1]} in '{units[1]}'.")
-    observed, quantity = mapped(top[numerator], bottom[denominator])
+    return names
+
+
+def _map(numerator, denominator, name, mapped):
+    """
+    The dataset of `line_ratio`, with ``mapped(numerator values, denominator values)`` giving its ratio, ``name`` and the
+    curve's points, the quantity and the theoretical ratio at each.
+    """
+    names, top, bottom = _names(numerator, denominator), numerator.parent, denominator.parent
+    observed, quantity, points = mapped(top[numerator], bottom[denominator])
+    points = "; ".join(f"{at:.9g} {ratio:.9g}" for at, ratio in zip(*points))
     result = Data(label=f"{top.label} / {bottom.label} {name}", coords=top.coords)
     result.meta = {key: top.meta[key] for key in ("OBSID", "STARTOBS") if key in top.meta}
-    result.meta.update(ratio_numerator=names[0], ratio_denominator=names[1])
+    result.meta.update(
+        ratio_numerator=names[0], ratio_denominator=names[1], ratio_curve=f"{name} and the ratio at it: {points}"
+    )
     result.add_component(Component(observed), "ratio")
     result.add_component(Component(quantity.value, units=str(quantity.unit)), name)
+    if (time := top.find_component_id("Time")) is not None:  # an analysis's, last as there
+        result.add_component(top[time], "Time")
     return result
 
 
@@ -190,14 +213,19 @@ def _has_fiasco():
     return True
 
 
+def _numbers(datasets):
+    """The numerical components of ``datasets``, all but a map's ``Time``."""
+    return [cid for data in datasets for cid in data.main_components if data.get_kind(cid) == "numerical"]
+
+
 def _ask(datasets):
     """
-    The numerator and denominator picked among the components of ``datasets``, and the path of the theoretical ratio
-    table and the quantity's name, or None and the typed densities and temperature of the `O_IV` preset; or None for a
-    blank path or name, or Cancel.
+    The `line_ratio` of the numerator and denominator picked among the components of ``datasets``, on the theoretical
+    ratio table typed, or for the `O_IV` preset what `o_iv_density` takes: the two and the typed densities and
+    temperature; or None for Cancel.
     """
     dialog, form = analysis.form("Line ratio diagnostic")
-    cids = [cid for data in datasets for cid in data.main_components]
+    cids = _numbers(datasets)
     intensities = [index for index, cid in enumerate(cids) if cid.label == "intensity"]
     boxes = []
     for side, index in zip(("numerator", "denominator"), intensities if len(intensities) > 1 else (0, 1)):
@@ -242,15 +270,25 @@ def _ask(datasets):
     form.addRow("Densities to [log cm⁻³]:", densities[1])
     form.addRow("Temperature [log K]:", temperature)
     form.addRow("Quantity:", quantity)
-    if not analysis.accepted(dialog, form):
-        return None
-    picked = boxes[0].currentData(), boxes[1].currentData()
-    if preset.isChecked():
-        return *picked, None, (tuple(box.value() for box in densities), temperature.value())
-    path, name = table.text().strip(), quantity.currentText().strip()
-    if not path or not name:
-        return None
-    return *picked, path, name
+
+    def read():
+        picked = boxes[0].currentData(), boxes[1].currentData()
+        if preset.isChecked():
+            typed = tuple(box.value() for box in densities), temperature.value()
+            _names(*picked)
+            _o_iv_grid(*typed)
+            return *picked, *typed
+        path, name = table.text().strip(), quantity.currentText().strip()
+        if not path or not name:
+            raise ValueError("Pick a ratio table and name its quantity.")
+        curve = ascii.read(path)  # spaces or commas, an optional header line and # comments
+        if len(curve.colnames) < 2:
+            raise ValueError(f"{path} is not a table of two columns: the quantity and the theoretical ratio.")
+        result = line_ratio(*picked, curve.columns[0], curve.columns[1], name)
+        result.meta["ratio_table"] = path
+        return result
+
+    return analysis.accepted(dialog, form, read)
 
 
 def _maps(layers):
@@ -263,7 +301,7 @@ def _maps(layers):
         for layer in layers
         if isinstance(layer, Data) and (layer.ndim == 2 or (layer.ndim == 3 and describe.role(layer) is None))
     ]
-    if sum(len(data.main_components) for data in datasets) < 2:
+    if len(_numbers(datasets)) < 2:
         raise ValueError("Select two maps on the same grid, such as the line moments of two lines.")
     return datasets
 
@@ -280,23 +318,14 @@ def line_ratio_iris(layers, data_collection):
     Add the `line_ratio`, on a table, of two components picked among the maps of ``layers``, or their `o_iv_density`,
     the latter computed in the background.
     """
-    picked = _ask(_maps(layers))
-    if picked is None:
+    asked = _ask(_maps(layers))
+    if asked is None:
         return
-    numerator, denominator, path, name = picked
-    if path is None:  # the O IV preset, with its densities and temperature in place of a name
+    if not isinstance(asked, Data):  # the O IV preset
         import fiasco
 
-        _o_iv_grid(*name)  # refused before anything starts
         first = "" if fiasco.defaults["hdf5_dbase_root"].is_file() else "; fiasco first builds CHIANTI, for minutes"
         text, title = f"Mapping the O IV density{first}…", "Could not map the line ratio"
-        analysis.start(data_collection, text, title, o_iv_density, numerator, denominator, *name, view=True)
+        analysis.start(data_collection, text, title, o_iv_density, *asked, view=True)
         return
-    table = ascii.read(path)  # spaces or commas, an optional header line and # comments
-    if len(table.colnames) < 2:
-        raise ValueError(f"{path} is not a table of two columns: the quantity and the theoretical ratio.")
-    result = line_ratio(numerator, denominator, table.columns[0], table.columns[1], name)
-    result.meta["ratio_table"] = path
-    data_collection.append(result)
-    keep_hpc_linked(data_collection)
-    analysis.view(data_collection, result)
+    analysis._add(data_collection, analysis._application(data_collection), None, None, True, asked)

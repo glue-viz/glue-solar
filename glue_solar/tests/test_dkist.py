@@ -48,7 +48,7 @@ from glue_solar import describe, glue_patches
 from glue_solar.conftest import find_irispy_test_file, int16_copy
 from glue_solar.quicklook import coordinator, quicklook
 from glue_solar.regrid import regrid_on_time
-from glue_solar.sources.dkist import DKISTWCS, DKISTData, _data, _glue_order, _SlitAt, _SlitPlace, dkist_data
+from glue_solar.sources.dkist import DKISTWCS, DKISTData, _close, _data, _glue_order, _SlitAt, _SlitPlace, dkist_data
 from glue_solar.sources.dkist_actions import frame_quality_dkist
 from glue_solar.sources.iris import link_iris
 from glue_solar.sources.loaders.iris import image_data
@@ -579,6 +579,19 @@ def test_an_image_buffer_of_a_dkist_dataset_reads_only_the_files_of_the_pixels_i
 
 
 @small_visp_dated_2044
+def test_pixels_that_differ_from_frame_to_frame_are_read_from_each_file_alone(monkeypatch):
+    # as a VBI tile over a ViSP map, whose steps' times take other frames: the box of all the pixels was read of each
+    from glue_solar.sources import dkist
+
+    data = load_data(str(small_visp()))
+    expected, section, read = np.asarray(data["data"]), dkist._section, []
+    monkeypatch.setattr(dkist, "_section", lambda *args: read.append(section(*args)) or read[-1])
+    pixels = np.array([[0, 2], [0, 2]]), np.array([[0, 8], [1, 9]]), np.array([[3, 21], [4, 20]])
+    np.testing.assert_array_equal(data.get_data(data.main_components[0], view=pixels), expected[pixels])
+    assert [part.shape for part in read] == [(2, 2), (2, 2)]
+
+
+@small_visp_dated_2044
 def test_a_dkist_image_viewer_redraws_without_evaluating_its_coordinates_again(app, monkeypatch):
     data = load_data(str(small_visp()))
     app.data_collection.append(data)
@@ -671,6 +684,11 @@ def test_dkist_datasets_of_different_dimensions_link_pixel_to_pixel(tmp_path):
     assert point(stokes_i, (200, 1000), visp) == [None, 200, None, 1000]
     assert glue_patches.needs_wcs_link_workaround() == (WCSLink.__init__ is glue_patches.wcs_link_init)
     assert not glue_patches.needs_wcs_link_workaround(glue_patches.wcs_link_init)
+    # a pair one of which gives no pixel back, NaN at every place, linked on the other way alone
+    visp.coords.world_to_pixel_values = lambda *world: tuple(np.full(np.shape(world[0]), np.nan) for _ in visp.shape)
+    for pair in ((visp, stokes_i), (stokes_i, visp)):
+        with pytest.raises(IncompatibleWCS):
+            WCSLink(*pair)
 
 
 @pytest.mark.remote_data
@@ -1190,11 +1208,12 @@ def observed(label, sizes, along, world, inverse, by):
 
 
 def visp_like(
-    repeats=1, step=0.5, drift=0, start=1.7e9, inverse=False, stokes=2, wave_start=500, spacing=0.01, steps=3, **meta
+    repeats=1, step=0.5, drift=0, start=1.7e9, inverse=False, stokes=2, wave_start=500, spacing=0.01, steps=3, waves=25,
+    **meta,
 ):
     """
     A ViSP raster of ``stokes`` Stokes parameters, I and Q as TXIPCV's 4-D by default, of ``steps`` steps ``step``
-    arcsec and 10 s apart from unix ``start`` s along a slit of 10 pixels of 0.5", at 25 wavelengths ``spacing`` nm
+    arcsec and 10 s apart from unix ``start`` s along a slit of 10 pixels of 0.5", at ``waves`` wavelengths ``spacing`` nm
     apart from ``wave_start`` nm; ``repeats`` of it 30 s apart, if more than one, on an axis after Stokes, as
     CZKPML's, each ``drift`` arcsec west of the last; with ``inverse`` its inverse, which takes the step and repeat from
     the time, as dkist's gWCS; with ``meta``, its headers' keys as `dkist_data` keeps them.
@@ -1202,7 +1221,7 @@ def visp_like(
     repeat = {"repeat": repeats} if repeats > 1 else {}
     data = observed(
         "VISP RASTER",
-        {"stokes": stokes, **repeat, "step": steps, "slit": 10, "wave": 25},
+        {"stokes": stokes, **repeat, "step": steps, "slit": 10, "wave": waves},
         {
             "wave": ("wave",),
             "lon": ("repeat", "step", "slit") if drift else ("step", "slit"),
@@ -1390,9 +1409,12 @@ def test_a_dkist_raster_s_steps_follow_its_context_imager_s_frames_in_time_at_it
     app = bare_app_for(qtbot, monkeypatch)
     # 2 repeats 30 s apart of 3 steps 10 s apart, and 8 VBI frames 9 s apart
     raster, imager = visp_like(repeats=2), vbi_like("VBI", frames=8)
+    raster._frames[1][:, 1] = 0.02  # repeat 1's exposures twice as long
     app.data_collection.extend([raster, imager])
     viewers = quicklook(app, [raster])
     panel, coord = viewers["imager"], coordinator(app.data_collection)
+    synced = []
+    coord.add_listener(lambda *args: synced.append(args))
 
     def point(repeat, step):  # at slit pixel 5
         pixel = [slice(0, 1), slice(repeat, repeat + 1), slice(step, step + 1), slice(5, 6), slice(None)]
@@ -1418,6 +1440,7 @@ def test_a_dkist_raster_s_steps_follow_its_context_imager_s_frames_in_time_at_it
     qtbot.waitUntil(lambda: panel.state.slices[0] == 6, timeout=60_000)
     assert readout(panel).endswith("Δt +4.0 s")
     assert readout(viewers["map"]).endswith(leads())
+    assert synced[-1][2] == 0.02  # which marks the exposure on a time plot, repeat 0's before
     # and after Clear point its repeat slider, to repeat 0's step 2, 20 s, frame 2, where no time sync ran
     menu_action(viewers["map"], "Clear point").trigger()
     qtbot.wait(100)
@@ -1751,13 +1774,38 @@ def test_a_full_stokes_dkist_raster_s_quicklook_scales_q_u_and_v_by_their_noise_
         other = visp_like(stokes=4)
         other.update_components({other.main_components[0]: values})
         assert other._noise == {k: pytest.approx(mad_std(values[k, :, :, -1])) for k in (1, 2, 3)}
-    # from up to 4 frames evenly spaced: of 4 repeats of 3 steps, repeats 1 and 3 at step 1, where 16 frames' files
-    # took 0.28 s to open on TXIPCV
+    # from up to 4 frames evenly spaced: of 4 repeats of 3 steps, step 1 of each, where 16 frames' files took 0.28 s to
+    # open on TXIPCV
     repeated = visp_like(repeats=4, stokes=4)
     values = rng.normal(0, 1, repeated.shape)
     repeated.update_components({repeated.main_components[0]: values})
-    noise = {k: pytest.approx(min(mad_std(values[k, 1::2, 1::2, :, end]) for end in (0, -1))) for k in (1, 2, 3)}
+    noise = {k: pytest.approx(min(mad_std(values[k, :, 1, :, end]) for end in (0, -1))) for k in (1, 2, 3)}
     assert repeated._noise == noise
+
+
+def test_a_spike_at_a_detector_s_edge_does_not_flatten_q_u_and_v(qtbot, monkeypatch):
+    # AIOMGG's few bad samples near its first wavelength, 25 times as far out as the rest, set the spectra's range
+    app = bare_app_for(qtbot, monkeypatch)
+    raster = visp_like(stokes=4, waves=900)
+    values = np.random.default_rng(0).normal(0, 1, raster.shape)
+    values[..., 400:420] = 12  # polarized in a line
+    values[..., 12:16] = 500
+    raster.update_components({raster.main_components[0]: values})
+    app.data_collection.append(raster)
+    spectrum = quicklook(app, [raster])["spectra"][1].state
+    limit = 5 * raster._noise[1]
+    qtbot.waitUntil(lambda: spectrum.y_max == pytest.approx(12))
+    assert spectrum.y_min == pytest.approx(-limit)
+    [viewer] = [viewer for viewer in app.viewers[-1] if viewer.state is spectrum]
+    viewer.toolbar.actions["mpl:home"].trigger()  # Home shows it
+    assert spectrum.y_max == 500
+    # the point moved, the refits go on, without the spike; a line of a few samples, no farther out, shows whole
+    values[:, 0, 2, 12:16], values[:, 0, 2, 408:411] = 1, 20
+    raster.update_components({raster.main_components[0]: values})
+    app.data_collection.subset_groups[0].subset_state = PixelSubsetState(
+        raster, [slice(1, 2), slice(0, 1), slice(2, 3), slice(None)]
+    )
+    qtbot.waitUntil(lambda: spectrum.y_max == 20)
 
 
 def as_dkist(tile):
@@ -2389,6 +2437,25 @@ def drawn(viewer, x, y):
 
 
 @small_visp_dated_2044
+def test_files_moved_away_once_their_dataset_is_open_are_said_missing(app, tmp_path):
+    shutil.copytree(small_visp().parent, tmp_path / "open")
+    data = load_data(str(tmp_path / "open" / "test_visp.asdf"))
+    app.data_collection.append(data)
+    viewer = app.new_data_viewer(ImageViewer, data=data)
+    state, said = viewer.state, viewer.toolbar.tools["solar:frame_time"].label
+    assert "missing" not in said.text()
+    _close(data._files)  # each once read, as Windows moves no open file
+    (tmp_path / "open" / "1.fits").rename(tmp_path / "1.fits")
+    state.slices = (1, 0, 0)
+    assert " · file missing" in said.text()
+    state.slices = (2, 0, 0)
+    assert "missing" not in said.text()
+    (tmp_path / "open").rename(tmp_path / "moved")  # as with the drive they are on
+    state.x_att, state.y_att, state.slices = data.pixel_component_ids[0], data.pixel_component_ids[1], (0, 0, 12)
+    assert " · 3 of 3 files missing" in said.text()
+
+
+@small_visp_dated_2044
 def test_downloaded_frames_fill_in_an_open_viewer_as_their_files_arrive_and_a_session_restores_them(
     app, qtbot, monkeypatch, tmp_path
 ):
@@ -2404,6 +2471,8 @@ def test_downloaded_frames_fill_in_an_open_viewer_as_their_files_arrive_and_a_se
     state.x_att, state.y_att, state.slices = data.pixel_component_ids[0], data.pixel_component_ids[1], (0, 0, 12)
     white = (255, 255, 255, 255)
     assert drawn(viewer, 0, 5) == white  # its files are not here: NaN
+    said = viewer.toolbar.tools["solar:frame_time"].label
+    assert " · 3 of 3 files missing" in said.text()  # which the Error Console alone said
     _, transfer = download(app, qtbot, monkeypatch, data, {"last": 1})
     [call] = transfer.call_args_list
     assert [path.name for path in call.args[0]] == ["0.fits", "1.fits"]
@@ -2423,6 +2492,16 @@ def test_downloaded_frames_fill_in_an_open_viewer_as_their_files_arrive_and_a_se
     assert drawn(viewer, 0, 5) != white
     assert drawn(viewer, 1, 5) != white
     assert drawn(viewer, 2, 5) == white
+    assert " · 1 of 3 files missing" in said.text()
+    # a frame alone, once its file is here by another transfer too
+    state.x_att, state.slices = data.pixel_component_ids[2], (2, 0, 0)
+    assert " · file missing" in said.text()
+    shutil.copy(small_visp().parent / "2.fits", tmp_path)
+    state.slices = (0, 0, 0)
+    state.slices = (2, 0, 0)
+    assert "missing" not in said.text()
+    (tmp_path / "2.fits").unlink()
+    state.x_att, state.slices = data.pixel_component_ids[0], (0, 0, 12)
     layer, values = viewer.layers[0].state, np.asarray(data[cid])[:2]
     assert (layer.v_min, layer.v_max) == (values.min(), values.max())
     assert tuple(state.slices) == (0, 0, 12)
@@ -2598,15 +2677,19 @@ def test_download_these_frames_offers_again_the_files_of_a_transfer_that_stopped
 @small_visp_dated_2044
 def test_download_these_frames_says_why_it_has_no_file_to_send(app, qtbot, monkeypatch, tmp_path):
     shutil.copy(small_visp(), tmp_path)
+    shutil.copy(small_visp().parent / "0.fits", tmp_path)
     shutil.copytree(small_visp().parent, tmp_path / "there")
-    with pytest.warns(UserWarning, match="0 of 3 files"):
+    with pytest.warns(UserWarning, match="1 of 3 files"):
         tiles = [load_data(str(tmp_path / "test_visp.asdf")), load_data(str(tmp_path / "there" / "test_visp.asdf"))]
     app.data_collection.extend(tiles)
-    for tile in tiles:  # a mosaic's two tiles, the first's files missing
+    for tile in tiles:  # a mosaic's two tiles, two of the first's files missing
         tile._mosaic = tiles
-    # a range of no step
+    # a step that is there
     with pytest.raises(ValueError, match="No FITS file of VISP qVXjk to download at this choice"):
-        download(app, qtbot, monkeypatch, tiles[0], {"first": 2, "last": 0})
+        download(app, qtbot, monkeypatch, tiles[0], {"last": 0})
+    # no last step before the first: it said that the files missing were there or on their way
+    _, transfer = download(app, qtbot, monkeypatch, tiles[0], {"last": 1, "first": 2})
+    assert [path.name for path in transfer.call_args.args[0]] == ["2.fits"]
     # those missing of a tile removed from glue, before a dialog
     app.data_collection.remove(tiles[0])
     with pytest.raises(ValueError, match=re.escape(f"of VISP qVXjk in glue is in {tmp_path / 'there'} or on its way")):
@@ -2673,8 +2756,18 @@ def test_a_dkist_dataset_s_noise_level_is_taken_again_once_another_transfer_brin
         data = load_data(str(asdf_alone(tmp_path, "large_visp")))  # of Stokes parameter, step, wavelength and slit
     assert data._noise == {1: 0, 2: 0, 3: 0}  # of no value
     values = np.random.default_rng(0).normal(0, 1, data.shape) * np.array([10, 1, 1.5, 2])[:, None, None, None]
-    for name, frame in zip(data._dataset.files.fileuri_array.ravel(), values.reshape(-1, 1, *data.shape[2:])):
-        fits.PrimaryHDU(frame).writeto(tmp_path / name)
+    names = np.asarray(data._dataset.files.fileuri_array).reshape(data.shape[:2])
+
+    def arrive(steps):
+        for index in np.ndindex(len(names), len(steps)):
+            frame = index[0], steps[index[1]]
+            fits.PrimaryHDU(values[frame][None]).writeto(tmp_path / names[frame])
+
+    # of the steps there, the first two, where it took 4 of the 20 that were not: 0, which drew Q, U and V flat
+    arrive([0, 1])
+    noise = {k: pytest.approx(min(mad_std(values[k, :2, end]) for end in (0, -1))) for k in (1, 2, 3)}
+    assert data._noise == noise
+    arrive(range(2, 20))
     # of 4 of its 20 steps, as of files present from the start
     noise = {k: pytest.approx(min(mad_std(values[k, 2::5, end]) for end in (0, -1))) for k in (1, 2, 3)}
     assert data._noise == noise

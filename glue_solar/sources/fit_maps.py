@@ -4,15 +4,18 @@ window fitted to every spectrum of the window, or of each scan of a stack, with 
 as irispy's ``maps_from_fit`` maps in one new dataset.
 """
 
+import html
 import math
 from concurrent.futures import ProcessPoolExecutor
 from functools import partial
 
 import numpy as np
 from glue.core.component import Component
+from glue.core.hub import HubListener
+from glue.core.message import ComputationEndedMessage
 from glue_qt.utils.decorators import messagebox_on_error
 from glue_qt.viewers.profile.profile_tools import ProfileTools
-from qtpy import QtCore, QtWidgets
+from qtpy import QtCore, QtGui, QtWidgets
 
 import astropy.units as u
 from astropy import constants
@@ -128,6 +131,8 @@ def _last_fit(data, model):
     its range, the unit of the values it fits, whether they are DN / s, and the rest wavelength of ``data``; raises why
     for one the window cannot take.
     """
+    from glue_solar.fitters import _LINES, _leaves
+
     meta, last = model.meta, f"The last IRIS fit of {data.label}"
     if meta["function"] == "sum":
         raise ValueError(f"{last} is of the sum of its spectra, which scales its amplitudes: fit their Mean or Median.")
@@ -153,17 +158,47 @@ def _last_fit(data, model):
         raise ValueError(f"{data.label} has no rest wavelength: set one with 'Set rest wavelength…'.")
     low, high = np.multiply(meta["x_range"], scale) + shift
     crop, _ = analysis.window(data, (low, high), f"the range of the last IRIS fit, {low:.3f} to {high:.3f} Å")
+    low, high = describe.wavelengths(data)[0][crop][[0, -1]]
+    for index, leaf in enumerate(_leaves(model)):
+        if isinstance(leaf, _LINES):
+            center = getattr(model, leaf.param_names[1] + (f"_{index}" if model.n_submodels > 1 else ""))
+            if not low <= center.value <= high:  # irispy's ``starts_from_model`` takes none, once the run began
+                raise ValueError(
+                    f"{last} has a line at {center.value:.3f} Å, outside the wavelengths fitted, {low:.3f} to "
+                    f"{high:.3f} Å: fit again over a range with the line inside it."
+                )
+            if center.bounds == (None, None) and not (center.fixed or center.tied):
+                center.bounds = low, high  # else noise is fitted by a line far outside, flagged as good
     per_second = meta["attribute"] == rate
     # shortcut: the y unit is the attribute's own, glue's only choice for IRIS data; convert as x where it has others
     return model, crop, analysis.unit(data, per_second), per_second, rest
 
 
+def _model_text(model):
+    """``model``, a sum, as astropy prints each of its terms, and its fixed, tied and bounded parameters."""
+    from glue_solar.fitters import _leaves
+
+    parts = [" + ".join(map(repr, _leaves(model)))]
+    for name in model.param_names:
+        parameter = getattr(model, name)
+        if parameter.fixed:
+            parts.append(f"{name} fixed")
+        elif parameter.tied:
+            other, factor, offset = parameter.tied.args  # `glue_solar.fitters._tie`'s
+            parts.append(f"{name} = {other} * {factor:.9g} + {offset:.9g}")
+        else:
+            bounds = zip((">=", "<="), parameter.bounds)
+            parts += [f"{name} {side} {bound:.9g}" for side, bound in bounds if bound is not None]
+    return "; ".join(parts)
+
+
 def _fit_maps(data, model, crop, unit, per_second, rest, progress):
     """
-    ``model`` fitted from irispy's ``starts_from_model`` to every spectrum of ``data`` at ``crop``, in ``unit``, a slab
-    of steps, or of a stack's whole scans, at a time (`~glue_solar.sources.analysis.slab_rows`), on dask's processes, and irispy's ``maps_from_fit``
-    of it about ``rest``, without the residual cube: a dataset of its maps, with ``<name> error`` where irispy gives one,
-    or None once ``progress`` is canceled; on any thread.
+    ``model`` fitted from irispy's ``starts_from_model`` to every spectrum of ``data`` at ``crop``, in ``unit``, with a
+    usable sample per free parameter, as `glue_solar.fitters.GaussianConstantFitter.fit` needs, a slab of steps, or of
+    a stack's whole scans, at a time (`~glue_solar.sources.analysis.slab_rows`), on dask's processes, and irispy's
+    ``maps_from_fit`` of it about ``rest``, without the residual cube: a dataset of its maps, with ``<name> error``
+    where irispy gives one, or None once ``progress`` is canceled; on any thread.
     """
     import dask.multiprocessing
     from irispy.utils.fitting import maps_from_fit, starts_from_model
@@ -171,6 +206,7 @@ def _fit_maps(data, model, crop, unit, per_second, rest, progress):
     from astropy.modeling.fitting import TRFLSQFitter, parallel_fit_dask
 
     wavelengths = describe.wavelengths(data)[0][crop]
+    free = sum(not (model.fixed[name] or model.tied[name]) for name in model.param_names)
     # processes, as the fits on threads hold the GIL, slower than on one; one pool a run, as one takes 1.4 s to start;
     # a chunk a task, as dask's default of six a task leaves all but a sixth of a call's chunks' processes idle
     pool = ProcessPoolExecutor(mp_context=dask.multiprocessing.get_context())
@@ -182,6 +218,7 @@ def _fit_maps(data, model, crop, unit, per_second, rest, progress):
         for rows in analysis.slab_rows(data, crop, scans=True):
             values, _, saturated = analysis.read(data, rows, crop, per_second)
             cube = analysis.cube(data, values, rows, crop, unit, saturated)
+            cube.mask[(~cube.mask).sum(-1) < free] = True  # as the Profile fit refuses them
             # masked samples, missing or saturated, a lower bound only, left out as NaN by filter_non_finite
             spectra = np.where(cube.mask, np.nan, values)
             fitter = TRFLSQFitter(calc_uncertainties=True)
@@ -210,7 +247,11 @@ def _fit_maps(data, model, crop, unit, per_second, rest, progress):
     if progress.canceled:
         return None
     fit = analysis.dataset(data, f"{data.label} fit {rest}")
-    fit.meta.update(fit_rest_wavelength=rest, fit_range=(float(wavelengths[0]), float(wavelengths[-1])))
+    fit.meta.update(
+        fit_rest_wavelength=rest,
+        fit_range=(float(wavelengths[0]), float(wavelengths[-1])),
+        fit_model=_model_text(model),
+    )
     # each line's maps first, as glue shows a dataset's first, then irispy's quality, then the parameters
     for name in sorted(maps, key=lambda name: name in model.param_names):
         values, errors, units = zip(*maps[name], strict=True)
@@ -219,7 +260,7 @@ def _fit_maps(data, model, crop, unit, per_second, rest, progress):
         if any(error is not None for error in errors):  # irispy gives none to a slab of missing spectra only
             errors = [np.full(np.shape(v), np.nan) if e is None else e for v, e in zip(values, errors, strict=True)]
             fit.add_component(Component(np.concatenate(errors).reshape(data.shape[:-1]), units=units), f"{name} error")
-    return fit
+    return analysis.with_times(fit, data)
 
 
 def _shown(dialog, progress):
@@ -251,6 +292,7 @@ def _fit_every_spectrum(tools, *_):
     text = f"Fitting every spectrum of {data.label}…"
     dialog = QtWidgets.QProgressDialog(text, "Cancel", 0, 0, _application(data_collection))
     dialog.canceled.connect(progress.cancel)
+    tools.viewer.session.application.destroyed.connect(progress.cancel)  # its window closed, or another session's opened
     timer = QtCore.QTimer(dialog, interval=100)
     timer.timeout.connect(partial(_shown, dialog, progress))
     timer.start()
@@ -272,6 +314,41 @@ def _refresh(tools):
     tools.button_fit_every.setToolTip(tip)
 
 
+class _Outdated(HubListener):
+    """
+    Takes the curve of the fit on ``tools`` away once a spectrum it took (`glue_solar.fitters._fit`) changes, as where
+    the point moves, and says so over its report, which stays to be copied.
+    """
+
+    NOTE = "The spectrum has changed since this fit:"
+
+    def __init__(self, tools):
+        self.tools, hub = tools, tools.viewer.session.hub
+        hub.subscribe(self, ComputationEndedMessage, handler=self.check, filter=self._of_fit)
+        tools.viewer.window_closed.connect(lambda: hub.unsubscribe_all(self))
+
+    def _of_fit(self, message):
+        return message.sender in self.tools._fitted
+
+    def check(self, message=None):
+        fitted = self.tools._fitted
+        for layer in self.tools.viewer.layers:
+            if layer not in fitted or not layer.state.visible:
+                continue
+            now = layer.state._profile_cache
+            if now is None and message is None:  # emptied by glue as the point moved: this comes back once computed
+                layer._worker.work_queue.put(False)
+            elif now is not None and not all(map(partial(np.array_equal, equal_nan=True), fitted[layer], now)):
+                break
+        else:
+            return
+        self.tools._clear_fit()
+        self.tools.canvas.draw_idle()
+        log = self.tools.ui.text_log
+        if log.toPlainText() and not log.toPlainText().startswith(self.NOTE):
+            QtGui.QTextCursor(log.document()).insertHtml(f"<i>{self.NOTE}</i><br>")
+
+
 _original_enable = ProfileTools.enable
 
 
@@ -282,6 +359,7 @@ def _enable(self):
     button.clicked.connect(partial(_fit_every_spectrum, self))
     row = next(row for row in self.ui.findChildren(QtWidgets.QHBoxLayout) if row.indexOf(self.ui.button_fit) >= 0)
     row.insertWidget(row.indexOf(self.ui.button_fit) + 1, button)
+    self._fitted, self._outdated = {}, _Outdated(self)  # the hub holds its listeners weakly
     _refresh(self)
 
 
@@ -289,8 +367,18 @@ _original_report_fit = ProfileTools._report_fit
 
 
 def _report_fit(self, report):
-    """glue-qt's report of a fit, on the main thread once it ends, then 'Fit every spectrum' following it."""
+    """
+    glue-qt's report of a fit, on the main thread once it ends, a failed one's reason alone, wrapped, not the traceback,
+    which glue-qt gives on one long line, and no curve of the fit before; then 'Fit every spectrum' following it.
+    """
+    failed = report.startswith("Error during fitting:")
+    if failed:
+        kind, _, reason = report.strip().rpartition("\n\n")[2].partition(": ")  # the last entry of the traceback
+        report = f"Error during fitting: {html.escape(reason or kind)}"
+        self._clear_fit()
+    self.ui.text_log.setLineWrapMode(QtWidgets.QTextEdit.WidgetWidth if failed else QtWidgets.QTextEdit.NoWrap)
     _original_report_fit(self, report)
+    QtCore.QTimer.singleShot(0, self._outdated.check)  # once drawn: a spectrum may have changed as it was fitted
     _refresh(self)
 
 

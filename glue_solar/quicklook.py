@@ -104,6 +104,17 @@ def _pixel_tool_on(viewer):
     return isinstance(viewer.toolbar.active_tool, PixelSelectionTool)  # Pixel, or glue-solar's Follow/lock
 
 
+def edit_point(viewer, event):
+    """
+    Make the followed point the edit subset as a Pixel click on ``viewer``, of an analysis's map, starts, or the mouse
+    moves over it in Follow/lock, while there is none, as glue-qt empties it when the dataset is selected for the
+    analysis: the click made a new subset.
+    """
+    mode, coord = viewer.session.edit_subset_mode, coordinator(viewer.session.data_collection)
+    if _pixel_tool_on(viewer) and not mode.edit_subset and coord.group in coord.data_collection.subset_groups:
+        mode.edit_subset = [coord.group]
+
+
 def _shown(state):
     """The array axes an Image viewer state displays."""
     return {att.axis for att in (state.x_att, state.y_att) if att is not None}
@@ -155,7 +166,9 @@ class Coordinator(HubListener):
         self._pairs = {}  # (master, follower, raster step) -> nearest() of every master time
         self._viewers = {}  # registered viewer -> its callbacks
         self._shows = {}  # registered viewer -> the reference data its sliders were last set for
+        self._joining = set()  # the viewers whose sliders glue reset for new data, until it leads the time
         self._owners = {}  # a quicklook's point group -> the viewers it drives
+        self.placings = 0  # the pointings changed so far (`place_again`), after which `_PointCurves` reads again
         self._placed = (None, None)  # point_on's last (raster, pixel, slit-jaw, frame) and answer
         self._tiles = (None, None)  # tile_on's last (point_on's key, tiles) and answer
         self._slits = {}  # (DKIST raster, its indices the slit moves along) -> its slit table (`_slit_table`)
@@ -191,9 +204,9 @@ class Coordinator(HubListener):
 
     def _forget(self, message):
         """
-        Let a removed dataset go, with its memory map and file handle: drop what names it, empty a quicklook point on it
-        as Clear point does, and draw the raster overlays and field-of-view boxes again; then give the SST cubes left
-        their time keys (`_share_times`).
+        Let a removed dataset go, with its memory map and file handle: drop what names it, with the exposure marked on a
+        light curve (`_mark`), empty a quicklook point on it as Clear point does, and draw the raster overlays and
+        field-of-view boxes again; then give the SST cubes left their time keys (`_share_times`).
         """
         data = message.data
 
@@ -212,12 +225,15 @@ class Coordinator(HubListener):
         for group in self._owners:
             if names(group.subset_state):
                 group.subset_state = SubsetState()
+        if self.marker in self.data_collection.subset_groups and names(self.marker.subset_state):
+            self.data_collection.remove_subset_group(self.marker)
+            self.marker = None  # made again (`_mark`) for a light curve left
         if names(self._kept) or names(self._outside):
             self._kept, self._outside = (None, None, None, None), (None, None)
         self._placed = self._footprint = self._field = self._tiles = (None, None)
         shown = self.overlays | self.fields
+        self._timer.start()  # the readouts follow, whichever dataset went
         if shown:  # a removed raster's slits and box go, which no frame step would redraw
-            self._timer.start()
             QTimer.singleShot(0, lambda: self._unsynced_overlays(shown))  # once glue's viewers let it go
         self._share_times()
 
@@ -279,6 +295,7 @@ class Coordinator(HubListener):
             if data is not self._shows.get(viewer):
                 # glue reset the sliders for new data: join the point rather than move it
                 self._shows[viewer] = data
+                self._joining.add(viewer)
                 self._apply_point(viewer)
                 self._timer.start()  # and the time master
                 return
@@ -286,9 +303,13 @@ class Coordinator(HubListener):
             # a master's time is along its first axis, a DKIST pair's along its time axes, its repeat's or measurement's
             # too, or at the point, which _move_point follows
             axes = _time_axes(data) if describe.dkist(data) else {describe.time_axis(data) or 0}
-            moved = any((old or ())[axis : axis + 1] != (new or ())[axis : axis + 1] for axis in axes)
+            moved = [axis for axis in axes if (old or ())[axis : axis + 1] != (new or ())[axis : axis + 1]]
             if moved and not self._busy and self._master(observation_key(data)) is data:
-                self._timer.start()  # the time master moved
+                with self._writing():  # the time master moved, on each of its viewers
+                    for axis in moved if len(new or ()) == data.ndim else ():
+                        if axis not in _shown(viewer.state) and not isinstance(new[axis], AggregateSlice):
+                            self._move_in_time(data, axis, new[axis])
+                self._timer.start()
 
         def mouse_button(event):
             self._drag = False if event.name == "button_press_event" else None
@@ -317,6 +338,7 @@ class Coordinator(HubListener):
             for connection in buttons:
                 viewer.figure.canvas.mpl_disconnect(connection)
             self._shows.pop(viewer, None)
+            self._joining.discard(viewer)
             self._timer.start()  # the time master may have gone with it
 
     def own(self, group, viewers):
@@ -420,7 +442,11 @@ class Coordinator(HubListener):
             self._watchers.remove(watcher)
 
     def place_again(self):
-        """Place the point and the raster overlays again, as after a pointing changed ('IRIS: shift pointing…')."""
+        """
+        Place the point and the raster overlays again and read its slit-jaw light curves again, as after a pointing
+        changed ('IRIS: shift pointing…').
+        """
+        self.placings += 1
         self._placed = self._footprint = self._field = (None, None)
         self._timer.start()  # the sync redraws them
         self._unsynced_overlays(self.overlays | self.fields)
@@ -544,15 +570,19 @@ class Coordinator(HubListener):
     def _pin(self, state):
         """
         Make a click the point, a detector pixel at every wavelength, its other free axes from the clicked viewer's
-        sliders; a click on a panel showing wavelength moves the maps, but the second (`_wing`), to it instead.
+        sliders; a click on a panel showing wavelength moves the maps, but the second (`_wing`), to it instead, and one
+        on an analysis's map is its raster's there, as the map has no wavelength.
         """
         data = state.reference_data
         spectral = describe.spectral_axes(data)
+        loaded = {other.uuid: other for other in self.data_collection}
+        made_from = [loaded.get(uuid) for uuid in getattr(data.coords, "follows", ())]
+        raster = next((d for d in made_from if describe.role(d) == "raster" and d.shape[:-1] == data.shape), None)
         # outside its quicklook, a DKIST point takes only its Stokes, repeat and measurement from the sliders and keeps
         # its clicked wavelength: its profile runs along the axes left, wavelength, raster step or time, where glue's
         # spanned them all
         held = set() if self.group in self._owners else _held_axes(data)
-        if not spectral and not held:
+        if not spectral and not held and raster is None:
             return  # a slit-jaw point is a detector pixel in every frame
         clicked = {axis for axis, s in enumerate(state.slices) if s.start is not None}
         candidates = [v for v in self._viewers_of(data) if _shown(v.state) == clicked]
@@ -576,7 +606,9 @@ class Coordinator(HubListener):
             for other in self._viewers_of(data):
                 if not _wing(other):
                     self._set_slices(other, wavelengths)
-            if slices != list(state.slices):
+            if raster is not None:
+                self.group.subset_state = PixelSubsetState(raster, [*slices, slice(None)])
+            elif slices != list(state.slices):
                 self.group.subset_state = PixelSubsetState(data, slices)
 
     def _link_points(self, state=None, groups=None):
@@ -786,9 +818,8 @@ class Coordinator(HubListener):
             self._sync(key)
         point = self.point
         if point is None:
-            if None in followed:  # a cube of neither instrument, whose readouts no time sync tells that the point went
-                for listener in list(self._listeners):
-                    listener(None, None, None)
+            for listener in list(self._listeners):  # no time sync tells the readouts that the point, or its data, went
+                listener(None, None, None)
             return
         for viewer in list(self._viewers):
             self._apply_point(viewer)
@@ -861,12 +892,19 @@ class Coordinator(HubListener):
         return (scan if data.ndim == 4 else step), step
 
     def _slider(self, data, axis, default=0):
-        """The slider of a viewer of ``data`` that does not show ``axis``, at the center of a collapse."""
-        for viewer in self._master_viewers(data):
-            if axis not in _shown(viewer.state) and len(viewer.state.slices) == data.ndim:
-                index = viewer.state.slices[axis]
-                return int(getattr(index, "center", index))
-        return default
+        """
+        The slider of a viewer of ``data`` that does not show ``axis``, at the center of a collapse: that of one just
+        opened, or collapsed, only where no other tells.
+        """
+        indices = {
+            viewer: viewer.state.slices[axis]
+            for viewer in self._master_viewers(data)
+            if axis not in _shown(viewer.state) and len(viewer.state.slices) == data.ndim
+        }
+        if not indices:
+            return default
+        index = indices[min(indices, key=lambda v: (v in self._joining, isinstance(indices[v], AggregateSlice)))]
+        return int(getattr(index, "center", index))
 
     def _band(self, data, axis, default):
         """The pixels along ``axis`` a viewer of ``data`` not showing it averages (a band or Collapse) or shows, a slice."""
@@ -935,6 +973,13 @@ class Coordinator(HubListener):
         times = describe.times(master, step)
         index = min(max(index, 0), len(times) - 1)
         self._master_times[key] = (master, times[index], step)
+        joining = self._joining.intersection(self._viewers_of(master))
+        if describe.time_axis(master) is not None:
+            at = {describe.time_axis(master): index, **dict(step if describe.dkist(master) else ())}
+            with self._writing():
+                for viewer in joining:
+                    self._set_slices(viewer, at)
+        self._joining -= joining
         moved = {}
         for data in self._datasets(key):
             if data is master:
@@ -952,6 +997,8 @@ class Coordinator(HubListener):
             view[describe.time_axis(master) or 0] = index
             if master.ndim == 4 and describe.role(master) == "raster":
                 view[1] = step
+            for axis, at in step if describe.dkist(master) else ():  # its repeat and measurement (`_timing`)
+                view[axis] = at
             seconds = float(master[exposure, tuple(view)])
         self._mark(key, times[index], seconds)
         for listener in list(self._listeners):
@@ -959,8 +1006,8 @@ class Coordinator(HubListener):
 
     def _mark(self, key, time, seconds):
         """
-        Select the time master's exposure, ``time`` for ``seconds``, as glue's own range subset `MARK` on the
-        first open datetime Scatter plot of observation ``key`` (#207), found by its label; deleted, not remade.
+        Select the time master's exposure, of ``seconds`` about its middle, ``time``, as glue's own range subset `MARK`
+        on the first open datetime Scatter plot of observation ``key`` (#207), found by its label; deleted, not remade.
         """
         groups = self.data_collection.subset_groups
         if self.marker is not None and self.marker not in groups:
@@ -974,8 +1021,8 @@ class Coordinator(HubListener):
         x = next((att for att in times if observation_key(att.parent) is not None), None)
         if x is None or observation_key(x.parent) != key:
             return
-        end = time + np.timedelta64(int(np.nan_to_num((seconds or 0) * 1e9)), "ns")
-        state = RangeSubsetState(time, end, x)
+        half = np.timedelta64(int(np.nan_to_num((seconds or 0) * 1e9)) // 2, "ns")
+        state = RangeSubsetState(time - half, time + half, x)
         if self.marker is None:
             self.marker = next((group for group in groups if group.label == MARK), None)
         if self.marker is None:
@@ -986,7 +1033,7 @@ class Coordinator(HubListener):
             if not isinstance(viewer.state, ScatterViewerState):
                 _show(viewer, self.marker, False)
         old = self.marker.subset_state
-        if not (isinstance(old, RangeSubsetState) and old.att is x and old.lo == time and old.hi == end):
+        if not (isinstance(old, RangeSubsetState) and old.att is x and old.lo == state.lo and old.hi == state.hi):
             self.marker.subset_state = state
 
     def time_status(self, viewer):
@@ -994,10 +1041,9 @@ class Coordinator(HubListener):
         What ``viewer``'s readout says about time: ("master", timing step or None), ("match", offset) or
         ("no match", offset), with the offset of its time from the master's; None outside time sync.
 
-        A follower with no frame within half its cadence of the master's time is NO MATCH with the
-        nearest frame's offset; otherwise the offset is its displayed frame's, a match if that frame is
-        within half a cadence. A scanning raster's offset is its timing step's, a match while the
-        master's time is within its steps' span.
+        A follower's offset is its displayed frame's, or the nearest frame's while it displays its time
+        axis, a match within half its cadence. A scanning raster's is its timing step's, a match while
+        the master's time is within its steps' span.
         """
         data = viewer.state.reference_data
         key = observation_key(data) if data is not None else None
@@ -1015,12 +1061,18 @@ class Coordinator(HubListener):
             offset = times[follower_step] - when
             return ("match" if times.min() - margin <= when <= times.max() + margin else "no match", offset)
         _, [offset] = nearest([when], times)
-        if abs(offset) > margin:
-            return ("no match", offset)
         state = viewer.state
         if axis not in _shown(state) and len(state.slices) == data.ndim:
             offset = times[int(getattr(state.slices[axis], "center", state.slices[axis]))] - when
         return ("match" if abs(offset) <= margin else "no match", offset)
+
+    def on_frame_clicked(self, viewer):
+        """Whether ``viewer`` shows the slit-jaw frame whose click set the point, which stays whatever its time."""
+        sji, clicked, on, frame = self._kept
+        if on is not viewer or getattr(self.group, "subset_state", None) is not clicked:
+            return False
+        axis = describe.time_axis(sji) or 0
+        return viewer.state.reference_data is sji and [*viewer.state.slices][axis : axis + 1] == [frame]
 
     def _dkist_raster(self, imager):
         """The DKIST raster of ``imager``'s pair shown: the point's, else the time master, else the first."""
@@ -1401,13 +1453,14 @@ class QuicklookImageViewer(ImageViewer):
 
     def _edit_point(self, event):
         """
-        Make the panel's point the edit subset as a Pixel click starts, or the mouse moves in Follow/lock, while a
-        dataset is selected in the data collection: glue-qt empties the edit subset then, and the click made a new
-        subset. After glue's "None/Create New", which leaves nothing selected there, the click still makes one.
+        Make the panel's point the edit subset as a Pixel click starts, or the mouse moves in Follow/lock, while there
+        is no edit subset: glue-qt empties it as a dataset is selected or a region deleted, and the click made a new
+        subset that no panel follows. With a dataset selected, any press does: a region drawn then became the edit
+        subset, which the next click replaced.
         """
         session = self.session
         mode, groups = session.edit_subset_mode, session.data_collection.subset_groups
-        if mode.edit_subset or not _pixel_tool_on(self) or not session.application._layer_widget.selected_layers():
+        if mode.edit_subset or not (_pixel_tool_on(self) or session.application._layer_widget.selected_layers()):
             return
         owners = coordinator(session.data_collection)._owners
         point = next((group for group, viewers in owners.items() if self in viewers and group in groups), None)
@@ -1444,7 +1497,9 @@ class QuicklookImageViewer(ImageViewer):
     def set_focus(self, state):  # glue-qt's call once it has turned the last active viewer's mouse mode off
         super().set_focus(state)
         if state and self.toolbar.active_tool is None:
-            self.toolbar.active_tool = "image:point_selection"
+            button = self.toolbar.widgetForAction(self.toolbar.actions["image:point_selection"])
+            if not (QApplication.mouseButtons() and button.underMouse()):  # a press on it that toggles it on itself
+                self.toolbar.active_tool = "image:point_selection"
 
     def apply_subset_state(self, subset_state, override_mode=None):
         session = self.session
@@ -1982,6 +2037,9 @@ def _fill(app, tab, datasets, window=None, main=None, group=None, shown=()):
                 # at the point, which its sliders would move otherwise (`Coordinator._move_point`)
                 at = tuple(index if s.start is None else s.start for s, index in zip(state.slices, at))
             new[row] = make(row._replace(at=at))
+            if row.role == "sji":  # an AIA or SOT cube's: its whole image, once `_arrange` gives the panel its size too
+                rows, columns = row.data.shape[-2:]
+                _zoom(new[row], np.array([0, columns - 1]), np.array([0, rows - 1]), 0.5)
         images = [viewer for row, viewer in new.items() if row.x is not None]
         if group is not None:  # a slit-jaw-only quicklook has no point
             coord.own(group, images)
@@ -2055,7 +2113,7 @@ def _fill(app, tab, datasets, window=None, main=None, group=None, shown=()):
         label = table.get("labels", {}).get(name, name)
         labelled.setdefault(label, []).extend(open_window(name).values() if name in shown else rows)
     entries.extend(labelled.items())
-    sub = _add_window(tab, _Panels(entries, group, partial(_arrange, tab, viewers), open_window), "Panels")
+    sub = _add_window(tab, _Panels(entries, group, collection, partial(_arrange, tab, viewers), open_window), "Panels")
     # a click on a box leaves the panel active, with its tool: glue-qt resets both for the window Qt focuses
     for widget in (sub, sub.widget(), sub.widget().viewport()):
         widget.setFocusPolicy(Qt.NoFocus)
@@ -2077,8 +2135,52 @@ def _fill(app, tab, datasets, window=None, main=None, group=None, shown=()):
                 _zoom(viewer, *np.array(field[::-1], dtype=float), 0.5)
         if "imager" in viewers:
             _tiles_limits(viewers["imager"])
+    if not hasattr(tab, "_solar_quicklook"):  # not `_switch`'s, which fills it again
+        _TabWatch(app, tab)
     tab._solar_quicklook = _Quicklook(datasets, window, main, viewers, group)
     return viewers
+
+
+class _TabWatch(QObject, HubListener):
+    """
+    A quicklook's ``tab``, which keeps this: its point and its cuts go as it closes, and it closes once its datasets are
+    all removed, unless a viewer is left in it; until then a removed dataset's rows of its Panels list turn gray.
+    """
+
+    def __init__(self, app, tab):
+        super().__init__(tab)
+        self.app, self.tab = app, tab
+        tab.installEventFilter(self)
+        app.data_collection.hub.subscribe(self, DataCollectionDeleteMessage, handler=self._removed)
+
+    def _removed(self, message):
+        QTimer.singleShot(0, self._left)  # once glue closed the viewers left empty
+
+    def _left(self):
+        app, index = self.app, self.app.tab_widget.indexOf(self.tab)
+        if index < 0:  # closed since
+            return
+        for panels in self.tab.findChildren(_Panels):
+            panels.apply()
+        loaded = any(data in app.data_collection for data in self.tab._solar_quicklook.datasets)
+        if not loaded and all(viewer._closed for viewer in app.viewers[index]):
+            if app.tab_count == 1:
+                app.new_tab()  # as glue closes no last tab
+            app.close_tab(index, warn=False)
+
+    def eventFilter(self, tab, event):
+        if event.type() == QEvent.Type.Close:  # by glue's ``close_tab``: Qt frees the tab, its ``destroyed``, only later
+            collection, mode = self.app.data_collection, self.app.session.edit_subset_mode
+            collection.hub.unsubscribe_all(self)
+            point, edit = tab._solar_quicklook.group, mode.edit_subset or []
+            cuts = {group: vars(group).get("_solar_cut") for group in collection.subset_groups}
+            gone = [group for group, cut in cuts.items() if group is point or cut is not None and cut.point is point]
+            for group in gone:
+                collection.remove_subset_group(group)
+            # with no dataset left, glue does not tell its data list of a group removed
+            self.app._layer_widget.ui.layerTree.model().invalidate()
+            mode.edit_subset = [group for group in edit if group not in gone]  # which that empties
+        return False
 
 
 def _stokes_limit(cube, stokes):
@@ -2194,7 +2296,9 @@ def _reopen(app, tab, recipe, context=None):
     coordinator(collection).set_master(find(recipe["master"]))
     for group in map(find, recipe["cuts"] if context is None else ()):  # a session's once its viewers are back
         collection.remove_subset_group(group)  # made again
-    viewers = _fill(app, tab, datasets, recipe["window"], recipe["main"], find(recipe["point"]), recipe["shown"])
+    point = find(recipe["point"])
+    viewers = _fill(app, tab, datasets, recipe["window"], recipe["main"], point, recipe["shown"])
+    made = tab._solar_quicklook.group if point is None else None  # a new point, for one the user deleted
     saved = {(role, find(data), nth): (off, states) for _, (role, data, nth), off, states in recipe["panels"]}
     for panels in tab.findChildren(_Panels)[-1:]:  # the new list; first, as a panel off's stale sliders move the point
         for item, panel in panels.panels:
@@ -2214,7 +2318,7 @@ def _reopen(app, tab, recipe, context=None):
             else:
                 panel.add_data(data)
         panel.state.update_from_dict(state)
-        for layer in panel.state.layers:
+        for layer in list(panel.state.layers):
             new = layer.layer
             # a cut's subset is of the group `_fill` made again, not of the one saved: by its label on the same dataset
             same = [each for each in layers if each["layer"] is new] or [
@@ -2223,7 +2327,10 @@ def _reopen(app, tab, recipe, context=None):
                 if isinstance(each["layer"], Subset) and isinstance(new, Subset)
                 if (each["layer"].label, each["layer"].data) == (new.label, new.data)
             ]
-            layer.update_from_dict({**same[0], "layer": new} if same else {})
+            if same:
+                layer.update_from_dict({**same[0], "layer": new})
+            elif layers and (made is None or getattr(new, "group", None) is not made):  # the user removed it
+                panel.state.layers.remove(layer)
 
 
 @session_patch()
@@ -2370,12 +2477,26 @@ def _show_point(app, group, own, viewers=None):
                 layer._solar_own = True  # as hidden_cube_profile's
 
 
-def _fit(viewer):
-    """Fit the spectrum panel's y range to its profiles and the y = 0 line, and any Stokes limit about it (`_fill`)."""
+def _fit(viewer, whole=False):
+    """
+    Fit the spectrum panel's y range to its profiles and the y = 0 line, and any Stokes limit about it (`_fill`): then,
+    unless ``whole``, but for a spike, up to 0.5 % of the samples over three times as far out as the others.
+    """
     state, limit = viewer.state, getattr(viewer, "_solar_limit", 0)
     state.reset_limits()
     home = _range(state)  # what glue's Home gives
-    state.y_min, state.y_max = min(state.y_min, -limit), max(state.y_max, limit)
+    low, high = min(state.y_min, -limit), max(state.y_max, limit)
+    if limit and not whole and not state.normalize:
+        values = [np.empty(0)]
+        for layer in state.layers:
+            with suppress(Exception):  # none, of a hidden layer or a subset glue cannot profile
+                values.append(layer.profile[1])
+        values = np.concatenate(values)
+        if np.isfinite(values).any():
+            below, above = np.nanpercentile(values, [0.5, 99.5])
+            low = below if low < 3 * min(below, -limit) else low
+            high = above if high > 3 * max(above, limit) else high
+    state.y_min, state.y_max = min(low, -limit), max(high, limit)
     viewer._solar_fitted = home, _range(state)
 
 
@@ -2391,18 +2512,36 @@ def _range(state):
 
 def _refit(viewer):
     """
-    `_fit` the panel again while it shows the last fit's range or Home's, not one panned, zoomed or typed since.
+    `_fit` the panel again while it shows the last fit's range or Home's, not one panned, zoomed or typed since, and
+    once each layer has its profile.
     """
+    # still computing, or emptied by glue as a layer was added; glue hides the line of one it fails to compute
+    empty = [
+        artist
+        for artist in viewer.layers
+        if artist.state.visible and artist.plot_artist.get_visible() and artist.state._profile_cache is None
+    ]
+    for artist in empty:
+        artist._worker.work_queue.put(False)  # the fit would compute it on this thread, freezing glue for a stack
+    if empty:
+        return  # `_Refit` comes back as each ends
     fitted = getattr(viewer, "_solar_fitted", ())
     # close, as x to another unit and back rounds it; mid-way through a unit change, glue's x not yet converted, none
     if not _off(viewer) and any(np.allclose(_range(viewer.state), each, rtol=1e-9, atol=0) for each in fitted):
+        failed = [each.state for each in viewer.layers if each.state.visible and each.state._profile_cache is None]
+        none = [], []  # as glue's of all NaN, for the fit not to try it again on this thread
+        for state in failed:
+            state._profile_cache = none
         _fit(viewer)
+        for state in failed:
+            if state._profile_cache is none:  # not one that its worker computed meanwhile
+                state.reset_cache()
 
 
 class _Refit(HubListener):
     """
     `_refit` a spectrum or curve panel as its subset ``subset`` moves with the point, once glue has computed the
-    subset's profile, on the main thread or a worker.
+    profiles of it and of the panel's other layers, on the main thread or a worker.
     """
 
     def __init__(self, viewer, subset):
@@ -2416,7 +2555,7 @@ class _Refit(HubListener):
         return message.subset is self.subset and message.attribute == "subset_state"
 
     def _of_layer(self, message):
-        return message.sender in self.viewer.layers and message.sender.state.layer is self.subset
+        return message.sender in self.viewer.layers
 
     def _moved(self, message):
         QTimer.singleShot(0, self._limits)  # after glue's own viewers have taken the move
@@ -2472,9 +2611,38 @@ def _fit_spectrum(viewer, group):
     if data is None:
         return  # the panel could not add the raster
     _fit(viewer)
-    viewer.toolbar.actions["mpl:home"].triggered.connect(lambda *_: _fit(viewer))  # Home resumes the refits
+    # Home resumes the refits, and shows any spike they leave out
+    viewer.toolbar.actions["mpl:home"].triggered.connect(lambda *_: _fit(viewer, whole=True))
     [subset] = [subset for subset in group.subsets if subset.data is data]
     viewer._solar_fit = _Refit(viewer, subset)  # the hub holds its listeners weakly
+    if describe.role(data) == "raster" and data.ndim == 4:
+        viewer._solar_note = _RegionNote(viewer, data)
+
+
+class _RegionNote(HubListener):
+    """
+    Says on ``viewer``, a Profile of ``stack``, while it shows a region, that glue collapses the scans the region covers
+    too, not the one shown alone, and with which function.
+    """
+
+    def __init__(self, viewer, stack):
+        self.viewer = viewer
+        # above the axes, clear of the lines' names
+        self.text = viewer.axes.text(0, 1.02, "", transform=viewer.axes.transAxes, fontsize=8)
+        for prop in ("layers", "function"):
+            viewer.state.add_callback(prop, self.refresh)  # echo holds a method weakly, but a function for good
+        stack.hub.subscribe(self, SubsetUpdateMessage, handler=self.refresh, filter=lambda m: m.subset.data is stack)
+        self.refresh()
+
+    def refresh(self, *_):
+        state = self.viewer.state
+        shown = [layer.layer.subset_state for layer in state.layers if layer.visible and isinstance(layer.layer, Subset)]
+        # the point and the cuts hold one scan alone, and a cleared point is empty
+        region = any(type(on) is not SubsetState and not isinstance(on, SliceSubsetState) for on in shown)
+        text = f"region: {state.function} of every scan it covers" if region else ""
+        if text != self.text.get_text():
+            self.text.set_text(text)
+            self.viewer.figure.canvas.draw_idle()
 
 
 class _Cut(HubListener):
@@ -2572,17 +2740,23 @@ def _cut_profile(app, label, cut, x_att, title):
     return profile
 
 
+def _rate(source):
+    """The component of ``source`` a light curve reads: its DN / s, as the exposure time can change, else its values."""
+    cid = source.main_components[0]
+    return source.find_component_id(f"{cid.label} DN / s") or cid
+
+
 def _curve(source, raster, pixel, band):
     """
-    The times and values of ``source`` at ``pixel`` of ``raster`` (wavelength aside): a raster window's along its
-    first axis, the mean, NaN left out, over the wavelength pixels ``band``, as a cut's Profile (#183); a slit-jaw
+    The times and values (`_rate`) of ``source`` at ``pixel`` of ``raster`` (wavelength aside): a raster window's along
+    its first axis, the mean, NaN left out, over the wavelength pixels ``band``, as a cut's Profile (#183); a slit-jaw
     image's at the raster pixel's place in each frame at the nearest exposure or scan, NaN past half a cadence or
     off the frame.
     """
-    main = source.main_components[0]
+    cid = _rate(source)
     if describe.role(source) == "raster":
         view = (slice(None), *pixel[1:])
-        values = compute_statistic("mean", source[main, (*view, band)], axis=-1)
+        values = compute_statistic("mean", source[cid, (*view, band)], axis=-1)
         return source[source.id["Time"], (*view, band.start)], values
     frames = np.arange(source.shape[0])
     times, lead, match = describe.times(source, None), list(pixel), True
@@ -2594,7 +2768,7 @@ def _curve(source, raster, pixel, band):
     x, y = (np.round(xy) for xy in describe.frame_pixels(source, [frames, 0, 0], lon, lat))
     inside = match & (0 <= y) & (y < source.shape[1]) & (0 <= x) & (x < source.shape[2])  # NaN never is
     values = np.full(frames.shape, np.nan)
-    values[inside] = source[main, (frames[inside], y[inside].astype(int), x[inside].astype(int))]
+    values[inside] = source[cid, (frames[inside], y[inside].astype(int), x[inside].astype(int))]
     return times, values
 
 
@@ -2602,38 +2776,61 @@ class _PointCurves(QObject):
     """
     Keep the light curves at the point (`_point_curves`) at the point of ``group`` while it is a Pixel selection on
     ``raster``'s file: a moment after the point moves to another slit position, or a stack's step, or a scanning
-    raster's step, so that a drag or playback does not wait for them. Each stops once it or its dataset leaves the data
-    collection, and all once the raster does.
+    raster's step, or a pointing changes, so that a drag or playback does not wait for them. Each stops once it or its
+    dataset leaves the data collection, and all once the raster does.
     """
 
     def __init__(self, coordinator, group, raster):
         super().__init__()
         self.coordinator, self.group, self.raster = coordinator, group, raster
-        self.curves, self.pixel = [], None  # (curve, its dataset, its wavelength pixels), and the pixel they show
+        self.plot = self.fitted = None  # their Scatter viewer while open, and the y range `fit` gave it
+        self.curves, self.shown = [], None  # (curve, its dataset, its wavelength pixels), and the `point` they show
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(250)
         self._timer.timeout.connect(self.refresh)
 
     def point(self):
-        return _curve_pixel(self.group, self.raster)
+        """The point's pixel (`_curve_pixel`) and `Coordinator.placings`, or None without a point."""
+        pixel = _curve_pixel(self.group, self.raster)
+        return None if pixel is None else (pixel, self.coordinator.placings)
 
     def _synced(self, *_):
         collection = self.coordinator.data_collection
         self.curves = [entry for entry in self.curves if entry[0] in collection and entry[1] in collection]
         if not self.curves or self.raster not in collection:
             self.coordinator.remove_listener(self._synced)
-        elif self.point() not in (None, self.pixel):
+        elif self.point() not in (None, self.shown):
             self._timer.start()
 
     def refresh(self):
-        pixel = self.point()
-        if pixel in (None, self.pixel):
+        point = self.point()
+        if point in (None, self.shown):
             return
-        self.pixel = pixel
+        self.shown, (pixel, _) = point, point
         for curve, source, band in self.curves:
             times, values = _curve(source, self.raster, pixel, band)
             curve.update_components({curve.id["Time"]: times, curve.id["Value"]: values})
+        if self.plot is not None and (self.plot.state.y_min, self.plot.state.y_max) == self.fitted:  # not zoomed since
+            self.fit()
+
+    def fit(self):
+        """Fit the plot's y range to every curve shown, with glue's margin; glue's own fits the first alone."""
+        state = self.plot.state
+        curves = [layer.layer for layer in self.plot.layers if layer.enabled and layer.visible]
+        ends = [
+            curve.compute_statistic(end, state.y_att, positive=state.y_log)
+            for curve in curves
+            if isinstance(curve, Data)
+            for end in ("minimum", "maximum")
+        ]
+        ends = [end for end in ends if np.isfinite(end)]  # a curve can be NaN alone
+        if ends:
+            low, high = min(ends), max(ends)
+            margin = 0 if state.y_log else 0.04 * (high - low) or 1
+            with delay_callback(state, "y_min", "y_max"):
+                state.y_min, state.y_max = low - margin, high + margin
+        self.fitted = state.y_min, state.y_max
 
 
 def _curve_pixel(group, raster):
@@ -2699,16 +2896,19 @@ def _point_curves(viewer):
             label = f"{source.label} light curve {at}"
         else:
             band, label = None, f"{source.label} light curve"
+            if describe.is_sit_and_stare(raster):
+                label += " under the slit"  # whose shadow covers the point in every frame
         times, values = _curve(source, raster, pixel, band)
         curve = Data(label=label, Time=times, Value=values)
-        curve.get_component("Value").units = source.get_component(source.main_components[0]).units
+        rate = _rate(source)  # by its name, as a session opened again has lost its unit
+        curve.get_component("Value").units = (
+            "DN / s" if rate.label.endswith(" DN / s") else source.get_component(rate).units
+        )
         curve.meta = {name: source.meta[name] for name in ("OBSID", "STARTOBS")}
         curve.style.color = to_hex(f"C{i % 10}")  # glue gives every dataset the same gray
         follower.curves.append((curve, source, band))
-    follower.pixel = pixel
+    follower.shown = follower.point()
     curves = [curve for curve, *_ in follower.curves]
-    mode = app.session.edit_subset_mode
-    edit = mode.edit_subset
     collection.extend(curves)
     links = [LinkSame(curves[0].id[name], curve.id[name]) for curve in curves[1:] for name in ("Time", "Value")]
     if links:
@@ -2717,7 +2917,6 @@ def _point_curves(viewer):
     plot.state.x_att, plot.state.y_att = curves[0].id["Time"], curves[0].id["Value"]  # before the others join
     for curve in curves[1:]:
         plot.add_data(curve)
-    mode.edit_subset = edit  # glue-qt makes the last subset group the edit subset as data are added
     plot.state.title = "Light curves at the point"
     units = ", ".join(unit for unit in dict.fromkeys(curve.get_component("Value").units for curve in curves) if unit)
 
@@ -2732,9 +2931,24 @@ def _point_curves(viewer):
             layer.markers_visible, layer.line_visible = False, True
     for group in coord._owners:
         _show(plot, group, False)  # the quicklooks' points, which move at every click (`_show_point`)
+    follower.plot = plot
+    plot.window_closed.connect(partial(setattr, follower, "plot", None))
+    follower.fit()
+    plot.toolbar.actions["mpl:home"].triggered.connect(lambda *_: follower.fit())
+    plot.state.add_callback("y_log", lambda *_: follower.fit())  # after glue's own, to the first curve
+    plot.get_handles_legend = partial(_named_once, plot)
+    plot.state.legend.fontsize = 7
+    plot.state.legend.visible = True
     coord.add_listener(follower._synced)  # which keeps it
     coord._timer.start()  # the time master's exposure, at once
     return plot
+
+
+def _named_once(plot):
+    """glue's legend entries of ``plot``, each name once: it lists a subset, such as the exposure's, once a dataset."""
+    handles, labels, handlers = type(plot).get_handles_legend(plot)
+    named = dict(zip(labels, handles))
+    return list(named.values()), list(named), handlers
 
 
 # the raster panels' lines, the last on top: the point's thin, in the color of glue's crosshair, the others as a
@@ -2974,7 +3188,12 @@ def _world_text(value):
 
 
 def _value_text(value):
-    """A data value as the readouts give it: to 6 significant figures, or as it is for a datetime or a string."""
+    """
+    A data value as the readouts give it: to 6 significant figures, or as it is for a datetime or a string. ``value`` is
+    an array of it alone, read by a one-element slice of each axis: at a pixel's indices glue fills the shape of the whole
+    cube with an arithmetic attribute's number.
+    """
+    value = np.ravel(value)[0]
     try:
         return f"{float(value):.6g}"
     except (TypeError, ValueError):
@@ -2987,9 +3206,9 @@ def _sync_text(status):
     if kind == "master":
         return "leads time" + (f", step {value}" if value is not None else "")
     if kind == "match":
-        return f"Δt {value / np.timedelta64(1, 's'):+.1f} s"
+        return f"Δt {value / np.timedelta64(1, 's'):+z.1f} s"
     # a master in a gap of data regridded on time has no time, so no offset
-    return "NO MATCH" + ("" if np.isnat(value) else f" Δt = {value / np.timedelta64(1, 's'):+.1f} s")
+    return "NO MATCH" + ("" if np.isnat(value) else f" Δt = {value / np.timedelta64(1, 's'):+z.1f} s")
 
 
 _POINT_COLUMNS = ("Dataset", "Pixel", "Position", "Time", "Exposure", "Value", "Time sync")
@@ -3108,7 +3327,7 @@ class _PointWindow(QTableWidget):
             " ".join(position),
             "" if time is None else _time_text(data[time, pixel]),
             "" if exposure is None else _seconds_text(data[exposure, pixel]),
-            "" if layer is None else _value_text(data[layer.attribute, pixel]),
+            "" if layer is None else _value_text(data[layer.attribute, tuple(slice(i, i + 1) for i in pixel)]),
             sync,
         ]
 
@@ -3132,12 +3351,14 @@ class _Panels(QTreeWidget):
     """
     A quicklook's 'Panels' list (#228): a box per panel, or per label of panels, turning them on or off (`_turn`),
     laid out once for changes made together. A panel not made yet, its `_Panel` row, is unticked: ``make`` makes its
-    label's panels once one is ticked. It gives every Image panel on the axes one was given (`show_axes`).
+    label's panels once one is ticked, but stays so, grayed, once its dataset left ``collection``. It gives every Image
+    panel on the axes one was given (`show_axes`).
     """
 
-    def __init__(self, entries, group, arrange, make):
+    def __init__(self, entries, group, collection, arrange, make):
         super().__init__()
-        self.group, self.arrange, self.make, self.panels = group, arrange, make, []  # (its item, panel or row)
+        self.group, self.collection, self.arrange, self.make = group, collection, arrange, make
+        self.panels = []  # (its item, panel or row)
         self.setHeaderHidden(True)
         self.header().setSectionResizeMode(QHeaderView.ResizeToContents)
         self.header().setStretchLastSection(False)
@@ -3196,7 +3417,14 @@ class _Panels(QTreeWidget):
 
     def apply(self):
         """Turn each panel on or off as its box says, then lay out the panels shown if any changed."""
-        self._timer.stop()  # if called directly: the pending call would run mid-way, as making panels processes events
+        for item, row in self.panels:
+            if isinstance(row, _Panel) and row.data not in self.collection:
+                item.setCheckState(0, Qt.Unchecked)  # which its label's box can tick
+                item.setDisabled(True)
+                if (label := item.parent()) and all(label.child(i).isDisabled() for i in range(label.childCount())):
+                    label.setDisabled(True)
+        # the call pending from those changes, or if called directly, would run mid-way, as making panels processes events
+        self._timer.stop()
         tab = self.parentWidget().mdiArea()
         active, changed = tab.activeSubWindow(), False
         # Qt activates each window shown, and glue-qt would restyle every viewer and fill its side panels for each

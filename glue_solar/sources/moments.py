@@ -21,7 +21,6 @@ from glue_solar.glue_patches import _application, layer_action
 from glue_solar.lines import _wavelength, main_lines, rest_wavelength
 from glue_solar.sources import analysis, doppler, red_blue
 from glue_solar.sources.loaders.iris import _RUNNING, _BroadcastComponent, per_second
-from glue_solar.sources.loaders.lazy import at_ceiling
 
 __all__ = ["line_maps_iris", "line_moments", "mean_spectrum_iris", "subtract_mean_spectrum"]
 
@@ -57,6 +56,13 @@ def _sigma(values, unit, seconds):
     return per_second(calculate_uncertainty(values * seconds, READOUT_NOISE[detector], DN_UNIT[detector]), seconds)
 
 
+def _window(data, center, velocity_range, continuum, errors):
+    """The `analysis.window` of `line_moments`; raises why for what it cannot take."""
+    if errors and "rebinned" in data.meta:  # 'IRIS: rebin…'
+        raise ValueError(f"{data.label} is rebinned: irispy would give each bin the noise of one sample.")
+    return analysis.window(data, *_ends(center, velocity_range), continuum)
+
+
 def _moments(data, center, velocity_range, continuum, crop, unit, errors=False):
     """
     `line_moments` given ``crop`` of the wavelength pixels and ``unit`` the unit of the values irispy is given; on any
@@ -65,8 +71,6 @@ def _moments(data, center, velocity_range, continuum, crop, unit, errors=False):
     from irispy.utils.moments import calculate_moments
     from irispy.utils.spectrograph import subtract_background
 
-    if errors and "rebinned" in data.meta:  # 'IRIS: rebin…'
-        raise ValueError(f"{data.label} is rebinned: irispy would give each bin the noise of one sample.")
     maps, saturated = {}, 0
     degree = 1 if len(continuum or ()) > 1 else 0  # a constant for one continuum window, a straight line for more
     # a slab takes about 100 bytes per sample, 150 with a continuum or errors: half the steps then, generously, keeps
@@ -97,7 +101,7 @@ def _moments(data, center, velocity_range, continuum, crop, unit, errors=False):
         if unit.is_equivalent(u.AA):  # irispy's centroid and width are in nm
             values, unit = unit.to(u.AA, values), u.AA
         moments.add_component(Component(values, units=str(unit)), name)
-    return moments
+    return analysis.with_times(moments, data)
 
 
 def line_moments(data, center, velocity_range=VELOCITY_RANGE, continuum=None, errors=False):
@@ -111,10 +115,10 @@ def line_moments(data, center, velocity_range=VELOCITY_RANGE, continuum=None, er
     the window's mask marks saturated, at the Level 2 ceiling, 16182 DN, masked. Its components are irispy's:
     ``intensity`` in that unit, ``centroid`` and ``width`` in Angstrom, and ``velocity`` and ``velocity_width`` in
     km / s, relative to ``center``; all are NaN where every sample within the velocity range is missing, no background
-    could be fitted, or a sample there is saturated. ``meta`` holds the observation's ``OBSID`` and
-    ``STARTOBS``, ``moments_center`` and ``moments_velocity_range``, with a continuum ``moments_continuum`` and
-    ``moments_continuum_degree``, the degree of the background, and with saturated pixels ``moments_saturated``, how
-    many.
+    could be fitted, or a sample there is saturated. ``Time``, last, is that of each raster step. ``meta`` holds the
+    observation's ``OBSID`` and ``STARTOBS``, ``moments_center`` and ``moments_velocity_range``, with a continuum
+    ``moments_continuum`` and ``moments_continuum_degree``, the degree of the background, and with saturated pixels
+    ``moments_saturated``, how many.
 
     With ``errors``, each map ``<name>`` has ``<name> error``, irispy's standard deviation of it, in its unit,
     propagated to first order from that of each sample its reader gives with ``uncertainty=True``: the photon and read
@@ -144,7 +148,7 @@ def line_moments(data, center, velocity_range=VELOCITY_RANGE, continuum=None, er
         wavelength of the window, a continuum window with none or overlapping the velocity range, or ``errors`` of
         rebinned data, as irispy would give each bin the noise of one sample.
     """
-    window = analysis.window(data, *_ends(center, velocity_range), continuum)
+    window = _window(data, center, velocity_range, continuum, errors)
     return _moments(data, center, velocity_range, continuum, *window, errors)
 
 
@@ -178,11 +182,11 @@ def _profile_range(data, data_collection):
 
 def _ask(data, drawn=None):
     """
-    The rest wavelength typed for ``data``, at first its `rest_wavelength`, in Angstrom, the line moments' velocity
-    range about it, in km / s, continuum windows, or None for none, in Angstrom, and whether error maps are ticked, and
-    the maps ticked, of ``moments``, ``doppler`` and ``red_blue``; or None for a blank rest wavelength, no map or
-    Cancel. The velocities stop at the window's wavelengths about a center within them, at first or typed. With
-    ``drawn``, a Profile range, the velocity range reaches its ends, cut to the window, from a center within it.
+    The `_jobs` of the maps ticked for ``data``, of ``moments``, ``doppler`` and ``red_blue``, about the rest wavelength
+    typed, at first its `rest_wavelength`, in Angstrom, the line moments' in the velocity range about it, in km / s,
+    less any continuum windows, in Angstrom, and with error maps if ticked; or None for Cancel. The velocities stop at
+    the window's wavelengths about a center within them, at first or typed. With ``drawn``, a Profile range, the
+    velocity range reaches its ends, cut to the window, from a center within it.
     """
     dialog, form = analysis.form(f"IRIS: line maps of {data.label}")
     center = _rest_field(data, "rest")  # never the window's TWAVE
@@ -255,24 +259,41 @@ def _ask(data, drawn=None):
     ):
         ticks.append(QtWidgets.QCheckBox(label, objectName=name, toolTip=tooltip))
         form.addRow(ticks[-1])
-    text = center.text().strip() if analysis.accepted(dialog, form) else ""
-    ticked = [box.objectName() for box in ticks if box.isChecked()]
-    if not text or not ticked:
-        return None
-    limit(text)  # as when its editing finished
-    line = _wavelength(text), tuple(box.value() for box in boxes)
-    text = continuum.text().strip() if moments.isChecked() else ""
-    if not text:
-        return *line, None, errors.isChecked(), ticked
-    try:
-        windows = [
-            tuple(sorted((float(low), float(high)))) for low, high in (part.split("-") for part in text.split(","))
-        ]
-    except ValueError:
-        raise ValueError(
-            f"'{text}' is not a list of continuum windows in Angstrom, such as 1401.5-1402, 1404-1405."
-        ) from None
-    return *line, windows, errors.isChecked(), ticked
+
+    def read():
+        ticked = [box.objectName() for box in ticks if box.isChecked()]
+        if not ticked:
+            raise ValueError("Tick a map to add.")
+        text = center.text().strip()
+        rest = _wavelength(text, data)
+        limit(text)  # as when its editing finished
+        text, windows = continuum.text().strip() if moments.isChecked() else "", None
+        if text:
+            parts = text.replace("–", "-").replace(";", ",").split(",")
+            try:
+                windows = [tuple(sorted((float(low), float(high)))) for low, high in (part.split("-") for part in parts)]
+            except ValueError:
+                raise ValueError(
+                    f"'{text}' is not a list of continuum windows in Angstrom, such as 1401.5-1402, 1404-1405."
+                ) from None
+        return _jobs(data, rest, tuple(box.value() for box in boxes), windows, errors.isChecked(), ticked)
+
+    return analysis.accepted(dialog, form, read)
+
+
+def _jobs(data, rest, velocity_range, continuum, errors, ticked):
+    """What computes each map ``ticked`` in `_ask`, on any thread; raises why for the first that cannot be."""
+    jobs = []
+    if "moments" in ticked:
+        window = _window(data, rest, velocity_range, continuum, errors)
+        jobs.append(partial(_moments, data, rest, velocity_range, continuum, *window, errors))
+    if "doppler" in ticked:
+        wings = doppler._wings(data, rest, doppler.VELOCITIES)
+        jobs.append(partial(doppler._doppler, data, rest, doppler.VELOCITIES, False, wings, analysis.unit(data)))
+    if "red_blue" in ticked:
+        line = rest, red_blue.WAVELENGTHS, red_blue.VELOCITIES, red_blue.STEP
+        jobs.append(partial(red_blue._red_blue, data, *line, *red_blue._taken(data, rest, red_blue.WAVELENGTHS)))
+    return jobs
 
 
 def _saturated(moments):
@@ -296,23 +317,12 @@ def line_maps_iris(data, data_collection):
     """
     Add the maps of ``data`` ticked: its `line_moments` for the values typed, and its
     `~glue_solar.sources.doppler.doppler_image` and `~glue_solar.sources.red_blue.red_blue_asymmetry` at their defaults:
-    each checked before any is computed, then computed in turn in the background.
+    each checked before the dialog closes, then computed in turn in the background.
     """
     analysis.check(data)  # before asking
-    asked = _ask(data, _profile_range(data, data_collection))
-    if asked is None:
+    jobs = _ask(data, _profile_range(data, data_collection))
+    if jobs is None:
         return
-    rest, velocity_range, continuum, errors, ticked = asked
-    jobs = []
-    if "moments" in ticked:
-        window = analysis.window(data, *_ends(rest, velocity_range), continuum)
-        jobs.append(partial(_moments, data, rest, velocity_range, continuum, *window, errors))
-    if "doppler" in ticked:
-        wings = doppler._wings(data, rest, doppler.VELOCITIES)
-        jobs.append(partial(doppler._doppler, data, rest, doppler.VELOCITIES, False, wings, analysis.unit(data)))
-    if "red_blue" in ticked:
-        line = rest, red_blue.WAVELENGTHS, red_blue.VELOCITIES, red_blue.STEP
-        jobs.append(partial(red_blue._red_blue, data, *line, *red_blue._taken(data, rest, red_blue.WAVELENGTHS)))
 
     def compute():
         return [job() for job in jobs]
@@ -322,22 +332,18 @@ def line_maps_iris(data, data_collection):
     analysis.start(data_collection, text, title, compute, said=lambda maps: _saturated(maps[0]), view=True)
 
 
-def _mean_spectrum(data, cid):
+def _mean_spectrum(data):
     """
-    The mean of the values of ``cid`` over every axis of ``data`` but wavelength, its last, missing and saturated ones
-    (`at_ceiling`) left out, NaN where every one is, summed in float64 a slab of `analysis.SLAB` samples at a time, and
-    how many saturated samples it left out; on any thread.
+    The mean of the values of ``data`` (`analysis.read`) over every axis but wavelength, its last, missing and saturated
+    ones left out, NaN where every one is, summed in float64 a slab at a time, and how many saturated samples it left
+    out; on any thread.
     """
     total, count, saturated = np.zeros(data.shape[-1]), np.zeros(data.shape[-1]), 0
-    steps = max(1, analysis.SLAB // (data.shape[-2] * data.shape[-1]))
-    for scan in np.ndindex(data.shape[:-3]):  # each scan of a stack
-        for start in range(0, data.shape[-3], steps):
-            values = data[cid, (*scan, slice(start, start + steps))]
-            clipped = at_ceiling(values)
-            valid = ~np.isnan(values) & ~clipped
-            total += values.sum((0, 1), dtype=float, where=valid)
-            count += valid.sum((0, 1))
-            saturated += int(clipped.sum())
+    for _, values, _, clipped in analysis.slabs(data, slice(0, data.shape[-1])):
+        valid = ~np.isnan(values) & ~clipped
+        total += values.sum((0, 1), dtype=float, where=valid)
+        count += valid.sum((0, 1))
+        saturated += int(clipped.sum())
     with np.errstate(invalid="ignore"):  # 0 / 0
         return total / count, saturated
 
@@ -352,20 +358,23 @@ def _check_mean(data):
         raise ValueError(f"The mean spectrum of {data.label} is being computed.")
 
 
-def _subtract(data, cid, mean):
-    """Add the components of `subtract_mean_spectrum` to ``data``, given ``mean``, the mean spectrum of ``cid``."""
-    units = data.get_component(cid).units
+def _subtract(data, mean):
+    """Add the components of `subtract_mean_spectrum` to ``data``, given ``mean``, its `_mean_spectrum`."""
+    cid = data.main_components[0]
+    values = data.find_component_id(f"{cid.label} DN / s") or cid  # as `analysis.read`
+    units = data.get_component(values).units
     mean = np.broadcast_to(mean, data.shape)  # a view: one spectrum held
-    difference = cid - data.add_component(_BroadcastComponent(mean, units=units), f"{cid.label} mean spectrum")
+    difference = values - data.add_component(_BroadcastComponent(mean, units=units), f"{cid.label} mean spectrum")
     data.add_component_link(difference, f"{cid.label} minus mean spectrum").units = units
     return difference.get_to_id()
 
 
 def subtract_mean_spectrum(data):
     """
-    Add ``<label> mean spectrum`` to ``data``, an IRIS raster window or a stack of its scans: the mean of its values at
-    each wavelength over every raster step or exposure, slit pixel and scan, missing and saturated samples left out,
-    NaN where every sample is; and ``<label> minus mean spectrum``, the values less it, a glue derived component.
+    Add ``<label> mean spectrum`` to ``data``, an IRIS raster window or a stack of its scans: the mean of its
+    ``<label> DN / s``, where it has one, else of its values, at each wavelength over every raster step or exposure,
+    slit pixel and scan, missing and saturated samples left out, NaN where every sample is; and
+    ``<label> minus mean spectrum``, the same values less it, a glue derived component.
 
     Returns
     -------
@@ -379,8 +388,7 @@ def subtract_mean_spectrum(data):
         being computed.
     """
     _check_mean(data)
-    cid = data.main_components[0]
-    return _subtract(data, cid, _mean_spectrum(data, cid)[0])
+    return _subtract(data, _mean_spectrum(data)[0])
 
 
 def _left_out(data, mean):
@@ -397,7 +405,7 @@ def _left_out(data, mean):
     single=True,
     data=True,
     check=_check_mean,
-    tooltip="Add this raster window's values less its mean spectrum over every pixel and scan",
+    tooltip="Add this raster window's DN / s less its mean spectrum over every pixel and scan",
 )
 @messagebox_on_error("Could not subtract the mean spectrum")
 def mean_spectrum_iris(data, data_collection):
@@ -405,7 +413,6 @@ def mean_spectrum_iris(data, data_collection):
     Add the `subtract_mean_spectrum` components to ``data``, the mean computed in the background.
     """
     _check_mean(data)
-    cid = data.main_components[0]
     text, title = f"Computing the mean spectrum of {data.label}…", "Could not subtract the mean spectrum"
-    said, add = partial(_left_out, data), lambda mean: _subtract(data, cid, mean[0])  # on the main thread
-    analysis.start(data_collection, text, title, _mean_spectrum, data, cid, said=said, add=add)
+    said, add = partial(_left_out, data), lambda mean: _subtract(data, mean[0])  # on the main thread
+    analysis.start(data_collection, text, title, _mean_spectrum, data, said=said, add=add)

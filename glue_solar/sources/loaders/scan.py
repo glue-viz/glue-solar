@@ -208,7 +208,9 @@ def _walk(root):
         yield from (Path(top, name) for name in files)
 
 
-def scan_directory(root, recursive=True, skipped=None, stop=None, report=None, start=None, end=None, pattern=None):
+def scan_directory(
+    root, recursive=True, skipped=None, stop=None, report=None, start=None, end=None, pattern=None, unreadable=None
+):
     """
     Group every IRIS Level 2 file below ``root``, outside hidden files and folders, into `Observation` objects, and
     every SST CRISP or CHROMIS cube as the SST archive exports them by its folder, an observation of the archive, under
@@ -235,6 +237,9 @@ def scan_directory(root, recursive=True, skipped=None, stop=None, report=None, s
         listed if it begins within a day before ``start``, as its end is not known until it is extracted.
     pattern : str, optional
         A glob, such as ``"*SJI_1400*"``, that the file names, without pooch's prefix, must match.
+    unreadable : list, optional
+        Gets the path of every FITS file named as a Level 2 file whose header cannot be read, as an interrupted download
+        leaves it.
 
     Returns
     -------
@@ -270,6 +275,8 @@ def scan_directory(root, recursive=True, skipped=None, stop=None, report=None, s
         try:
             header = _primary_header(path)
         except Exception:  # noqa: BLE001 - not a FITS file after all
+            if unreadable is not None and _L2_STEM.match(name):
+                unreadable.append(path)
             continue
         if _is_sst(header):  # an observation of the archive's per folder, as two share an instrument and STARTOBS
             key = (str(header["INSTRUME"]), str(header.get("STARTOBS", ""))[:19], path.parent)
@@ -287,20 +294,28 @@ def scan_directory(root, recursive=True, skipped=None, stop=None, report=None, s
         if files or not stop.is_set():  # unless a Stop cut the listing short of any file
             report(100)  # a Stop from now on leaves nothing out
     # IRIS headers first so pointing/description come from the instrument, not an AIA cutout or SOT cube
-    raster_names = set()
-    for path, name, key, header in sorted(
-        headers, key=lambda h: (str(h[3].get("INSTRUME", "")).startswith(("AIA", "SOT")), h[1], str(h[0]))
-    ):
+    def order(found_file):
+        path, name, _, header = found_file
+        # a gzipped copy after its plain file, which is read, but for one cut short: a FITS file is of whole blocks
+        try:
+            cut = not name.endswith(".gz") and path.stat().st_size % 2880 > 0
+        except OSError:  # gone since its header was read
+            cut = True
+        later = str(header.get("INSTRUME", "")).startswith(("AIA", "SOT"))
+        return later, name.removesuffix(".gz"), cut, name, str(path)
+
+    names = set()
+    for path, name, key, header in sorted(headers, key=order):
+        identity = (*key, name.removesuffix(".gz"))
+        if identity in names:
+            continue
+        names.add(identity)
         obs = found.setdefault(key, Observation(*key[:2]))
         _fill(obs, header)
         instrume = str(header.get("INSTRUME", ""))
         if instrume == "SJI":
             obs.sji[_sji_key(header, name)] = path
         elif instrume == "SPEC":
-            identity = (*key, name)
-            if identity in raster_names:
-                continue
-            raster_names.add(identity)
             obs.rasters.append(path)
             if not obs.windows:
                 obs.windows = [header[f"TDESC{i}"] for i in range(1, header.get("NWIN", 0) + 1)]

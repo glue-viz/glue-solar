@@ -4,14 +4,16 @@ import re
 import shutil
 import threading
 import time
+import traceback
 import weakref
 from collections import Counter
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 from echo import delay_callback
 from glue.config import data_exporter, settings
-from glue.core import Data, DataCollection
+from glue.core import ComponentID, Data, DataCollection
 from glue.core.component import DateTimeComponent
 from glue.core.edit_subset_mode import OrMode
 from glue.core.exceptions import IncompatibleAttribute
@@ -19,6 +21,7 @@ from glue.core.hub import HubListener
 from glue.core.link_helpers import LinkSame
 from glue.core.link_manager import LinkManager
 from glue.core.message import NumericalDataChangedMessage, SettingsChangeMessage, SubsetUpdateMessage
+from glue.core.parse import ParsedCommand, ParsedComponentLink
 from glue.core.roi import PolygonalROI, RectangularROI, XRangeROI, YRangeROI
 from glue.core.subset import RangeSubsetState, RoiSubsetState, SubsetState, roi_to_subset_state
 from glue.viewers.image.pixel_selection_subset_state import PixelSubsetState
@@ -30,6 +33,7 @@ from glue_qt.viewers.image import ImageViewer
 from glue_qt.viewers.profile import ProfileViewer
 from glue_qt.viewers.scatter import ScatterViewer
 from matplotlib.backend_bases import KeyEvent, MouseEvent
+from matplotlib.figure import Figure
 from matplotlib.text import Text
 from qtpy import QtWidgets, sip
 from qtpy.QtCore import QEventLoop, QPoint, Qt, QTimer
@@ -52,6 +56,10 @@ from glue_solar.quicklook import (
     QuicklookImageViewer,
     _curve,
     _PointCurves,
+    _PointWindow,
+    _refit,
+    _RegionNote,
+    _sync_text,
     _viewers,
     coordinator,
     quicklook,
@@ -68,6 +76,7 @@ from glue_solar.tests.helpers import (
     mouse,
     mouse_click,
     press,
+    press_ok,
     raster_point_on_sji,
     resized,
     restore,
@@ -613,7 +622,7 @@ def test_a_rolled_sit_and_stare_slit_gives_the_angle_along_it(bare_app, tmp_path
         assert list(ticks) == [label]
         assert len(ticks[label]) >= 2
         readouts = [raster_map.axes.format_coord(x, y).split(" (world)")[0] for x, y in ends]
-        assert readouts == [f'{angle:.2f}"' for angle in lon]
+        assert readouts == [f'lon {angle:.2f}"' for angle in lon]
 
     check("y", "l", [(2, 0), (2, 39)])
     state = raster_map.state
@@ -641,8 +650,7 @@ def test_the_quicklook_axes_give_their_units(bare_app, qtbot, irispy_test_files)
     menu_action(viewers["map"], POINT_CURVES).trigger()
     plot = bare_app.viewers[-1][-1]
     qtbot.waitUntil(lambda: bool(markers(bare_app)))  # glue labels the plot again as the exposure's subset joins
-    units = ", ".join(data.get_component(data.main_components[0]).units for data in (raster, sji))
-    assert (plot.state.x_axislabel, plot.state.y_axislabel) == ("Time", units)
+    assert (plot.state.x_axislabel, plot.state.y_axislabel) == ("Time", "DN / s")
 
 
 def test_the_quicklook_panels_status_lines_are_short(bare_app, irispy_test_files):
@@ -665,6 +673,18 @@ def test_the_quicklook_panels_status_lines_are_short(bare_app, irispy_test_files
     clock = np.datetime_as_string(sji[sji.id["Time"]][frame, 0, 0], unit="s")[11:]
     assert readout(viewers["sji"][0]).startswith(f"{clock} · exp ")
     assert bare_app.statusBar().currentMessage() == ""
+
+
+def test_the_frame_time_stands_clear_of_the_text_under_the_mouse(bare_app, irispy_test_files):
+    viewers = quicklook(bare_app, sit_and_stare(irispy_test_files))
+    viewer = viewers["map"]
+    bar, label = viewer.statusBar(), viewer.toolbar.tools["solar:frame_time"].label
+    bare_app.show()
+    bar.showMessage("8" * 1000)  # Qt cuts it at the label
+    image = bar.grab().toImage()
+    ratio, row = image.devicePixelRatio(), range(image.height())
+    gap = range(round(label.x() * ratio), round((label.x() + 10) * ratio))
+    assert len({image.pixel(x, y) for x in gap for y in row[len(row) // 4 : -len(row) // 4]}) == 1  # blank
 
 
 def test_the_frame_time_reads_one_exposure_a_frame(bare_app, monkeypatch, irispy_test_files):
@@ -786,6 +806,72 @@ def test_quicklook_fits_a_spectrum_computed_on_a_thread(bare_app, qtbot, monkeyp
     assert (spectrum.y_min, spectrum.y_max) == (np.nanmin(values), np.nanmax(values))
 
 
+def test_a_point_moved_as_a_region_s_spectrum_is_computed_leaves_it_to_its_thread(
+    bare_app, qtbot, monkeypatch, irispy_test_files
+):
+    # the fit of the point's new spectrum read the regions' too, computing them again with the window frozen
+    monkeypatch.setattr(Data, "size", property(lambda self: 10**8))
+    rasters = raster_data([find_irispy_test_file(irispy_test_files, SNS.format("raster_t000_r00000"))], ["Si IV 1403"])
+    viewers = quicklook(bare_app, rasters)
+    spectrum, collection = viewers["spectrum"].state, bare_app.data_collection
+    qtbot.waitUntil(lambda: spectrum.y_max != 1)
+    computed, release, broken, compute = [], threading.Event(), [], Data.compute_statistic
+
+    def slow(self, *args, subset_state=None, **kwargs):
+        if any(subset_state is group.subset_state for group in collection.subset_groups[1:]):
+            # by the fit: glue itself computes one on this thread that it emptied just as its worker ended
+            computed.append(any(frame.name == "_refit" for frame in traceback.extract_stack()))
+            computed[-1] or release.wait(20)
+            if broken:
+                raise OSError("file gone")
+        return compute(self, *args, subset_state=subset_state, **kwargs)
+
+    monkeypatch.setattr(Data, "compute_statistic", slow)
+    viewers["map"].apply_roi(RectangularROI(1.5, 3.5, 5.5, 9.5))
+    qtbot.waitUntil(lambda: computed == [False])
+    [point] = [layer for layer in spectrum.layers if layer.layer.label == "Point"]
+    before = point.profile[1]
+    select_point(viewers["map"], 100, 3)
+    qtbot.waitUntil(lambda: point._profile_cache is not None and not np.array_equal(point.profile[1], before))
+    qtbot.wait(200)  # its worker's end, which fits the panel
+    assert computed == [False]
+    release.set()
+
+    def fitted(count):
+        """Whether the panel's range is that of the ``count`` spectra it shows."""
+        profiles = [layer._profile_cache for layer in spectrum.layers if layer.visible]
+        if len(profiles) != count or any(profile is None for profile in profiles):
+            return False
+        return spectrum.y_max == max(np.nanmax(values) for _, values in profiles)
+
+    qtbot.waitUntil(lambda: fitted(2))
+    # glue empties the spectra there as it adds another region's
+    viewers["map"].apply_roi(RectangularROI(20.5, 30.5, 5.5, 9.5))
+    qtbot.waitUntil(lambda: fitted(3))
+    select_point(viewers["map"], 40, 12)
+    qtbot.waitUntil(lambda: fitted(3) and spectrum.y_max != before.max())
+    assert True not in computed
+    # one that cannot be computed is not asked for over and over, nor by the fit, and the point's still fits
+    broken.append(True)
+    viewers["map"].apply_roi(RectangularROI(40.5, 50.5, 5.5, 9.5))
+
+    def left_alone():
+        asked = computed.count(False)
+        qtbot.wait(500)
+        return computed.count(False) == asked
+
+    qtbot.waitUntil(left_alone, timeout=20000)
+    select_point(viewers["map"], 100, 3)
+    qtbot.waitUntil(lambda: point._profile_cache is not None and spectrum.y_max == np.nanmax(point.profile[1]))
+    assert True not in computed
+    # nor is one that its worker computes during the fit dropped
+    [failed, *_] = [layer for layer in spectrum.layers if layer.visible and layer._profile_cache is None]
+    reset_limits, found = spectrum.reset_limits, point.profile
+    monkeypatch.setattr(spectrum, "reset_limits", lambda: (reset_limits(), setattr(failed, "_profile_cache", found)))
+    _refit(viewers["spectrum"])
+    assert failed._profile_cache is found
+
+
 def cube_on(app, data):
     """A cube 'other' of no instrument on the pixels of ``data``, linked, so that its spectrum panel can profile it."""
     other = Data(label="other", flux=np.ones(data.shape))
@@ -896,7 +982,7 @@ def test_raster_panels_show_wavelengths_in_angstrom(bare_app, scans):
     np.testing.assert_allclose(x, wave, rtol=0, atol=1e-6)
     panel = viewers["wavelength"]
     panel.figure.canvas.draw()
-    shown = panel.toolbar.tools["solar:cursor_readout"].describe(k, 3).split()[0]
+    [shown] = re.findall(r"(\S+) Å", panel.toolbar.tools["solar:cursor_readout"].describe(k, 3))
     decimals = len(shown.partition(".")[2])
     assert abs(float(shown) - wave[k]) <= 0.5 * 10.0**-decimals
 
@@ -1013,6 +1099,115 @@ def test_a_pixel_click_moves_the_point_with_a_dataset_selected(bare_app, qtbot, 
     assert [s.start for s in point.subset_state.slices[:2]] == [1, 30]
     assert (mode.edit_subset, collection.subset_groups) == ([point], (point,))
     assert bare_app._layer_widget.selected_layers() == [point]
+
+
+def test_a_pixel_click_on_an_analysis_s_map_moves_the_point_to_its_step_slit_and_scan(bare_app, qtbot, scans):
+    # the map has no wavelength: the point stayed a selection on it, which emptied the Point window
+    for raster, scan in zip(scans, ([], [2])):
+        viewers = quicklook(bare_app, [raster])
+        collection, [point] = bare_app.data_collection, bare_app.session.edit_subset_mode.edit_subset
+        maps = analysis.dataset(raster, f"{raster.label} maps")
+        maps.add_component(np.zeros(raster.shape[:-1]), "map")
+        collection.append(maps)
+        viewer = analysis.view(collection, maps)
+        if scan:
+            viewer.state.slices = (*scan, 0, 0)
+        select_point(viewer, 1, 30)
+        assert point.subset_state.reference_data is raster
+        assert [s.start for s in point.subset_state.slices] == [*scan, 1, 30, None]
+        assert crosshair(viewers["map"]) == crosshair(viewer) == (1, 30)
+        assert [int(i) for i in viewers["spectrogram"].state.slices[:-2]] == [*scan, 1]
+        table = next(t for t in bare_app.findChildren(_PointWindow) if t.item(0, 0).text() == raster.label)
+        qtbot.waitUntil(lambda: "step 1, slit 30" in table.item(0, 1).text())
+        bare_app.session.command_stack.undo()
+        assert [s.start for s in point.subset_state.slices[-3:-1]] == [n // 2 for n in raster.shape[-3:-1]]
+
+
+def test_an_added_dataset_leaves_none_create_new_as_the_active_subset(bare_app, scans):
+    scan, _ = scans
+    quicklook(bare_app, [scan])
+    collection, mode = bare_app.data_collection, bare_app.session.edit_subset_mode
+    [point], added = collection.subset_groups, Data(label="added", x=[1, 2])
+    moved = point.subset_state
+    viewer = bare_app.new_data_viewer(ImageViewer, data=scan)  # glue's own
+    mode.edit_subset = []  # glue's "None/Create New"
+    with collection.hub.delay_callbacks():
+        collection.append(added)
+    assert mode.edit_subset == []
+    viewer.apply_roi(RectangularROI(0.5, 2.5, 10.5, 20.5))
+    [_, region] = collection.subset_groups
+    assert (point.subset_state, mode.edit_subset) == (moved, [region])
+    tree = bare_app._layer_widget
+    tree.ui.layerTree.set_selected_layers([added])
+    collection.append(added)  # there already
+    assert tree.selected_layers() == [added]
+    scan.new_subset(label="another plugin's own")  # of no group, so not in the data list
+    assert (tree.selected_layers(), mode.edit_subset) == ([added], [])
+
+
+def test_an_added_dataset_or_a_deleted_region_leaves_the_point_to_the_next_click(bare_app, scans):
+    scan, _ = scans
+    viewers = quicklook(bare_app, [scan])
+    collection, mode = bare_app.data_collection, bare_app.session.edit_subset_mode
+    [point] = mode.edit_subset
+    viewers["map"].apply_roi(RectangularROI(0.5, 2.5, 10.5, 20.5))
+    [_, region] = collection.subset_groups
+    drawn = region.subset_state
+    collection.append(Data(label="result", x=[1, 2]))  # an analysis's or a file's: glue-qt picks the last group then
+    assert mode.edit_subset == [point]
+    select_point(viewers["map"], 1, 30)
+    assert region.subset_state is drawn
+    assert [s.start for s in point.subset_state.slices[:2]] == [1, 30]
+    bare_app._layer_widget.ui.layerTree.set_selected_layers([scan])  # as for an analysis, which empties it
+    collection.append(Data(label="another", x=[1, 2]))
+    assert (mode.edit_subset, bare_app._layer_widget.selected_layers()) == ([], [scan])
+    viewers["map"].toolbar.active_tool = "select:rectangle"
+    for name, x, y in (("button_press", 0.5, 30.5), ("motion_notify", 1.5, 35), ("button_release", 2.5, 40.5)):
+        mouse(viewers["map"], f"{name}_event", x, y)
+    [*_, second] = collection.subset_groups
+    drawn = second.subset_state
+    select_point(viewers["map"], 1, 32)
+    assert (second.subset_state is drawn, len(collection.subset_groups)) == (True, 3)
+    assert [s.start for s in point.subset_state.slices[:2]] == [1, 32]
+    collection.remove_subset_group(second)
+    collection.remove_subset_group(region)  # which leaves glue-qt no edit subset, and nothing selected
+    select_point(viewers["map"], 0, 31)
+    assert [s.start for s in point.subset_state.slices[:2]] == [0, 31]
+    assert (mode.edit_subset, collection.subset_groups) == ([point], (point,))
+
+
+def test_a_stacks_spectrum_panel_says_how_the_scans_a_region_covers_are_collapsed(bare_app, scans):
+    for data, on_stack in zip(scans, (False, True)):
+        viewers = quicklook(bare_app, [data])
+        spectrum = viewers["spectrum"]
+
+        def notes():
+            texts = [text for text in spectrum.axes.texts if text.get_visible()]
+            return [text.get_text() for text in texts if text.get_text().startswith("region")]
+
+        assert notes() == []  # with the point alone
+        viewers["map"].apply_roi(RectangularROI(0.5, 2.5, 10.5, 20.5))
+        assert notes() == ["region: mean of every scan it covers"] * on_stack
+        spectrum.state.function = "median"
+        median = ["region: median of every scan it covers"] * on_stack
+        assert notes() == median
+        bare_app.session.command_stack.undo()
+        assert notes() == []
+        subset = data.new_subset()  # a script's, of no group, and empty
+        assert notes() == []
+        subset.subset_state = data.pixel_component_ids[-2] > 5
+        assert notes() == median
+
+
+def test_the_note_on_a_stacks_regions_lets_its_closed_viewer_go(scans):
+    # as glue-qt and echo keep a closed viewer themselves, without them
+    collection, figure = DataCollection([scans[1]]), Figure()
+    viewer = SimpleNamespace(state=ProfileViewerState(), figure=figure, axes=figure.add_subplot())
+    viewer._solar_note = _RegionNote(viewer, collection[0])
+    state = weakref.ref(viewer.state)
+    del viewer
+    gc.collect()
+    assert state() is None
 
 
 def test_no_turn_of_the_event_loop_as_a_quicklook_opens_takes_clicks_or_keys(bare_app, monkeypatch, scans):
@@ -1149,22 +1344,27 @@ def test_a_row_and_a_column_follow_the_point_and_the_band(bare_app, qtbot, monke
 POINT_CURVES = "Light curves at the point"
 
 
+def rate(data):
+    """The component of ``data`` in DN / s."""
+    return data.id[f"{data.main_components[0].label} DN / s"]
+
+
 def expected_sji_curve(raster, sji, slit, step=None):
     """
-    The slit-jaw image's light curve at slit pixel ``slit`` of a sit-and-stare raster, or also at step ``step`` of a
-    stack or a scanning raster, frame by frame from both datasets' own coordinates: at the exposure, or the stack's
-    scan at that step, nearest each frame's time, NaN past half the raster's cadence, or at a scanning raster's one
-    place in every frame; NaN off the frame.
+    The slit-jaw image's light curve, in DN / s, at slit pixel ``slit`` of a sit-and-stare raster, or also at step
+    ``step`` of a stack or a scanning raster, frame by frame from both datasets' own coordinates: at the exposure, or
+    the stack's scan at that step, nearest each frame's time, NaN past half the raster's cadence, or at a scanning
+    raster's one place in every frame; NaN off the frame.
     """
     times, frames = raster[raster.id["Time"]], sji[sji.id["Time"]][:, 0, 0]
     times = times[:, step, 0, 0] if raster.ndim == 4 else times[:, 0, 0]
-    values = sji[sji.main_components[0]]
+    values = sji[rate(sji)]
     expected = np.full(len(frames), np.nan)
     for frame, when in enumerate(frames):
         exposure = 0
         if step is None or raster.ndim == 4:
             exposure = expected_nearest(when, times)
-            if abs(times[exposure] - when) > np.median(np.diff(np.sort(times))) / 2:
+            if abs(times[exposure] - when) > np.median(np.diff(np.sort(times))) * 0.525:  # half, and 5 % more
                 continue
         place = (exposure, slit) if step is None else (step, slit)
         x, y = np.round(raster_point_on_sji(raster, sji, *place, frame, scan=exposure))
@@ -1201,7 +1401,7 @@ def test_light_curves_at_the_point(bare_app, qtbot, tmp_path, irispy_test_files)
     wavelength = mg_ii[mg_ii.world_component_ids[-1], (0, 0, k)] * u.Unit(mg_ii.coords.world_axis_units[0])
     assert [curve.label for curve in curves][1:] == [
         f"{mg_ii.label} light curve {wavelength.to_value(u.AA):.2f}",
-        f"{sji.label} light curve",
+        f"{sji.label} light curve under the slit",  # a sit-and-stare's, whose slit's shadow covers the point
     ]
     assert curves[0].label.startswith(f"{c_ii.label} light curve ")  # nearest its TWAVE
     assert all(layer.line_visible and not layer.markers_visible for layer in layers)
@@ -1215,7 +1415,7 @@ def test_light_curves_at_the_point(bare_app, qtbot, tmp_path, irispy_test_files)
         for i, data, index in ((0, c_ii, c_ii_core), (1, mg_ii, k)):
             view = (slice(None), slit, index)
             if i in which:
-                np.testing.assert_array_equal(curves[i][curves[i].id["Value"]], data[data.main_components[0], view])
+                np.testing.assert_array_equal(curves[i][curves[i].id["Value"]], data[rate(data), view])
                 np.testing.assert_array_equal(curves[i][curves[i].id["Time"]], data[data.id["Time"], view])
         if 2 in which:
             np.testing.assert_array_equal(curves[2][curves[2].id["Value"]], expected_sji_curve(mg_ii, sji, slit))
@@ -1224,11 +1424,24 @@ def test_light_curves_at_the_point(bare_app, qtbot, tmp_path, irispy_test_files)
     _, slit, _ = expected_start(mg_ii)
     check(slit)
     assert np.isfinite(curves[2][curves[2].id["Value"]]).any()
+    assert plot.state.y_axislabel == "DN / s"
+
+    def fitted():
+        """Whether the plot's y range is that of the three curves, with glue's margin."""
+        values = np.concatenate([curve[curve.id["Value"]] for curve in curves])
+        low, high = np.nanmin(values), np.nanmax(values)
+        margin = 0.04 * (high - low)
+        return (plot.state.y_min, plot.state.y_max) == pytest.approx((low - margin, high + margin))
+
+    assert fitted()
     # the time master's exposure marks every curve
     spectrogram.state.slices = (7, *spectrogram.state.slices[1:])
     qtbot.waitUntil(lambda: marks(bare_app, mg_ii, 7))
     [marker] = markers(bare_app)
     assert marker.subset_state.att is curves[0].id["Time"]
+    # each curve named once in a legend, and the exposure, which glue lists for each curve
+    names = [text.get_text() for text in plot.axes.get_legend().get_texts()]
+    assert names == [*(curve.label for curve in curves), MARK]
     for curve in curves[:2]:
         np.testing.assert_array_equal(np.flatnonzero(next(s for s in marker.subsets if s.data is curve).to_mask()), [7])
     # another exposure leaves them, another slit position moves them, a moment later
@@ -1240,6 +1453,21 @@ def test_light_curves_at_the_point(bare_app, qtbot, tmp_path, irispy_test_files)
     select_point(raster_map, 5, 10)
     qtbot.waitUntil(lambda: check(10))
     assert Counter(map(id, changes.changed)) == Counter(map(id, curves))  # once each
+    assert fitted()  # again
+    plot.state.y_max = 5  # a zoom stays as the point moves, until Home
+    select_point(raster_map, 5, 12)
+    qtbot.waitUntil(lambda: check(12))
+    assert plot.state.y_max == 5
+    plot.toolbar.actions["mpl:home"].trigger()
+    assert fitted()
+    plot.state.y_log = True  # glue fits the first curve's range alone
+    values = np.concatenate([curve[curve.id["Value"]] for curve in curves])
+    assert (plot.state.y_min, plot.state.y_max) == (np.nanmin(values[values > 0]), np.nanmax(values))
+    plot.state.y_log = False
+    assert fitted()
+    select_point(raster_map, 5, 10)
+    qtbot.waitUntil(lambda: check(10))
+    assert fitted()
     # ECSV keeps their times and values
     assert export_ecsv in [
         exporter.function for exporter in data_exporter.members if exporter.label == "ECSV (with Time)"
@@ -1267,7 +1495,7 @@ def test_light_curves_at_the_point(bare_app, qtbot, tmp_path, irispy_test_files)
     menu_action(raster_map, POINT_CURVES).trigger()
     [_, band, _] = [layer.layer for layer in bare_app.viewers[-1][-1].state.layers if isinstance(layer.layer, Data)]
     view = (slice(None), 11, slice(k - 2, k + 3))
-    expected = np.nanmean(mg_ii[mg_ii.main_components[0], view], axis=-1)
+    expected = np.nanmean(mg_ii[rate(mg_ii), view], axis=-1)
     np.testing.assert_allclose(band[band.id["Value"]], expected, rtol=1e-6)  # glue's mean in float64
     wavelengths = mg_ii[mg_ii.world_component_ids[-1], (0, 0, view[-1])] * u.Unit(mg_ii.coords.world_axis_units[0])
     low, high = wavelengths[[0, -1]].to_value(u.AA)
@@ -1289,7 +1517,7 @@ def test_light_curves_at_a_stack_point(bare_app, qtbot, monkeypatch, scans):
 
     def check(step, slit):
         view = (slice(None), step, slit, expected_start(stack)[-1])
-        np.testing.assert_array_equal(curve[curve.id["Value"]], stack[stack.main_components[0], view])
+        np.testing.assert_array_equal(curve[curve.id["Value"]], stack[rate(stack), view])
         np.testing.assert_array_equal(curve[curve.id["Time"]], stack[stack.id["Time"], view])
 
     _, step, slit, _ = expected_start(stack)
@@ -1302,6 +1530,30 @@ def test_light_curves_at_a_stack_point(bare_app, qtbot, monkeypatch, scans):
     assert shown == ["Could not add the light curves\nSelect a point on a raster first."]
 
 
+def test_a_light_curve_of_nan_alone_leaves_the_others_their_range(bare_app, irispy_test_files):
+    raster, sji = sit_and_stare(irispy_test_files)
+    quicklook(bare_app, [raster, sji])
+    sji.coords.pointing_offset = (0, 1000)  # the point off every frame
+    menu_action(bare_app.viewers[-1][0], POINT_CURVES).trigger()
+    plot = bare_app.viewers[-1][-1]
+    window, off = [layer.layer for layer in plot.state.layers if isinstance(layer.layer, Data)]
+    assert np.isnan(off[off.id["Value"]]).all()
+    values = window[window.id["Value"]]
+    assert plot.state.y_min < np.nanmin(values) < np.nanmax(values) < plot.state.y_max
+    bare_app.data_collection.remove(window)  # and alone
+    plot.toolbar.actions["mpl:home"].trigger()
+
+
+def test_light_curves_in_a_session_opened_again_are_in_dn_per_second(
+    bare_app, qtbot, monkeypatch, tmp_path, irispy_test_files
+):
+    quicklook(bare_app, sit_and_stare(irispy_test_files))
+    bare_app.save_session(str(tmp_path / "session.glu"))
+    restored = restore(qtbot, monkeypatch, tmp_path / "session.glu")
+    menu_action(restored.viewers[-1][0], POINT_CURVES).trigger()
+    assert restored.viewers[-1][-1].state.y_axislabel == "DN / s"
+
+
 @pytest.mark.remote_data
 def test_a_slit_jaw_light_curve_at_a_stack_point(irispy_data):
     """3620107423's 29 scans of a 4-step raster and its SJI 1400: each frame at the scan nearest it at the step."""
@@ -1310,7 +1562,7 @@ def test_a_slit_jaw_light_curve_at_a_stack_point(irispy_data):
     times, values = _curve(sji, stack, (0, 2, 200), None)
     np.testing.assert_array_equal(times, sji[sji.id["Time"]][:, 0, 0])
     np.testing.assert_array_equal(values, expected_sji_curve(stack, sji, 200, step=2))
-    assert np.isnan(values).sum() == 2  # the two frames past half the 20.6 s cadence
+    assert np.isfinite(values).all()  # the first frame too, 0.508 of the 20.6 s cadence before its scan
 
 
 @pytest.mark.remote_data
@@ -1515,7 +1767,7 @@ def test_nearest():
     assert list(index) == [0, 5, 6]
     assert list(offset / np.timedelta64(1, "ms")) == [-4000, 4000, -5000]
     assert list(describe.nearest(seconds(35000), gaps)[0]) == [6]
-    assert describe.half_cadence(np.append(times, [np.datetime64("NaT", "ns")] * 9)) == np.timedelta64(5, "s")
+    assert describe.half_cadence(np.append(times, [np.datetime64("NaT", "ns")] * 9)) == np.timedelta64(5250, "ms")
     for bad in (np.array(["NaT", "NaT"], "datetime64[ns]"), times[:0], times.reshape(2, 2)):
         with pytest.raises(ValueError, match="reference times"):
             describe.nearest(seconds(0), bad)
@@ -1538,30 +1790,30 @@ def raster_time(data, index):
 
 
 def nearest_frame(data, when):
-    """The frame of ``data`` nearest ``when``, or None when more than half its median cadence away (NO MATCH)."""
+    """The frame of ``data`` nearest ``when``, or None when more than half its median cadence, and 5 %, away (NO MATCH)."""
     frames = data[data.id["Time"]][:, 0, 0]
     index = expected_nearest(when, frames)
-    return index if abs(frames[index] - when) <= np.median(np.diff(np.sort(frames))) / 2 else None
+    return index if abs(frames[index] - when) <= np.median(np.diff(np.sort(frames))) * 0.525 else None
 
 
 def check_follower(app, qtbot, master_time, follower, viewer):
     """
     The follower's frame is the nearest to the master's time, or NO MATCH when half a cadence away,
-    and then the frame is kept. Call it after moving the master, before Qt runs the sync.
+    and then the frame is kept; the readout gives the offset of the frame shown. Call it after moving the
+    master, before Qt runs the sync.
     """
     before = viewer.state.slices[0]
     times = follower[follower.id["Time"]][:, 0, 0]
-    index = expected_nearest(master_time, times)
-    delta = (times[index] - master_time) / np.timedelta64(1, "s")
     matched = nearest_frame(follower, master_time) is not None
+    index = expected_nearest(master_time, times) if matched else before
+    delta = (times[index] - master_time) / np.timedelta64(1, "s")
     if matched:
         qtbot.waitUntil(lambda: f" · Δt {delta:+.1f} s" in readout(viewer))
-        assert viewer.state.slices[0] == index
         assert not viewer.toolbar.tools["solar:frame_time"]._gray.get_visible()
     else:
         qtbot.waitUntil(lambda: f"NO MATCH Δt = {delta:+.1f} s" in readout(viewer))
-        assert viewer.state.slices[0] == before
         assert viewer.toolbar.tools["solar:frame_time"]._gray.get_visible()
+    assert viewer.state.slices[0] == index
     return matched
 
 
@@ -1572,13 +1824,13 @@ def test_a_raster_master_moves_the_slit_jaw_images(bare_app, qtbot, irispy_test_
     [sji_viewer] = viewers["sji"]
     wavelengths = [viewers[role].state.slices[-1] for role in RASTER_PANELS]
     matched = []
-    # the decimated fixture's frames are 4.6 minutes apart; step 35 is 139.7 s from the nearest, beyond
-    # half the median gap (139.0 s) but not half the mean (141.9 s)
+    # the decimated fixture's frames are 4.6 minutes apart; step 93 is 152.6 s from the nearest and step 35 139.7 s, where
+    # half the median gap is 139.0 s and 5 % more 145.9 s
     for step in (93, 35, 0, 186, 1):
         viewers["spectrogram"].state.slices = (step, *viewers["spectrogram"].state.slices[1:])
         matched.append(check_follower(bare_app, qtbot, raster_time(raster, (step,)), sji, sji_viewer))
         assert leads(step) in readout(viewers["spectrogram"])
-    assert matched == [False, False, True, True, True]
+    assert matched == [False, True, True, True, True]
     heard = []
     coordinator(bare_app.data_collection).add_listener(lambda *args: heard.append(args))
     viewers["spectrogram"].state.slices = (7, *viewers["spectrogram"].state.slices[1:])
@@ -1587,6 +1839,16 @@ def test_a_raster_master_moves_the_slit_jaw_images(bare_app, qtbot, irispy_test_
     assert (key, when) == (describe.observation_key(raster), raster_time(raster, (7,)))
     assert exposure == raster[raster.id["Exposure time"]][7, 0, 0]
     assert [viewers[role].state.slices[-1] for role in RASTER_PANELS] == wavelengths
+
+
+def test_a_frame_half_a_cadence_away_matches_whatever_the_times_jitter(bare_app, qtbot, scans):
+    scan, _ = scans
+    when = raster_time(scan, (scan.shape[0] // 2,))  # the point's step
+    # 0.5185 of the 20 s cadence away, the most on the local IRIS observations
+    frames = when + np.array([-50370, -30370, -10370, 10370, 30370, 50370]) * np.timedelta64(1, "ms")
+    [sji_viewer] = quicklook(bare_app, [scan, slit_jaw(frames, scan)])["sji"]
+    qtbot.waitUntil(lambda: " · Δt -10.4 s" in readout(sji_viewer))
+    assert sji_viewer.state.slices[0] == 2
 
 
 def test_an_aia_cutout_follows_the_time_master_and_can_be_it(bare_app, qtbot, irispy_test_files):
@@ -1649,6 +1911,40 @@ def test_an_observation_s_aia_cutout_is_linked_as_it_loads_and_a_panel_once_tick
     assert coord.point.reference_data is stack
     link_iris(bare_app.session, collection)  # the other observation's cutout, on request
     assert linked_data(collection) == {stack, sji, aia, other}
+
+
+def test_an_aia_panel_opens_on_its_whole_image(bare_app, qtbot, irispy_test_files):
+    # the row's shape cropped it to the middle half of its rows, as glue keeps the area shown once a panel is resized
+    raster, sji = sit_and_stare(irispy_test_files)
+    aia = image_data(find_irispy_test_file(irispy_test_files, SNS.format("SJI_1400_t000")))
+    aia.meta.update(INSTRUME="AIA_3", TDESC1="1600")
+    bare_app.resize(1600, 1000)
+    bare_app.show()
+    viewers = quicklook(bare_app, [raster, sji, aia])
+    panels = panels_list(bare_app)
+    tick(panels, "AIA 1600")
+    qtbot.waitUntil(lambda: viewers["windows"] != [])
+    [panel] = viewers["windows"][0].values()
+    rows, columns = aia.shape[1:]
+
+    def whole():
+        state = panel.state
+        inside = state.x_min <= -0.5 < columns - 0.5 <= state.x_max and state.y_min <= -0.5 < rows - 0.5 <= state.y_max
+        # and no more: the rows or the columns fill the panel
+        fills = pytest.approx(columns) == state.x_max - state.x_min or pytest.approx(rows) == state.y_max - state.y_min
+        return inside and fills
+
+    qtbot.wait(20)
+    assert whole()
+    tick(panels, "SJI 1400", on=False)  # laid out again
+    qtbot.wait(20)
+    assert whole()
+    panel.state.x_min, panel.state.x_max = 5, 15
+    zoomed = panel.state.x_min + panel.state.x_max, panel.state.y_min + panel.state.y_max
+    tick(panels, "SJI 1400")
+    qtbot.wait(20)
+    assert (panel.state.x_min + panel.state.x_max, panel.state.y_min + panel.state.y_max) == pytest.approx(zoomed)
+    assert not whole()
 
 
 def test_iris_field_of_view_boxes_the_raster_and_the_slit_jaw_image_on_an_aia_panel(
@@ -1772,6 +2068,50 @@ def test_a_slit_jaw_master_over_a_scanning_raster(bare_app, qtbot, scans):
 
 # glue collapses the NaN fill too, which numpy warns about
 @pytest.mark.filterwarnings("ignore:Mean of empty slice:RuntimeWarning")
+def test_every_viewer_of_the_time_master_moves_with_the_one_moved(bare_app, qtbot, irispy_test_files):
+    raster, sji = sit_and_stare(irispy_test_files)
+    viewers = quicklook(bare_app, [raster, sji])
+    [sji_viewer] = viewers["sji"]
+    menu_action(sji_viewer, LEAD).trigger()
+    other = bare_app.new_data_viewer(ImageViewer, data=sji)
+    qtbot.waitUntil(lambda: leads() in readout(other))
+    for moved, beside, frame in ((other, sji_viewer, 5), (sji_viewer, other, 40)):
+        slide(moved, 0, frame)
+        exposure = expected_nearest(sji[sji.id["Time"]][frame, 0, 0], raster[raster.id["Time"]][:, 0, 0])
+        qtbot.waitUntil(lambda exposure=exposure: viewers["spectrogram"].state.slices[0] == exposure)
+        assert beside.state.slices[0] == moved.state.slices[0] == frame
+    # a range averaged over is left in place, as it is on the point's viewers
+    other.state.slices = (AggregateSlice(slice(10, 21), 15, np.mean), 0, 0)
+    qtbot.wait(20)
+    assert sji_viewer.state.slices[0] == 40
+
+
+def test_a_viewer_opened_on_the_time_master_shows_its_time(bare_app, qtbot, irispy_test_files):
+    raster, sji = sit_and_stare(irispy_test_files)
+    viewers = quicklook(bare_app, [raster, sji])
+    [sji_viewer], frames, exposures = viewers["sji"], sji[sji.id["Time"]][:, 0, 0], raster[raster.id["Time"]][:, 0, 0]
+
+    def followed(frame):
+        return viewers["spectrogram"].state.slices[0] == expected_nearest(frames[frame], exposures)
+
+    menu_action(sji_viewer, LEAD).trigger()
+    slide(sji_viewer, 0, 40)
+    qtbot.waitUntil(lambda: followed(40))
+    other = bare_app.new_data_viewer(ImageViewer, data=sji)
+    qtbot.waitUntil(lambda: other.state.slices[0] == 40)
+    # a range averaged over stays in place, and its center leads only while no other viewer shows one frame
+    collapse = AggregateSlice(slice(10, 21), 15, np.mean)
+    sji_viewer.state.slices = (collapse, 0, 0)
+    slide(other, 0, 45)
+    qtbot.waitUntil(lambda: followed(45))
+    assert sji_viewer.state.slices[0] is collapse
+    other.close(warn=False)
+    qtbot.waitUntil(lambda: followed(15))
+    other = bare_app.new_data_viewer(ImageViewer, data=sji)
+    qtbot.waitUntil(lambda: other.state.slices[0] == 15)
+    assert followed(15)
+
+
 def test_a_collapse_on_the_master_and_a_follower(bare_app, qtbot, irispy_test_files):
     [raster] = raster_data([find_irispy_test_file(irispy_test_files, SNS.format("raster_t000_r00000"))], ["Si IV 1403"])
     sji = image_data(find_irispy_test_file(irispy_test_files, SNS.format("SJI_1400_t000")))
@@ -1939,6 +2279,80 @@ def test_the_coordinator_lets_a_region_on_a_removed_raster_go(qtbot, irispy_test
     assert freed() is None
 
 
+@pytest.mark.parametrize("shown", [True, False], ids=["shown", "hidden"])
+def test_a_closed_tab_takes_its_point_and_cuts_along(bare_app, qtbot, irispy_test_files, shown):
+    raster, sji = sit_and_stare(irispy_test_files)
+    collection, mode = bare_app.data_collection, bare_app.session.edit_subset_mode
+    other = quicklook(bare_app, [raster, sji])
+    [kept] = mode.edit_subset
+    viewers = quicklook(bare_app, [raster, sji])
+    [point] = mode.edit_subset
+    menu_action(viewers["map"], "Row at the point").trigger()
+    region = collection.new_subset_group("region", raster.pixel_component_ids[0] > 5)
+    assert [group.label for group in collection.subset_groups] == ["Point", "Point", "Row", "region"]
+    bare_app.tab_widget.setCurrentIndex(0)
+    dragged = bare_app.new_data_viewer(ImageViewer, data=raster)
+    dragged.add_subset(next(subset for subset in point.subsets if subset.data is raster))
+    bare_app.tab_widget.setCurrentIndex(2 if shown else 1)
+    bare_app.close_tab(2, warn=False)
+    assert list(collection.subset_groups) == [kept, region]
+    assert all(getattr(layer.layer, "group", kept) in (kept, region) for layer in dragged.state.layers)
+    # the quicklook left has its point, which a click moves
+    assert mode.edit_subset == [kept]
+    select_point(other["map"], 30, 12)
+    qtbot.waitUntil(lambda: other["spectrogram"].state.slices[0] == 30)
+
+
+def test_a_quicklook_s_tab_closes_once_its_data_are_all_removed(bare_app, qtbot, irispy_test_files):
+    collection = bare_app.data_collection
+    raster, sji = sit_and_stare(irispy_test_files)
+    quicklook(bare_app, [raster, sji])
+    bare_app.close_tab(0, warn=False)  # glue does not close the last tab
+    collection.remove(raster)
+    qtbot.wait(20)
+    assert [viewer.state.title for viewer in bare_app.viewers[0]] == ["SJI 1400"]
+    tree = bare_app._layer_widget.ui.layerTree
+    tree.grab()  # with "Point"
+    collection.remove(sji)
+    qtbot.waitUntil(lambda: bare_app.tab_names != [f"IRIS {raster.meta['OBSID']}"])
+    tree.grab()  # not its row, which raised
+    assert list(map(list, bare_app.viewers)) == [[]]
+    assert list(collection.subset_groups) == []
+    # not one with a viewer the user added
+    raster, sji = sit_and_stare(irispy_test_files)
+    quicklook(bare_app, [raster, sji])
+    table = Data(label="table", x=[1.0, 2.0])
+    collection.append(table)
+    added = bare_app.new_data_viewer(ScatterViewer, data=table)
+    collection.remove(raster)
+    collection.remove(sji)
+    qtbot.wait(50)
+    assert list(map(list, bare_app.viewers)) == [[], [added]]
+
+
+def test_the_exposure_s_subset_goes_with_the_light_curves_it_marks(bare_app, qtbot, irispy_test_files):
+    collection, tree = bare_app.data_collection, bare_app._layer_widget.ui.layerTree
+    raster, sji = sit_and_stare(irispy_test_files)
+    viewers = quicklook(bare_app, [raster, sji])
+    [point] = collection.subset_groups
+    for left in ([raster, sji], []):
+        menu_action(viewers["map"], POINT_CURVES).trigger()
+        qtbot.waitUntil(lambda: len(markers(bare_app)) == 1)
+        tree.grab()
+        for data in [data for data in collection if data not in left]:
+            collection.remove(data)
+        assert markers(bare_app) == []
+        tree.grab()  # not its row, which raises
+        qtbot.wait(20)
+        assert list(collection.subset_groups) == ([point] if left else [])
+
+
+@pytest.mark.parametrize(("ms", "offset"), [(-49, "+0.0 s"), (0, "+0.0 s"), (-51, "-0.1 s"), (3251, "+3.3 s")])
+def test_a_time_offset_that_rounds_to_zero_has_no_minus_sign(ms, offset):
+    assert _sync_text(("match", np.timedelta64(ms, "ms"))) == f"Δt {offset}"
+    assert _sync_text(("no match", np.timedelta64(ms, "ms"))) == f"NO MATCH Δt = {offset}"
+
+
 def test_each_follower_viewer_reads_its_own_frame(bare_app, qtbot, irispy_test_files):
     raster, sji = sit_and_stare(irispy_test_files)
     viewers = quicklook(bare_app, [raster, sji])
@@ -1971,9 +2385,9 @@ def markers(app):
 def marks(app, data, index):
     """Whether ``app``'s one `MARK` selects the exposure of ``data`` at ``index`` along its first axis."""
     view = (index, *[0] * (data.ndim - 1))
-    start = data[data.id["Time"]][view]
-    end = start + np.timedelta64(int(data[data.id["Exposure time"]][view] * 1e9), "ns")
-    return [(group.subset_state.lo, group.subset_state.hi) for group in markers(app)] == [(start, end)]
+    middle = data[data.id["Time"]][view]
+    half = np.timedelta64(int(data[data.id["Exposure time"]][view] * 1e9) // 2, "ns")
+    return [(group.subset_state.lo, group.subset_state.hi) for group in markers(app)] == [(middle - half, middle + half)]
 
 
 def test_the_master_exposure_shows_on_a_datetime_scatter_plot(bare_app, qtbot, irispy_test_files):
@@ -2612,16 +3026,16 @@ def past(raster, sji, end, inner, frame):
     return 2 * end - inner
 
 
-def repointed(path, irispy_test_files, step=0.0, drift=0.0, roll=0.0, days=0):
+def repointed(path, irispy_test_files, step=0.0, drift=0.0, roll=0.0, days=0, west=0.0):
     """
-    The sit-and-stare fixture's raster written to ``path``, stepping ``step`` arcsec west and drifting ``drift`` arcsec
-    north per exposure, with its slit rolled ``roll`` degrees: a scanning raster unless ``step`` is 0; its FUV exposures
-    ``days`` later, as irispy stacks no scans that overlap in time.
+    The sit-and-stare fixture's raster written to ``path``, moved ``west`` arcsec west, stepping ``step`` arcsec west
+    and drifting ``drift`` arcsec north per exposure, with its slit rolled ``roll`` degrees: a scanning raster unless
+    ``step`` is 0; its FUV exposures ``days`` later, as irispy stacks no scans that overlap in time.
     """
     with fits.open(find_irispy_test_file(irispy_test_files, SNS.format("raster_t000_r00000"))) as hdulist:
         aux, header = hdulist[-2], hdulist[0].header  # before the Level 1 file names
         n = np.arange(len(aux.data)) - len(aux.data) // 2
-        aux.data[:, aux.header["XCENIX"]] = header["XCEN"] + step * n
+        aux.data[:, aux.header["XCENIX"]] = header["XCEN"] + west + step * n
         aux.data[:, aux.header["YCENIX"]] = header["YCEN"] + drift * n
         roll = np.radians(roll)
         aux.data[:, aux.header["PC3_2IX"]], aux.data[:, aux.header["PC2_2IX"]] = np.sin(roll), np.cos(roll)
@@ -2720,6 +3134,47 @@ def test_sji_to_raster_on_a_scanning_raster_and_a_stack(tmp_path, irispy_test_fi
     assert describe.sji_to_raster(sji, 0, x, y, stack) == (1, 0, 9)
     x, y = raster_point_on_sji(raster, sji, 0, 9, 0)
     assert describe.sji_to_raster(sji, 0, x, y, raster) == (0, 9)
+
+
+def test_a_click_reaches_a_stacks_later_scan_off_the_first_ones_field(tmp_path, irispy_test_files):
+    # as a long stack's scans, whose field follows the Sun's rotation
+    paths = [
+        repointed(tmp_path / SNS.format(f"raster_t000_r0000{i}"), irispy_test_files, step=0.3, days=i, west=100 * i)
+        for i in range(2)
+    ]
+    [stack] = raster_data(paths, ["Si IV 1403"], stack=True)
+    _, sji = sit_and_stare(irispy_test_files)
+    sji.update_components({sji.id["Time"]: sji[sji.id["Time"]] + np.timedelta64(1, "D")})
+    for step in (0, stack.shape[1] - 1):
+        x, y = raster_point_on_sji(stack, sji, step, 9, 0, 1)
+        assert describe.sji_to_raster(sji, 0, x, y, stack) == (1, step, 9)
+    # a frame nearer the scan before by its middle step, whose field does not reach the click
+    times = stack[stack.id["Time"]].copy()
+    when = sji[sji.id["Time"]][0, 0, 0]
+    times[0], times[1, : step // 2 + 1], times[1, step] = when - np.timedelta64(1, "h"), when + np.timedelta64(1, "D"), when
+    stack.update_components({stack.id["Time"]: times})
+    assert describe.sji_to_raster(sji, 0, x, y, stack) == (1, step, 9)
+
+
+def test_a_click_reaches_a_step_missing_from_the_scan_nearest_mid_raster(tmp_path, irispy_test_files):
+    # as 3620104038's scans 49 and 50 lost exposures, where a click on a slit of scan 48 or 51 found no match
+    paths = [
+        repointed(tmp_path / SNS.format(f"raster_t000_r0000{i}"), irispy_test_files, step=0.3, days=i) for i in range(5)
+    ]
+    for path in paths[1:4]:
+        with fits.open(path, mode="update") as hdulist:
+            aux = hdulist[-2]
+            aux.data[5:, [aux.header["XCENIX"], aux.header["YCENIX"]]] = 0  # as a file has a missing exposure's
+    [stack] = raster_data(paths, ["Si IV 1403"], stack=True)
+    _, sji = sit_and_stare(irispy_test_files)
+    last, times = stack.shape[1] - 1, stack[stack.id["Time"]].copy()
+    for scan in (0, 4):
+        # the frame nearest the middle scan mid-raster and this one at the last step
+        times[:] = sji[sji.id["Time"]][0, 0, 0] + np.timedelta64(1, "D")
+        times[2, : last // 2 + 1] = times[scan, last // 2 + 1 :] = sji[sji.id["Time"]][0, 0, 0]
+        stack.update_components({stack.id["Time"]: times})
+        x, y = raster_point_on_sji(stack, sji, last, 9, 0, scan)
+        assert describe.sji_to_raster(sji, 0, x, y, stack) == (scan, last, 9)
 
 
 @pytest.mark.remote_data
@@ -3384,12 +3839,17 @@ def test_what_moves_on_a_stack(bare_app, qtbot, scans):
     assert event(lambda: slide(viewers["map"], 0, 0)) == {}
     assert shown == [0, scan]
     assert event(lambda: menu_action(viewers["map"], LEAD).trigger()) == {"sji0": (frame(scan, 6), None, None)}
-    # after Clear point the time follows the map's scan slider at the last point's step, and nothing else
+    # after Clear point the raster's panels keep one scan, whose time at the last point's step the others follow
     assert event(lambda: menu_action(viewers["map"], "Clear point").trigger()) == {"point": None}
-    assert event(lambda: slide(viewers["spectrogram"], 0, 0)) == {"spectrogram": (0, 6, None, None)}
+    assert event(lambda: slide(viewers["spectrogram"], 0, 0)) == {
+        "map": (0, None, None, 14),
+        "spectrogram": (0, 6, None, None),
+        "sji0": (frame(0, 6), None, None),
+    }
     assert event(lambda: type_index(viewers["spectrogram"], 1, 0)) == {"spectrogram": (0, 0, None, None)}
     assert event(lambda: slide(viewers["map"], 0, 2)) == {
         "map": (2, None, None, 14),
+        "spectrogram": (2, 0, None, None),
         "sji0": (frame(2, 6), None, None),
     }
     assert leads(6) in readout(viewers["map"])
@@ -3435,40 +3895,39 @@ def test_what_moves_on_a_sit_and_stare(bare_app, qtbot, irispy_test_files):
         return changes(bare_app, qtbot, viewers, action)
 
     def no_match(n, when):
-        """SJI ``n`` keeps its frame, grayed, and reads NO MATCH with the nearest frame's offset from ``when``."""
+        """SJI ``n`` keeps its frame, grayed, and reads NO MATCH with that frame's offset from ``when``."""
         return not check_follower(bare_app, qtbot, when, sjis[n], viewers["sji"][n])
 
     start, _, wavelength = expected_start(raster)
     qtbot.wait(20)
-    # the point opens on an exposure half a cadence from both slit-jaw images: each keeps frame 0
-    assert [viewer.state.slices[0] for viewer in viewers["sji"]] == [0, 0]
+    # the point opens on an exposure with no frame of SJI 1400 near it, which keeps frame 0
+    assert f1400[start] is None
+    assert [viewer.state.slices[0] for viewer in viewers["sji"]] == [0, f2796[start]]
     assert no_match(0, times[start])
-    assert no_match(1, times[start])
-    # a map click (exposure 78, slit 10) moves the spectrogram to its exposure, the λ–time panel to its slit and
+    # a map click (exposure 23, slit 10) moves the spectrogram to its exposure, the λ–time panel to its slit and
     # SJI 1400 to its time; SJI 2796 has no frame near it and keeps its own
-    assert f2796[78] is None
-    assert event(lambda: select_point(viewers["map"], 78, 10)) == {
-        "point": (label, (78, 10, None)),
-        "spectrogram": (78, None, None),
+    assert f2796[23] is None
+    assert event(lambda: select_point(viewers["map"], 23, 10)) == {
+        "point": (label, (23, 10, None)),
+        "spectrogram": (23, None, None),
         "wavelength": (None, 10, None),
-        "sji0": (f1400[78], None, None),
+        "sji0": (f1400[23], None, None),
     }
-    assert no_match(1, times[78])
+    assert no_match(1, times[23])
     # a spectrogram click (wavelength 5, slit 30) keeps the exposure, so the time
     assert event(lambda: select_point(viewers["spectrogram"], 5, 30)) == {
-        "point": (label, (78, 30, None)),
+        "point": (label, (23, 30, None)),
         "wavelength": (None, 30, None),
         "map": (None, None, 5),
     }
-    # a λ–time click (wavelength 9, exposure 35) keeps the slit; now SJI 1400 has no frame near the time
-    assert f1400[35] is None
+    # a λ–time click (wavelength 9, exposure 35) keeps the slit, and both slit-jaw images move to its time
     assert event(lambda: select_point(viewers["wavelength"], 9, 35)) == {
         "point": (label, (35, 30, None)),
         "spectrogram": (35, None, None),
         "map": (None, None, 9),
+        "sji0": (f1400[35], None, None),
         "sji1": (f2796[35], None, None),
     }
-    assert no_match(0, times[35])
     # the exposure slider, moved or typed, moves the point and both slit-jaw images; no wavelength slider moves
     for move, exposure in ((slide, 130), (type_index, 61)):
         assert event(lambda move=move, exposure=exposure: move(viewers["spectrogram"], 0, exposure)) == {
@@ -3613,7 +4072,7 @@ def type_in_dialog(monkeypatch, typed, tick=False, every=1):
             spin.setValue(every)
         for box in boxes:
             box.setChecked(tick)
-        return QtWidgets.QDialog.Accepted
+        return press_ok(dialog)
 
     monkeypatch.setattr(QtWidgets.QDialog, "exec", exec_)
     return opened
@@ -3834,7 +4293,7 @@ def test_a_loop_plays_only_its_frames(bare_app, qtbot, monkeypatch, irispy_test_
         menu_action(sji_viewer, "Loop…").trigger()
         assert opened == [("20 25", 1, False)]
         assert shown[-1] == (
-            f"Could not loop\n'{text}' is not two indices from 0 to 61, the first not after the last, or ±N."
+            f"Could not apply the settings\n'{text}' is not two indices from 0 to 61, the first not after the last, or ±N."
         )
     # the whole range plays as glue does
     type_in_dialog(monkeypatch, "0 61")
@@ -3872,7 +4331,7 @@ def test_a_loop_plays_every_nth_frame_round_or_back_and_forth(bare_app, qtbot, m
     opened = type_in_dialog(monkeypatch, "±-1")
     menu_action(sji_viewer, "Loop…").trigger()
     assert opened == [("0 7", 1, False)]
-    assert shown == ["Could not loop\n'±-1' is not two indices from 0 to 61, the first not after the last, or ±N."]
+    assert shown == ["Could not apply the settings\n'±-1' is not two indices from 0 to 61, the first not after the last, or ±N."]
 
 
 def test_closing_the_master_stops_its_playback(bare_app, qtbot, monkeypatch, irispy_test_files):
@@ -3956,12 +4415,12 @@ def test_frames_and_movies_save_what_save_plot_saves(bare_app, qtbot, monkeypatc
     figure, axes, drawn = sji_viewer.figure, sji_viewer.axes, []
     savefig, lines, texts = figure.savefig, list(axes.lines), list(axes.texts)
 
-    def record(*args):
+    def record(*args, **kwargs):
         [bar], [label] = [line for line in axes.lines if line not in lines], [t for t in axes.texts if t not in texts]
         ends = axes.transData.inverted().transform(bar.get_transform().transform(np.column_stack(bar.get_data())))
         arcsec = sky_length(sji_viewer, *ends.T)[1]
         drawn.append(([text.get_text() for text in figure.texts], label.get_text(), arcsec))
-        savefig(*args)
+        savefig(*args, **kwargs)
 
     monkeypatch.setattr(figure, "savefig", record)
     save("Save frames or movie…", "utc.png", tick=True)
@@ -3974,7 +4433,8 @@ def test_frames_and_movies_save_what_save_plot_saves(bare_app, qtbot, monkeypatc
     # off the sky, as on the spectrogram, a status message says why there is no scale bar
     spectrogram = viewers["spectrogram"]
     button = spectrogram.toolbar.widgetForAction(spectrogram.toolbar.actions["save"])
-    type_in_dialog(monkeypatch, "0 1", True)
+    exposure = spectrogram.state.slices[0]  # at the one shown, as the slit-jaw image leads the time
+    type_in_dialog(monkeypatch, f"{exposure} {exposure}", True)
     next(action for action in button.menu().actions() if action.text() == "Save frames or movie…").trigger()
     qtbot.waitUntil(saved)
     message = "No scale bar: the displayed axes are not a longitude and a latitude"
@@ -4262,6 +4722,29 @@ def test_what_a_region_moves(bare_app, qtbot, scans, irispy_test_files):
             assert bare_app.session.edit_subset_mode.edit_subset == [point]
 
 
+def test_a_click_on_a_slit_jaw_image_does_not_gray_it(bare_app, qtbot, tmp_path, irispy_test_files):
+    # its frame stays, whatever the time of the raster's step there, and says how far it is
+    path = repointed(tmp_path / SNS.format("raster_t000_r00000"), irispy_test_files, step=0.3)
+    [raster] = raster_data([path], ["Si IV 1403"])
+    _, sji = sit_and_stare(irispy_test_files)
+    viewers = quicklook(bare_app, [raster, sji])
+    [sji_viewer] = viewers["sji"]
+    gray, times = sji_viewer.toolbar.tools["solar:frame_time"]._gray, raster[raster.id["Time"]][:, 0, 0]
+    step = next(step for step, when in enumerate(times) if step > 10 and nearest_frame(sji, when) is None)
+    select_point(viewers["map"], step, 25)  # no frame near its time: grayed
+    qtbot.waitUntil(lambda: "NO MATCH" in readout(sji_viewer))
+    assert gray.get_visible()
+    (x, y), (step, slit) = clicked(sji_viewer, raster, 30, 25)
+    select_point(sji_viewer, x, y)
+    qtbot.waitUntil(lambda: viewers["spectrogram"].state.slices[0] == step)
+    frame = sji_viewer.state.slices[0]
+    offset = (sji[sji.id["Time"]][frame, 0, 0] - times[step]) / np.timedelta64(1, "s")
+    assert f"NO MATCH Δt = {offset:+.1f} s" in readout(sji_viewer)
+    assert not gray.get_visible()
+    slide(sji_viewer, 0, sji.shape[0] - 1)  # another frame, not clicked
+    qtbot.waitUntil(gray.get_visible)
+
+
 def test_regions_leave_a_slit_jaw_click_the_point_window_and_the_time_controls(
     bare_app, qtbot, monkeypatch, tmp_path, irispy_test_files
 ):
@@ -4514,6 +4997,32 @@ def test_what_a_slit_jaw_click_moves_on_a_sit_and_stare(bare_app, qtbot, irispy_
     }
 
 
+def test_pixel_pressed_in_another_panel_is_on(bare_app, qtbot, irispy_test_files):
+    # the press activates the panel, which turned Pixel on before the same press's click turned it off
+    bare_app.resize(1800, 1100)  # its button in sight
+    bare_app.show()
+    qtbot.waitUntil(bare_app.isActiveWindow)
+    viewers = quicklook(bare_app, sit_and_stare(irispy_test_files))
+    raster_map, [sji_viewer] = viewers["map"], viewers["sji"]
+
+    def press_pixel(viewer):
+        button = viewer.toolbar.widgetForAction(viewer.toolbar.actions["image:point_selection"])
+        spot = button.mapTo(bare_app, button.rect().center())
+        if bare_app.childAt(spot) is not button and not QFontInfo(bare_app.font()).family():
+            pytest.skip("Qt has no font here, as on Windows' offscreen platform, and the button is out of sight")
+        QTest.mouseMove(bare_app.windowHandle(), spot)
+        QTest.mouseClick(bare_app.windowHandle(), Qt.LeftButton, Qt.NoModifier, spot)
+
+    for viewer in (sji_viewer, raster_map):
+        assert viewer.toolbar.active_tool is None
+        press_pixel(viewer)
+        qtbot.wait(20)
+        assert viewer.parent().mdiArea().activeSubWindow() is viewer.parent()
+        assert getattr(viewer.toolbar.active_tool, "tool_id", None) == "image:point_selection"
+    press_pixel(raster_map)  # the active panel's, off as any tool
+    assert raster_map.toolbar.active_tool is None
+
+
 def test_the_first_click_on_any_panel_moves_the_point(bare_app, qtbot, irispy_test_files):
     # glue-qt turns a viewer's mouse mode off as another window becomes active, and a click with none empties the edit
     # subset: each panel takes the Pixel tool as its window becomes active, so a click there moves the point
@@ -4552,11 +5061,17 @@ def test_the_first_click_on_any_panel_moves_the_point(bare_app, qtbot, irispy_te
     assert viewers["spectrogram"].toolbar.active_tool.tool_id == "mpl:zoom"
     mouse_click(viewers["map"], 50, 20)
     assert moved(viewers["spectrogram"], 10, 7) == (label, (50, 7, None))
-    # a new subset made with Pixel takes the coordination from the point until "Point" is edited again, as picked in
-    # glue's Active Subset, and stays as it was
-    mode.edit_subset = []  # glue's "None/Create New"
+    # with glue's "None/Create New" too, where a click made a new subset that no panel followed
+    mode.edit_subset = []
     mouse_click(viewers["wavelength"], 12, 60)
-    [new] = mode.edit_subset
+    assert (mode.edit_subset, collection.subset_groups) == ([point], (point,))
+    assert [s.start for s in point.subset_state.slices[:2]] == [60, 7]
+    assert moved(viewers["map"], 50, 7) == (label, (50, 7, None))
+    # another subset, picked in glue's Active Subset, takes the coordination from the point until "Point" is edited
+    # again, and stays as it was
+    new = collection.new_subset_group(label="other")
+    assert mode.edit_subset == [new]
+    mouse_click(viewers["wavelength"], 12, 60)
     assert collection.subset_groups == (point, new)
     press(viewers["map"], Qt.Key_F)
     assert point.subset_state.slices[0].start == 50
@@ -4735,6 +5250,19 @@ def test_shift_pointing_moves_the_readout_and_what_the_raster_meets(
     collection.append(plain)
     with pytest.raises(ValueError, match="plain has no IRIS coordinates to shift"):
         shift_pointing_iris(plain, collection)
+
+
+def test_shift_pointing_reads_the_slit_jaw_light_curve_again(bare_app, qtbot, monkeypatch, irispy_test_files):
+    raster, sji = sit_and_stare(irispy_test_files)
+    viewers = quicklook(bare_app, [raster, sji])
+    menu_action(viewers["map"], POINT_CURVES).trigger()
+    [_, curve] = [layer.layer for layer in bare_app.viewers[-1][-1].state.layers if isinstance(layer.layer, Data)]
+    [_, slit, _] = expected_start(raster)
+    before = curve[curve.id["Value"]].copy()
+    shift(monkeypatch, sji, bare_app.data_collection, (2, 1))
+    expected = expected_sji_curve(raster, sji, slit)
+    assert not np.array_equal(expected, before, equal_nan=True)
+    qtbot.waitUntil(lambda: np.testing.assert_array_equal(curve[curve.id["Value"]], expected))
 
 
 def follow(viewer):
@@ -5133,6 +5661,21 @@ def test_the_point_window_reads_the_raster_at_the_point(bare_app, qtbot, scans, 
     assert rows(window) == [unpointed(data, leads(3)), no_match]
 
 
+def test_an_arithmetic_attribute_reads_as_one_number(bare_app, qtbot, scans):
+    # glue's Arithmetic attributes dialog makes such links
+    data = scans[0]
+    viewers = quicklook(bare_app, [data])
+    window, pixel = point_window(bare_app), (3, 30, expected_start(data)[-1])
+    twice = ComponentID("twice", parent=data)
+    data.add_component_link(ParsedComponentLink(twice, ParsedCommand("{x} * 2", {"x": data.main_components[0]})))
+    viewers["map"].state.layers[0].attribute = twice
+    select_point(viewers["map"], *pixel[:2])
+    settle(qtbot, window)
+    value = f"{2 * data[data.main_components[0], pixel]:.6g}"
+    assert rows(window)[0][5] == value
+    assert viewers["map"].toolbar.tools["solar:cursor_readout"].describe(*pixel[:2]).startswith(f"{value} | ")
+
+
 def test_the_point_window_places_the_point_on_each_slit_jaw_image(bare_app, qtbot, monkeypatch, irispy_test_files):
     raster, sji = sit_and_stare(irispy_test_files)
     sjis = [sji, image_data(find_irispy_test_file(irispy_test_files, SNS.format("SJI_2796_t000")))]
@@ -5155,16 +5698,16 @@ def test_the_point_window_places_the_point_on_each_slit_jaw_image(bare_app, qtbo
             found.append(read_at(data, ("frame", "y", "x"), (frame, round(y), round(x)), sync(viewer)))
         return found
 
-    # exposure 78 has a frame of SJI 1400 near it but not of SJI 2796, which keeps frame 0 (NO MATCH)
-    select_point(viewers["map"], 78, 10)
+    # exposure 23 has a frame of SJI 1400 near it but not of SJI 2796, which keeps its own (NO MATCH)
+    select_point(viewers["map"], 23, 10)
     settle(qtbot, window)
     assert [sync(viewer) for viewer in viewers["sji"]][1].startswith("NO MATCH")
-    assert rows(window) == expected(78, 10)
+    assert rows(window) == expected(23, 10)
     # a slit-jaw frame moved by hand, and a wavelength step
     slide(viewers["sji"][1], 0, 5)
     slide(viewers["map"], 2, 7)
     settle(qtbot, window)
-    assert rows(window) == expected(78, 10)
+    assert rows(window) == expected(23, 10)
     # off a slit-jaw image, as the Frame time readout says
 
     def off_the_image(self, viewer, point_on=Coordinator.point_on):
@@ -5175,10 +5718,10 @@ def test_the_point_window_places_the_point_on_each_slit_jaw_image(bare_app, qtbo
     settle(qtbot, window)
     off = [sjis[1].label, "outside SJI FOV", "", "", "", "", sync(viewers["sji"][1])]
     assert "outside SJI FOV" in readout(viewers["sji"][1])
-    assert rows(window)[1:] == [expected(78, 10)[1], off]
+    assert rows(window)[1:] == [expected(23, 10)[1], off]
     monkeypatch.undo()
     # a click on a slit-jaw image moves the point to the raster pixel there
-    (x, y), (exposure, slit) = clicked(viewers["sji"][0], raster, 78, 30)
+    (x, y), (exposure, slit) = clicked(viewers["sji"][0], raster, 23, 30)
     select_point(viewers["sji"][0], x, y)
     settle(qtbot, window)
     assert rows(window) == expected(exposure, slit)
@@ -5265,6 +5808,22 @@ def test_each_quicklook_has_its_own_point_window(bare_app, qtbot, monkeypatch, s
     assert refreshes(lambda: select_point(first["map"], 7, 20)) == [windows[0]]
 
 
+@pytest.mark.parametrize("first", [0, 1], ids=["raster", "slit-jaw"])
+def test_the_point_window_drops_a_removed_dataset_s_row(bare_app, qtbot, irispy_test_files, first):
+    # the raster's removal empties the point, and the slit-jaw image's row with it
+    datasets = sit_and_stare(irispy_test_files)
+    quicklook(bare_app, datasets)
+    window = point_window(bare_app)
+    settle(qtbot, window)
+    assert [row[0] for row in rows(window)] == [data.label for data in datasets]
+    removed, left = datasets[first], datasets[1 - first]
+    bare_app.data_collection.remove(removed)
+    settle(qtbot, window)
+    [row] = rows(window)
+    assert row[0] == left.label
+    assert (row[1] == "") == (first == 0)
+
+
 def test_a_point_window_closed_alone_stops_listening(bare_app, qtbot, scans):
     viewers = quicklook(bare_app, [scans[0]])
     window = point_window(bare_app)
@@ -5340,6 +5899,35 @@ def test_other_windows_open_once_ticked_below_rows_that_keep_the_strip_in_sight(
     [line] = [artist.plot_artist for artist in made["spectrum"].layers if artist.state.visible]
     np.testing.assert_array_equal(line.get_ydata(), cube(c2)[60, 12])
     assert len(bare_app.viewers[-1]) == count + 2  # made once
+
+
+def test_a_removed_dataset_s_rows_turn_gray_and_the_others_still_tick(bare_app, qtbot, irispy_test_files):
+    windows = windows_of(irispy_test_files, "sit-and-stare")
+    path = find_irispy_test_file(irispy_test_files, SNS.format("SJI_1400_t000"))
+    cutouts = [image_data(path), image_data(path)]
+    for cube, channel in zip(cutouts, ("1600", "1700")):  # read as aligned AIA cutouts are
+        cube.meta.update(INSTRUME="AIA_3", TDESC1=channel)
+    viewers = quicklook(bare_app, [*windows, *cutouts], window=THREE)
+    panels = panels_list(bare_app)
+
+    def gray():
+        items = panels.findItems("*", Qt.MatchWildcard | Qt.MatchRecursive)
+        return [item.text(0) for item in items if item.isDisabled()]
+
+    assert gray() == []
+    bare_app.data_collection.remove(windows[0])
+    bare_app.data_collection.remove(cutouts[0])
+    qtbot.waitUntil(lambda: gray() != [])
+    assert gray() == ["C II 1336", "C II 1336 λ–time", "C II 1336 spectrum", "AIA 1600"]
+    before = entries(panels)
+    tick(panels, "C II 1336")
+    qtbot.waitUntil(lambda: entries(panels) == before)
+    assert viewers["windows"] == []
+    tick(panels, "Si IV 1403", "AIA")  # whose box ticks both cutouts'
+    qtbot.waitUntil(lambda: len(viewers["windows"]) == 2)
+    assert viewers["windows"][0]["spectrum"].state.reference_data is windows[1]
+    assert viewers["windows"][1]["sji"].state.reference_data is cutouts[1]
+    assert entries(panels)[-1] == ("AIA", False, [("AIA 1600", False), ("AIA 1700", True)])
 
 
 def test_a_window_ticked_leaves_the_regions_shown_on_the_panels_open(bare_app, qtbot, irispy_test_files):
@@ -6432,8 +7020,8 @@ def test_blink_two_slit_jaw_channels_in_playback(bare_app, qtbot, irispy_test_fi
     zoom, before = (state.x_min, state.x_max, state.y_min, state.y_max), styles()
     times, left = raster[raster.id["Time"]][:, 0, 0], {}
     # a step of the raster's playback, the time master, then a flip each way: SJI 1400 and 2796 at frames 20 and 20,
-    # each nearest the master's time rather than where the blink left it, still 20 and 20 at exposure 93, past half
-    # the cadence of both, then 27 and 26
+    # each nearest the master's time rather than where the blink left it, still 20 and 30 at exposure 93, more than
+    # half its cadence from any of SJI 1400, then 27 and 26
     for exposure in (60, 93, 81):
         slide(viewers["spectrogram"], 0, exposure)
         qtbot.wait(20)
@@ -6448,8 +7036,8 @@ def test_blink_two_slit_jaw_channels_in_playback(bare_app, qtbot, irispy_test_fi
             assert state.slices[0] == left[data]
             assert (state.x_min, state.x_max, state.y_min, state.y_max) == zoom
             crosses.append(tool._marker.get_xydata()[0])
-        # the raster point drawn on each channel within a pixel of the other
-        assert np.hypot(*np.subtract(*crosses)) < 1
+        # the raster point drawn on each channel within a pixel of the other, in frames of one time
+        assert (np.hypot(*np.subtract(*crosses)) < 1) == (exposure != 93)
     # each channel keeps its own stretch and color limits
     assert styles() == before
     # a collapse over the frames stays, and a partner without times, such as a ratio of the channels, keeps its frame

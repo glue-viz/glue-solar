@@ -4,7 +4,11 @@ Toolbar tools for glue's viewers.
 
 import os
 import re
+import shutil
 from functools import partial
+from threading import Lock
+from types import SimpleNamespace
+from uuid import uuid4
 
 import numpy as np
 from echo import add_callback, delay_callback
@@ -15,7 +19,7 @@ from glue.core.component import DaskComponent
 from glue.core.coordinates import Coordinates
 from glue.core.data import BaseCartesianData
 from glue.core.edit_subset_mode import ReplaceMode
-from glue.core.fixed_resolution_buffer import invalidate_cache, translate_pixel
+from glue.core.fixed_resolution_buffer import ARRAY_CACHE, invalidate_cache, translate_pixel
 from glue.core.hub import HubListener
 from glue.core.link_manager import is_convertible_to_single_pixel_cid
 from glue.core.message import (
@@ -42,19 +46,22 @@ from glue.plugins.tools.path_slicer.path_sliced_data_links import (
     link_path_sliced_pair_paths,
     link_path_sliced_to_parent,
 )
+from glue.plugins.tools.python_export import PythonExportTool
 from glue.utils import as_variable_name, unbroadcast
 from glue.viewers.common.tool import CheckableTool, SimpleToolMenu, Tool
 from glue.viewers.image.composite_array import CompositeArray
 from glue.viewers.image.layer_artist import ImageLayerArtist
 from glue.viewers.image.pixel_selection_mode import PixelSelectionTool
 from glue.viewers.image.pixel_selection_subset_state import PixelSubsetState
-from glue.viewers.image.state import AggregateSlice
+from glue.viewers.image.state import AggregateSlice, ImageLayerState
 from glue.viewers.matplotlib.mpl_axes import update_appearance_from_settings
 from glue.viewers.matplotlib.toolbar_mode import PathMode, ToolbarModeBase
 from glue_qt.utils.decorators import messagebox_on_error
+from glue_qt.viewers.histogram import HistogramViewer
 from glue_qt.viewers.image import ImageViewer
+from glue_qt.viewers.profile import ProfileViewer
 from glue_qt.viewers.table import TableViewer
-from matplotlib import animation, rc_context, rcParams
+from matplotlib import animation, cm, rc_context, rcParams
 from matplotlib.axes import Axes
 from matplotlib.backend_bases import MouseButton, ResizeEvent
 from matplotlib.lines import Line2D
@@ -100,6 +107,7 @@ from glue_solar.sources import analysis
 from glue_solar.sources.dkist import DKISTData, _frame_axis, _held_axes, _slit, _SlitPlace, _time_axes
 from glue_solar.sources.iris import _write_ecsv
 from glue_solar.sources.loaders.iris import _HPC, _axes_of
+from glue_solar.sources.loaders.lazy import RawComponent
 
 _WATCHED = ("reference_data", "x_att", "y_att", "slices")
 # glue sets both axis labels whenever it resets the WCSAxes, which also drops their tick settings
@@ -179,29 +187,35 @@ def _hovered(state, x, y):
     )
 
 
-def _world_position(axes, x, y, keep=None, data=None):
+def _world_position(axes, x, y, keep, data, place_ticks):
     """
-    WCSAxes' world readout at ``x, y``, arcsec to 0.01" and Å to 0.001 Å where WCSAxes gives its ticks' precision;
-    ``keep``, a coordinate of ``axes``, leaves the other angles out, and ``data`` adds the Doppler velocity from its
-    rest wavelength (#264).
+    WCSAxes' world readout at ``x, y`` of ``data``, longitude then latitude first on every viewer, where it takes the
+    dataset's order, those in arcsec by name and to 0.01", and a wavelength to 0.001 Å, where it gives its ticks' unit
+    and precision; without the time that `FrameTimeTool` gives in UTC, and with the Doppler velocity from the rest
+    wavelength (#264). ``keep``, a coordinate of ``axes``, leaves the other angles out. ``place_ticks`` is called only
+    for a coordinate that WCSAxes formats, as on a DKIST map with its axes hidden they take half a second a step.
     """
     world = axes.coords[0].transform.transform(np.array([[x, y]]))[0]
-    wavelength = axes.coords["em.wl"] if data is not None and "em.wl" in axes.coords else None  # by physical type
+    wavelength, time = (axes.coords[kind] if kind in axes.coords else None for kind in ("em.wl", "time"))
     texts, velocity = [], ""
-    for coord in axes.coords:
+    for coord in sorted(axes.coords, key=lambda coord: ("longitude", "latitude", "scalar").index(coord.coord_type)):
         if coord.coord_index is None:  # not on these axes
             continue
         if coord.coord_type in ("longitude", "latitude") and keep not in (None, coord):
+            continue
+        if coord is time and _time_component(data) is not None:
             continue
         value = world[coord.coord_index] * coord.coord_unit
         if coord is wavelength and (rest := rest_wavelength(data)) is not None:  # looked up only where it shows
             velocity = f" · {value.to_value(KM_S, u.doppler_optical(rest * u.AA)):z.1f} {KM_S}"
         if coord.get_format_unit() == u.arcsec:
             angle = Angle(value) if coord.coord_wrap is None else Angle(value).wrap_at(coord.coord_wrap)
-            texts.append(_world_text(angle))
-        elif coord.get_format_unit() == u.AA:
+            name = {"longitude": "lon ", "latitude": "lat "}.get(coord.coord_type, "")
+            texts.append(name + _world_text(angle))
+        elif coord is wavelength or coord.get_format_unit() == u.AA:
             texts.append(_world_text(value))
         else:
+            place_ticks()
             texts.append(coord.format_coord(world[coord.coord_index], format="ascii"))
     return " ".join(texts) + " (world)" + velocity
 
@@ -348,7 +362,8 @@ class FrameTimeTool(Tool, HubListener):
     def __init__(self, viewer):
         super().__init__(viewer)
         self.label = QtWidgets.QLabel()
-        self.label.setContentsMargins(0, 0, 12, 0)  # keep clear of the window edge and size grip
+        # clear of the text under the mouse, which it cuts in a narrow panel, and of the window edge and size grip
+        self.label.setContentsMargins(12, 0, 12, 0)
         viewer.statusBar().addPermanentWidget(self.label)
         # grays a follower with no frame near the time master's
         self._gray = viewer.axes.add_patch(
@@ -397,12 +412,7 @@ class FrameTimeTool(Tool, HubListener):
 
     def _readout(self, x, y):
         """The mouse-over readout at ``x, y`` of the displayed axes (see the class)."""
-        axes = self.viewer.axes
-        placed = (axes.coords, axes.viewLim.bounds, axes.bbox.bounds)
-        if placed != self._placed:  # WCSAxes formats as its last ticks, unplaced on hidden axes or after a reset (#90)
-            axes._update_tick_and_label_positions()
-            self._placed = placed
-        text, state = self._format_coord(x, y), self.viewer.state
+        axes, state, text = self.viewer.axes, self.viewer.state, self._format_coord(x, y)
         data = state.reference_data
         if data is None or state.x_att is None or state.y_att is None:
             return text
@@ -411,7 +421,12 @@ class FrameTimeTool(Tool, HubListener):
             keep = None
             if 0 in shown and _sit_and_stare_raster(data):  # the coordinate beside the exposures, as for the ticks
                 keep = axes.coords[_beside_exposures(data, max(shown))]
-            text = _world_position(axes, x, y, keep, data)
+            text = _world_position(axes, x, y, keep, data, self._place_ticks)
+        elif text.endswith(" (pixel)"):  # which WCSAxes gives to 13 decimals
+            text = f"{x:.1f} {y:.1f} (pixel)"
+        elif text:  # an overlay's
+            self._place_ticks()
+            text = self._format_coord(x, y)
         pixel = _hovered(state, x, y)
         if pixel is None:
             return text
@@ -421,6 +436,14 @@ class FrameTimeTool(Tool, HubListener):
         if exposure is not None:
             text += f" · exp {_seconds_text(data[exposure, pixel])}"
         return text
+
+    def _place_ticks(self):
+        """Place the ticks, by which WCSAxes formats, unless done: hidden axes and those glue reset have none (#90)."""
+        axes = self.viewer.axes
+        placed = (axes.coords, axes.viewLim.bounds, axes.bbox.bounds)
+        if placed != self._placed:
+            axes._update_tick_and_label_positions()
+            self._placed = placed
 
     def _label_exposures(self, *_):
         """
@@ -493,8 +516,10 @@ class FrameTimeTool(Tool, HubListener):
         self.enabled = data is not None and _time_component(data) is not None
         status = self.coordinator.time_status(self.viewer)
         unmatched = status is not None and status[0] == "no match"
-        if self._gray.get_visible() != unmatched:
-            self._gray.set_visible(unmatched)
+        # but one the user clicked and looks at, or one being saved, whose series follows nothing
+        veiled = unmatched and not self.coordinator.on_frame_clicked(self.viewer) and self.viewer not in _SAVING
+        if self._gray.get_visible() != veiled:
+            self._gray.set_visible(veiled)
             self.viewer.figure.canvas.draw_idle()
         self.label.setStyleSheet("color: gray" if unmatched else "")
         view = _shown_slice(state)
@@ -502,6 +527,10 @@ class FrameTimeTool(Tool, HubListener):
         if not text:
             self.label.setText("")
             return
+        if isinstance(data, DKISTData):  # its frames of no file, which read as NaN, so draw nothing
+            missing, files = data._missing(view)
+            if missing:
+                text += " · file missing" if files == 1 else f" · {missing} of {files} files missing"
         exposure = data.find_component_id("Exposure time")
         if exposure is not None:
             seconds = unbroadcast(data[exposure, view])  # one per frame, as the time
@@ -529,6 +558,27 @@ def _pointing(meta, frame):
     )
 
 
+def _layer_value(layer, x, y):
+    """
+    The value at ``x, y`` of the displayed axes of ``layer``, an Image viewer's `ImageLayerState`, sampled and collapsed
+    as glue does its image, or NaN: of another dataset than the reference data at the nearest pixel of the image last
+    drawn, as the links of each tile of a DKIST mosaic take 60 ms.
+    """
+    state = layer.viewer_state
+    if layer.layer is state.reference_data:
+        # without the ``uuid``, under which glue would drop the buffer it keeps of the image for this one
+        layer = SimpleNamespace(viewer_state=state, layer=layer.layer, attribute=layer.attribute, uuid=None)
+        return ImageLayerState.get_sliced_data(layer, bounds=[(y, y, 1), (x, x, 1)]).item()
+    if layer.uuid not in ARRAY_CACHE:  # under an opaque layer, so not drawn
+        return np.nan
+    drawn = ARRAY_CACHE[layer.uuid]["hash"][1]
+    bounds = [drawn[state.y_att.axis], drawn[state.x_att.axis]]
+    index = [round((at - low) / (high - low) * (size - 1)) for at, (low, high, size) in zip((y, x), bounds)]
+    if any(not 0 <= i < size for i, (*_, size) in zip(index, bounds)):  # zoomed out since
+        return np.nan
+    return layer.get_sliced_data(bounds=bounds)[tuple(index)]
+
+
 @viewer_tool
 class CursorReadoutTool(Tool):
     """
@@ -544,7 +594,13 @@ class CursorReadoutTool(Tool):
     def __init__(self, viewer):
         super().__init__(viewer)
         self.shown = True
+        self._last = None  # the last readout: its place in the window and its text
         self._motion = viewer.axes.figure.canvas.mpl_connect("motion_notify_event", self._on_move)
+        self._timer = QtCore.QTimer(viewer)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(100)  # once the steps pause, not at each while playing
+        self._timer.timeout.connect(self._read_again)
+        viewer.state.add_callback("slices", self._on_step)
 
     @property
     def checked(self):
@@ -557,22 +613,52 @@ class CursorReadoutTool(Tool):
             self.viewer.set_status("")
 
     def close(self):
+        self._timer.stop()
+        self.viewer.state.remove_callback("slices", self._on_step)
         self.viewer.axes.figure.canvas.mpl_disconnect(self._motion)
         super().close()
 
     def _on_move(self, event):
         if self.shown and event.inaxes is self.viewer.axes:
-            self.viewer.set_status(self.describe(event.xdata, event.ydata))
+            self._show(event.xdata, event.ydata)
+
+    def _on_step(self, *_):
+        self._timer.start()
+
+    def _read_again(self):
+        """Read the frame that a key or a slider shows under the still mouse, unless another message took the line."""
+        if self._last is not None and self.viewer.statusBar().currentMessage() == self._last[1]:
+            self._show(*self.viewer.axes.transData.inverted().transform(self._last[0]))
+
+    def _show(self, x, y):
+        text = self.describe(x, y)
+        self._last = self.viewer.axes.transData.transform((x, y)), text
+        self.viewer.set_status(text)
 
     def describe(self, x, y):
-        """The status text for pixel position ``x, y`` of the displayed axes."""
+        """
+        The status text for pixel position ``x, y`` of the displayed axes, with the value of the topmost layer that has
+        one there, as missing ones are transparent.
+        """
         state = self.viewer.state
         text = self.viewer.axes.format_coord(x, y)
-        data, view = state.reference_data, _hovered(state, x, y)
-        layer = next((ls for ls in state.layers if ls.layer is data and ls.visible), None)
-        if layer is None or view is None:
+        # in glue's draw order, the topmost last
+        images = [a for a in self.viewer.layers if isinstance(a, ImageLayerArtist) and a.enabled]
+        images = [a for a in images if a.state.visible and a.state.alpha]
+        value, attribute = np.nan, None
+        while images and np.isnan(value):
+            image = images.pop()
+            data, attribute, value = image.layer, image.state.attribute, _layer_value(image.state, x, y)
+        if attribute is None or np.isnan(value) and _hovered(state, x, y) is None:
             return text
-        return f"{text} | {layer.attribute.label} = {_value_text(data[layer.attribute, view])}"
+        if data.get_kind(attribute) == "datetime" and not np.isnan(value):
+            # which glue samples as a number of its unit, of ns to 256 ns
+            value = np.int64(value).astype(data[attribute, (0,) * data.ndim].dtype)
+            value = np.datetime_as_string(value + np.timedelta64(500, "us"), "ms")
+        band = any(getattr(s, "function", None) is _band_mean for s in state.slices)
+        # a narrow panel's frame time cuts off the end: the value first, and the attribute, which seldom changes, last
+        name = attribute.label if data is state.reference_data else image.label
+        return f"{_value_text(value)}{' (band)' if band else ''} | {text} | {name}"
 
 
 @viewer_tool
@@ -697,8 +783,9 @@ class BandTool(Tool):
         if ok:
             self.width = int(text)
             state = self.viewer.state
-            axes = self._axes(state.slices)  # the validator makes the band about the slider's index
-            state.slices = tuple(int(getattr(s, "center", s)) if i in axes else s for i, s in enumerate(state.slices))
+            axes = self._axes(state.slices)
+            slices = tuple(int(getattr(s, "center", s)) if i in axes else s for i, s in enumerate(state.slices))
+            state.slices = self._band(slices)  # made here too, as echo compares the value given, not the validator's
 
     def close(self):
         self.viewer.state.remove_callback("slices", self._band)
@@ -2199,28 +2286,62 @@ def _ask_range(viewer, title, slider, *rows):
     form.addRow(f"First and last index (0–{last}), or ±N around {current}:", line)
     for row in rows:
         form.addRow(*row)
-    if not analysis.accepted(dialog, form):
-        return None
-    text = line.text()
-    try:
-        if text.strip().startswith(("±", "+-")):
-            around = int(text.strip().removeprefix("±").removeprefix("+-"))
-            lo, hi = max(current - around, 0), min(current + around, last)
-        else:
-            lo, hi = (int(value) for value in text.replace(",", " ").split())
-    except ValueError:
-        lo = hi = -1
-    if not 0 <= lo <= hi <= last:
-        raise ValueError(f"'{text}' is not two indices from 0 to {last}, the first not after the last, or ±N.")
-    return lo, hi
+
+    def read():
+        text = line.text()
+        try:
+            if text.strip().startswith(("±", "+-")):
+                around = int(text.strip().removeprefix("±").removeprefix("+-"))
+                lo, hi = max(current - around, 0), min(current + around, last)
+            else:
+                lo, hi = (int(value) for value in text.replace(",", " ").split())
+        except ValueError:
+            lo = hi = -1
+        if not 0 <= lo <= hi <= last:
+            raise ValueError(f"'{text}' is not two indices from 0 to {last}, the first not after the last, or ±N.")
+        return lo, hi
+
+    return analysis.accepted(dialog, form, read)
 
 
 # What `SaveSequenceTool` writes, by file name suffix; MP4 only where matplotlib finds ffmpeg
 _SEQUENCE_FILTERS = {".png": "PNG frames (*.png)", ".mp4": "MP4 movie (*.mp4)", ".gif": "GIF movie (*.gif)"}
 _MOVIE_FPS = 10
-_SAVING = set()  # the viewers whose frames `SaveSequenceTool` is drawing: one at a time
+_SAVING = {}  # the viewer whose frames `SaveSequenceTool` is drawing, one at a time: what ends it
+_WRITING = Lock()  # held to write a movie: in turn, so that of two saved under one name the later stays
 # The lengths a scale bar takes, in arcsec
 _SCALE_BARS = (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000)
+
+
+def _write_movie(writer, path, failed):
+    """
+    Write ``writer``'s movie, its frames grabbed, and once whole put it at ``path``, whose file stays until then, its
+    permissions after too; or drop one whose save ``failed``, which a box has said. On any thread.
+    """
+    with _WRITING:
+        try:
+            writer.finish()
+            if not failed:
+                if os.path.exists(path):
+                    shutil.copymode(path, writer.outfile)
+                os.replace(writer.outfile, path)
+        except Exception:
+            if not failed:
+                raise
+        finally:
+            if os.path.exists(writer.outfile):
+                os.remove(writer.outfile)
+
+
+def finish_saving(app):
+    """
+    End a run of `SaveSequenceTool` in ``app``, a glue window that closes, keeping its frames, and return once its movie
+    is written.
+    """
+    for viewer, end in list(_SAVING.items()):
+        if viewer.session.application is app:
+            end()
+    analysis.wait(_write_movie)
 
 
 def _place_scale_bar(viewer, line, label):
@@ -2243,6 +2364,44 @@ def _place_scale_bar(viewer, line, label):
         label.set_text(f'{length}"')
 
 
+class _ScriptTool(PythonExportTool):
+    """
+    glue's 'Save Python script to reproduce plot', out of the save menu where glue-core 1.28.0's script stops with an
+    error: at a colormap matplotlib lacks, as those of IRIS and AIA, a wavelength band (`BandTool`), an axis label of
+    two lines, the limits of a time axis, a subset's profile, as the point's spectrum, or a histogram of IRIS counts left
+    in their file.
+    """
+
+    def __init__(self, viewer):
+        super().__init__(viewer)
+        viewer.toolbar_added.connect(self._watch_menu)
+
+    def _watch_menu(self):
+        toolbar = self.viewer.toolbar
+        menu = toolbar.widgetForAction(toolbar.actions["save"]).menu()
+        # hidden itself, as glue-qt 0.4.2 hides no entry of a menu by its tool's ``enabled`` (`_ToolMenu`)
+        self._entry = next(entry for entry in menu.actions() if entry.text() == self.action_text)
+        menu.aboutToShow.connect(self._offer)
+
+    def _offer(self):
+        viewer, state = self.viewer, self.viewer.state
+        drawn = [layer.state for layer in viewer.layers if layer.enabled and layer.visible]
+        runs = not (
+            "\n" in f"{state.x_axislabel}{state.y_axislabel}"
+            or any(isinstance(at, AggregateSlice) for at in getattr(state, "slices", None) or ())
+            or any(isinstance(end, np.datetime64) for end in (state.x_min, state.y_min))
+            or any(hasattr(layer, "cmap") and not hasattr(cm, layer.cmap.name) for layer in drawn)
+            or isinstance(viewer, ProfileViewer)
+            and any(isinstance(layer.layer, Subset) for layer in drawn)
+            or isinstance(viewer, HistogramViewer)
+            and any(isinstance(layer.layer.data.get_component(state.x_att), RawComponent) for layer in drawn)
+        )
+        self._entry.setVisible(runs)
+
+
+viewer_tool.members[PythonExportTool.tool_id] = _ScriptTool  # glue refuses to register a second tool of one name
+
+
 @viewer_tool
 class SaveSequenceTool(Tool):
     """
@@ -2261,7 +2420,8 @@ class SaveSequenceTool(Tool):
         try:
             self._save()
         finally:
-            _keep_mouse_mode(self.viewer)
+            if self.viewer is not None:  # not closed as its first frame was drawn
+                _keep_mouse_mode(self.viewer)
 
     def _save(self):
         if _SAVING:
@@ -2294,12 +2454,14 @@ class SaveSequenceTool(Tool):
         stem, suffix = os.path.splitext(path)
         if suffix.lower() not in _SEQUENCE_FILTERS:  # none typed: the chosen filter's
             stem, suffix = path, next((s for s, text in _SEQUENCE_FILTERS.items() if text == chosen), ".png")
+            path += suffix
         # shortcut: PillowWriter holds every GIF frame in memory until the end (+0.7 GiB for 400 frames of 788 × 597),
         # where an MP4 streams to ffmpeg; stream the frames to Pillow if long GIFs matter
         movie = {".mp4": animation.FFMpegWriter, ".gif": animation.PillowWriter}.get(suffix.lower())
         indices = range(first, last + 1)
         canvas = figure.canvas
         slices, size, manager = state.slices, figure.get_size_inches(), canvas.manager
+        frame_time = viewer.toolbar.tools[FrameTimeTool.tool_id]
         data = state.reference_data
         # playback, of the slider or of the time master it follows, would move the frame between a move and its save
         sync = coordinator(viewer._data)
@@ -2336,18 +2498,16 @@ class SaveSequenceTool(Tool):
         writer = None
         ended = False
 
-        def end():  # once: after the last frame, Cancel, an error, the viewer's close or a resize
+        def end(failed=False):  # once: after the last frame, Cancel, an error, the viewer's close or a resize
             nonlocal ended
             ended = True
-            _SAVING.discard(viewer)
+            del _SAVING[viewer]
             viewer.window_closed.disconnect(end)  # which holds the writer, a GIF's frames too
             canvas.resize_begin.disconnect(end)
             timer.stop()
             if writer is not None:
-                text = f"Saving {os.path.basename(writer.outfile)}…"
-                analysis.start(
-                    viewer._data, text, "Could not save the frames or movie", writer.finish, add=lambda _: None
-                )
+                text, title = f"Saving {os.path.basename(path)}…", "Could not save the frames or movie"
+                analysis.start(viewer._data, text, title, _write_movie, writer, path, failed)
             progress.deleteLater()
             for widget in held:
                 widget.setEnabled(True)
@@ -2355,6 +2515,8 @@ class SaveSequenceTool(Tool):
                 if artist is not None:
                     artist.remove()
             state.slices = slices
+            if frame_time.viewer is not None:  # not closed
+                frame_time._refresh()  # with it again
             for layer in per_frame:
                 layer.stretch_global = False
             canvas.manager = manager
@@ -2363,6 +2525,7 @@ class SaveSequenceTool(Tool):
 
         @messagebox_on_error("Could not save the frames or movie")
         def tick():
+            nonlocal writer
             try:
                 if progress.wasCanceled():
                     return
@@ -2371,8 +2534,20 @@ class SaveSequenceTool(Tool):
                 QtWidgets.QApplication.processEvents()  # the time sync, its overlays and Cancel, as in playback
                 if ended:  # the viewer closed meanwhile
                     return
+                shown = getattr(state.slices[axis], "center", state.slices[axis])  # of a wavelength band
+                if shown != index:
+                    leader = "Another dataset" if master is None else master.label
+                    raise ValueError(
+                        f"The viewer went back from {index} to {shown}: {leader} leads the time. Choose "
+                        f"'{_TimeMasterEntry.action_text}' in this viewer's Coordinate menu to save its own frames."
+                    )
+                if movie is not None and writer is None:  # with a frame to write, as a movie of none is no movie
+                    started = movie(fps=_MOVIE_FPS)
+                    started.setup(figure, os.path.join(os.path.dirname(path), f"saving_{uuid4().hex}{suffix}"))
+                    writer = started  # finished once set up
                 if stamp is not None:
-                    stamp.set_text(_frame_time(data, _shown_slice(state), 2))
+                    # a raster's first and last on two lines, as one runs off a narrow map
+                    stamp.set_text(_frame_time(data, _shown_slice(state), 2).replace(" – ", " –\n"))
                 if number is not None:
                     number.set_text(f"frame {index}/{top}")
                 if bar is not None:
@@ -2381,18 +2556,24 @@ class SaveSequenceTool(Tool):
                     if isinstance(image, BaseImageArtist):  # glue's image or density map, held 0.5 s after a resize
                         image.on_release()
                 if writer is None:
-                    figure.savefig(f"{stem}_{index:04d}.png")  # as 'Save plot to file' does
+                    # as 'Save plot to file' does, but with a high-resolution screen's own pixels, as a movie
+                    dpi = figure.dpi if rcParams["savefig.dpi"] == "figure" else None  # None: the user's own setting
+                    figure.savefig(f"{stem}_{index:04d}.png", dpi=dpi)
                 else:
                     with rc_context({"savefig.bbox": None}):  # as the writer's saving() keeps it
                         writer.grab_frame()
                 progress.setValue(count)
                 if count < len(indices) and not progress.wasCanceled():
                     timer.start()
+            except Exception:
+                end(failed=True)
+                raise
             finally:
                 if not ended and not timer.isActive():  # the timer dies with the dialog once ended
                     end()
 
-        _SAVING.add(viewer)
+        _SAVING[viewer] = end
+        frame_time._refresh()  # without the NO MATCH veil
         viewer.window_closed.connect(end)
         # and a resize from outside the grayed sub-window (glue's Gather Windows, or the main window's with it
         # maximized), before the canvas takes its size: the frames, a movie's, keep one size and view
@@ -2405,10 +2586,6 @@ class SaveSequenceTool(Tool):
             canvas.manager = None
             for layer in per_frame:
                 layer.stretch_global = True
-            if movie is not None:
-                started = movie(fps=_MOVIE_FPS)
-                started.setup(figure, stem + suffix)
-                writer = started  # finished once set up
         except BaseException:
             end()
             raise

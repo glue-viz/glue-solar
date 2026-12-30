@@ -8,8 +8,10 @@ the repository's ``plan`` branch, names its switch and the upstream change that 
 
 import builtins
 import inspect
+import json
 import os
 import re
+import textwrap
 import warnings
 from contextlib import nullcontext
 from functools import cache, partial, wraps
@@ -60,8 +62,10 @@ from glue_qt.app.application import GlueLogger
 from glue_qt.app.layer_tree_widget import LayerAction, UserAction
 from glue_qt.config import LayerActionRegistry
 from glue_qt.config import layer_action as glue_layer_action
+from glue_qt.core.data_collection_model import DataCollectionModel
 from glue_qt.core.fitters import FitSettingsWidget
 from glue_qt.utils import colors
+from glue_qt.viewers.common.base_widget import BaseQtViewerWidget
 from glue_qt.viewers.common.data_slice_widget import SliceWidget
 from glue_qt.viewers.common.slice_widget import MultiSliceWidgetHelper
 from glue_qt.viewers.common.toolbar import BasicToolbar
@@ -214,30 +218,52 @@ class _Sections:
         return np.asarray(self.data[self.cid, key])
 
 
+# How the ``meta`` keys of each analysis's settings start (`glue_solar.sources.analysis`), which `export_fits` writes
+SETTINGS = ("bursts_", "doppler_", "fit_", "mg_features_", "moments_", "ratio_", "red_blue_")
+
+
 def export_fits(filename, data, components=None, data_header=None, extensions=()):
     """
     glue-core's "FITS (1 component/HDU)" exporter, writing each component a section at a time, as astropy writes dask
     to a file, so that a lazy window is never in memory whole (a subset's mask is): glue-core masks a subset in
-    place, which a dask array refuses; a subset's unsigned components, such as the mask, go unmasked (#96). Also for
-    `glue_solar.sources.iris.export_iris_fits`, with ``data_header`` for the WCS header and ``extensions`` appended.
+    place, which a dask array refuses. A subset's unsigned components, which glue-core leaves whole, are blanked as
+    floats, but for those of 8 bits, such as the mask, and of 64, as a float would round them: its ``SUBSET`` image, 1
+    inside it, says where each holds (#96).
+    Also for `glue_solar.sources.iris.export_iris_fits`, with ``data_header`` for the WCS header and ``extensions``
+    appended.
+
+    Its data's and an analysis's, such as a stack's maps, ``OBSID``, ``STARTOBS`` and settings go in every image's
+    header, the settings as ``HISTORY`` cards, and their ``Time`` in a ``TIME`` image, of a subset's every pixel too.
     """
     mask = None
     if isinstance(data, Subset):
         mask = data.to_mask()
         data = data.data
+    ours = data_header is not None or hasattr(data.coords, "follows")  # `_GlueWCS`: others' meta may start so too
+    settings = [f"{key} = {value}" for key, value in data.meta.items() if ours and str(key).startswith(SETTINGS)]
+    solar = data_header is not None or bool(settings)
     if data_header is None:
         data_header = data.coords.to_header() if isinstance(data.coords, WCS) else fits.Header()
+    if solar:
+        data_header.update({key: str(data.meta[key]) for key in ("OBSID", "STARTOBS") if key in data.meta})
+    for text in settings:  # ASCII, all a FITS header takes, in lines of a card's length, parted between numbers
+        for line in textwrap.wrap(text.encode("ascii", "backslashreplace").decode(), 72, break_on_hyphens=False):
+            data_header.add_history(line)
     hdus = fits.HDUList()
     for cid in data.main_components + data.derived_components:
         if (components is not None and cid not in components) or data.get_kind(cid) != "numerical":
             continue
         sections = _Sections(data, cid)
-        if sections.dtype.kind == "u" and sections.dtype.itemsize > 1:  # astropy writes these from NumPy only
+        unsigned = sections.dtype.kind == "u" and sections.dtype.itemsize > 1
+        whole = unsigned and (mask is None or sections.dtype.itemsize == 8)
+        if whole:  # astropy writes these from NumPy only
             values = np.asarray(data[cid])
         else:
             values = da.from_array(sections, name=False, meta=np.empty((0,) * data.ndim, sections.dtype))
         blank = None
         if mask is not None:
+            if unsigned and not whole:
+                values = values.astype(np.result_type(values.dtype, np.float32))
             if values.dtype.kind == "f":
                 values = da.where(mask, values, values.dtype.type(np.nan))
             elif values.dtype.kind == "i":
@@ -251,6 +277,16 @@ def export_fits(filename, data, components=None, data_header=None, extensions=()
         if blank is not None:
             header["BLANK"] = blank
         hdus.append(fits.ImageHDU(values, name=cid.label, header=header))
+    if mask is not None:
+        hdus.append(fits.ImageHDU(mask.astype(np.uint8), name="SUBSET", header=data_header.copy()))
+    time = data.find_component_id("Time") if solar else None
+    if time is not None and data.get_kind(time) == "datetime" and (components is None or time in components):
+        sections, start = _Sections(data, time), np.nanmin(data[time])
+        times = da.from_array(sections, name=False, meta=np.empty((0,) * data.ndim, sections.dtype))
+        header = data_header.copy()
+        header.remove("MJDREF", ignore_missing=True)  # the coordinates', which would overrule DATEREF
+        header.update(BUNIT="s", TIMESYS="UTC", DATEREF=np.datetime_as_string(start))
+        hdus.append(fits.ImageHDU((times - start) / np.timedelta64(1, "s"), name="TIME", header=header))
     for hdu in extensions:
         hdus.append(hdu)
     with dask.config.set(scheduler="synchronous"):  # glue's reads on this thread, one section in memory at a time
@@ -529,7 +565,7 @@ def _update_data(self):
     """
     viewer, point = self._viewer_state, self.state.layer.subset_state
     try:
-        if not isinstance(point, PixelSubsetState):
+        if not isinstance(point, PixelSubsetState) or viewer.reference_data is None:  # as the last dataset goes
             raise IncompatibleAttribute()
         x, y = point.get_xy(viewer.reference_data, viewer.x_att.axis, viewer.y_att.axis)
     except IncompatibleAttribute:
@@ -948,6 +984,9 @@ def wcs_link_init(self, data1=None, data2=None, cids1=None, cids2=None):
             return _original_wcs_link_init(self, data1, data2, cids1, cids2)
         except AttributeError:  # an astropy WCS attribute
             pass
+        # glue keeps one list of axes for both datasets where they have no celestial axes, as an SST cube and a map
+        except (IndexError, ValueError) as error:
+            raise IncompatibleWCS(f"Can't create WCS link between {data1.label} and {data2.label}") from error
     types = set(data1.coords.world_axis_physical_types) & set(data2.coords.world_axis_physical_types) - {None}
     while types:
         axes = [_wcs_link_axes(data.coords, types) for data in pair]
@@ -982,12 +1021,10 @@ def wcs_link_init(self, data1=None, data2=None, cids1=None, cids2=None):
         for pixel in ([n // 2 for n in sizes], [0] * len(sizes), [n - 1 for n in sizes]):
             try:
                 found = np.atleast_1d(there(*pixel))
-                if not np.isfinite(found).all():
-                    continue
-                back(*found)
+                if np.isfinite(found).all() and np.isfinite(back(*found)).all():
+                    return True
             except Exception:  # noqa: BLE001 - glue's test: any failure
                 continue
-            return True
         return False
 
     strict = STRICT_INVERSE.set(True)
@@ -1156,14 +1193,35 @@ def close_event(self, event):
     stepping the closed viewer, whose options stay in the options panel (#115).
     """
     _original_close_event(self, event)
-    if not event.isAccepted():
-        return  # canceled at glue-qt's confirmation: the viewer stays, playing
     for slider in self.options_widget().findChildren(SliceWidget):
         if slider._play_timer.isActive():
             slider._adjust_play("stop")  # glue-qt's Stop button
 
 
 ImageViewer.closeEvent = close_event
+
+
+_original_viewer_event = BaseQtViewerWidget.event
+
+
+def viewer_event(self, event):
+    """
+    Qt's ``event`` of a viewer, asking "Do you want to close this window?" before its ``closeEvent``: glue-qt asks
+    within, and after Cancel goes on to take the layers from a viewer that stays, and to close a table.
+    """
+    if event.type() != QtCore.QEvent.Close or not self._warn_close:
+        return _original_viewer_event(self, event)
+    # its last dataset, removed while the question is open, closes it whatever the answer
+    if not self._confirm_close() and self._warn_close:
+        event.ignore()
+        return True
+    self._warn_close = False  # asked
+    handled = _original_viewer_event(self, event)
+    self._warn_close = not event.isAccepted()  # by a viewer that stays open after all
+    return handled
+
+
+BaseQtViewerWidget.event = viewer_event  # each kind of viewer has its own copy of glue-qt's ``closeEvent``
 
 
 _original_application_gluestate = GlueApplication.__gluestate__
@@ -1182,6 +1240,27 @@ def application_gluestate(self, context):
 
 
 GlueApplication.__gluestate__ = application_gluestate
+
+
+_original_reset_session = GlueApplication._reset_session
+_original_is_empty = GlueApplication.is_empty
+
+
+def reset_session(self, *args, warn=True, **kwargs):
+    """glue-qt's ``GlueApplication._reset_session``, asking first: its File → Reset Session does not."""
+    return _original_reset_session(self, *args, warn=warn, **kwargs)
+
+
+GlueApplication._reset_session = reset_session
+
+
+@property
+def is_empty(self):
+    """glue-qt's ``GlueApplication.is_empty``, but not with regions left without data: glue-qt closed them unasked."""
+    return _original_is_empty.fget(self) and not self.data_collection.subset_groups
+
+
+GlueApplication.is_empty = is_empty
 
 
 _original_load_log_gluestate = LoadLog.__gluestate__
@@ -1207,6 +1286,34 @@ def load_log_gluestate(self, context):
 
 
 LoadLog.__gluestate__ = load_log_gluestate
+
+
+_original_restore_session = GlueApplication.restore_session
+
+
+def restore_session(path, show=True):
+    """
+    glue-qt's ``GlueApplication.restore_session``, saying of a data file that is missing where the session expects it:
+    the error of its reader, which glue shows, names it by its path relative to the session's folder, or not at all
+    (report candidate).
+    """
+    try:
+        return _original_restore_session(path, show=show)
+    except Exception as error:
+        with open(path) as session:
+            records = [record for record in json.load(session).values() if isinstance(record, dict)]
+        files = [getattr(error, "filename", None) or ""]  # a stack's later file, which has no record of its own
+        files += [record["path"] for record in records if record.get("_type", "").endswith(".LoadLog")]
+        folder = os.path.dirname(os.path.abspath(path))
+        files = [os.path.normpath(os.path.join(folder, file)) for file in files]
+        missing = [file for file in files if not os.path.exists(file)]
+        if not missing:
+            raise
+        message = f"{missing[0]} is missing. Put the file back there, and the session opens."
+        raise FileNotFoundError(message) from error
+
+
+GlueApplication.restore_session = staticmethod(restore_session)
 
 
 _original_logger_write = GlueLogger.write
@@ -1490,8 +1597,8 @@ if _needs_applies_workaround:
 
 
 def _application(data_collection):
-    """The glue window of ``data_collection``, or None."""
-    windows = QtWidgets.QApplication.topLevelWidgets()
+    """The glue window of ``data_collection``, or None, as once it closed, which glue-qt marks by its ``app``."""
+    windows = [w for w in QtWidgets.QApplication.topLevelWidgets() if getattr(w, "app", None) is not None]
     return next((window for window in windows if getattr(window, "data_collection", None) is data_collection), None)
 
 
@@ -1540,3 +1647,33 @@ def layer_action(label, check, **kwargs):
         return glue_layer_action(label, applies=applies, **kwargs)(run)
 
     return adder
+
+
+_original_on_add_data = DataCollectionModel._on_add_data
+_original_on_add_subset = DataCollectionModel._on_add_subset
+
+
+def on_add_data(self, message):
+    """
+    glue-qt's ``DataCollectionModel._on_add_data``, leaving the data list's selection, and so the edit subset, as it is
+    where there are subset groups: glue-qt empties both as it makes the list anew, then selects the last group, so the
+    click or region after a dataset was added, an analysis's result too, replaced that group's.
+    """
+    if self.data_collection.subset_groups:
+        self.layoutChanged.emit()  # the rows there stay where they are
+    else:
+        _original_on_add_data(self, message)
+
+
+def on_add_subset(self, message):
+    """
+    glue-qt's ``DataCollectionModel._on_add_subset`` for a new group, not for one that takes in a new dataset, nor for a
+    subset without a group, which the data list does not show: glue-qt selected the last group for it.
+    """
+    group = getattr(message.subset, "group", None)
+    if group is not None and message.subset in group.subsets:  # which glue-core fills before it tells of a new group
+        _original_on_add_subset(self, message)
+
+
+DataCollectionModel._on_add_data = on_add_data
+DataCollectionModel._on_add_subset = on_add_subset

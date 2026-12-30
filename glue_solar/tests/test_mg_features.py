@@ -52,7 +52,7 @@ def assert_irispys(maps, raster, velocities=(-40, 40), lines=KH, cube=None):
         cube = dn_per_second_cube(raster, DN_UNIT["NUV"])
     direct = calculate_mg_features(cube, velocity_range=velocities * u.km / u.s, lines=lines)
     names = [key.replace("_saturated", " saturated") for key in direct]
-    assert [cid.label for cid in maps.main_components] == names
+    assert [cid.label for cid in maps.main_components] == [*names, "Time"]
     for name, cube in zip(names, direct.values()):
         np.testing.assert_array_equal(maps[name], cube.data)
         assert maps.get_component(name).units == str(cube.unit)
@@ -224,15 +224,13 @@ def test_the_lines_ticked_at_first_are_those_covered_and_the_typed_values(app, q
     maps = run(app, qtbot, k)
     assert maps.meta["mg_features_velocities"] == (-30, 35)
     assert_irispys(maps, k, (-30, 35), ("k",))
-    # nothing more is added
+    # Cancel adds nothing
     tree = app._layer_widget
     tree.ui.layerTree.set_selected_layers([k])  # glue selects the dataset added
-    action = tree._actions[ACTION]
-    for ticks, accept in (((False, False), True), ((True, False), False)):
-        answer(monkeypatch, ticks=ticks, accept=accept)
-        action.trigger()
-        assert not iris._RUNNING  # and no thread started
-        assert len(collection) == 5
+    answer(monkeypatch, accept=False)
+    tree._actions[ACTION].trigger()
+    assert not iris._RUNNING  # no thread started
+    assert len(collection) == 5
 
 
 def test_refusals_and_errors_show_why(app, qtbot, monkeypatch, irispy_test_files):
@@ -253,20 +251,22 @@ def test_refusals_and_errors_show_why(app, qtbot, monkeypatch, irispy_test_files
         refused(action)
     assert opened == []  # refused before asking
     tree.ui.layerTree.set_selected_layers([k])
-    for velocities in ((40, -40), (-40, 60)):
-        answer(monkeypatch, velocities)
+    for typed in (((40, -40),), ((-40, 60),), ((), (False, False))):
+        answer(monkeypatch, *typed)
         action.trigger()
     # and an error of irispy's, on the thread
     answer(monkeypatch, (0, 1))
     action.trigger()
-    qtbot.waitUntil(lambda: len(shown) == 6 and not iris._RUNNING)
-    assert all(text.startswith("Could not compute Mg II features\n") for text in shown)
+    qtbot.waitUntil(lambda: len(shown) == 7 and not iris._RUNNING)
+    maps, settings = "Could not compute Mg II features", "Could not apply the settings"
+    assert [text.split("\n", 1)[0] for text in shown] == [maps] * 3 + [settings] * 3 + [maps]
     assert [text.split("\n", 1)[1] for text in shown] == [
         f"{si_iv.label} (1398.63 to 1405.75 Å) does not cover Mg II k or h from -40.0 to 40.0 km / s.",
         f"{sji.label} is not an IRIS raster window.",
         "plain is not an IRIS raster window.",
         "The velocities, from 40.0 to -40.0 km / s, do not increase.",
         f"{k.label} (2795.94 to 2796.78 Å) does not cover Mg II k from -40.0 to 60.0 km / s.",
+        "Tick Mg II k, h or both.",
         "Too few wavelength points of Mg II k between 0.0 and 1.0 km/s",  # irispy's text
     ]
     assert app.statusBar().currentMessage() == ""

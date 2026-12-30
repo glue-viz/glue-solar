@@ -94,7 +94,8 @@ An analysis is a data action that computes a new dataset in the background and a
 ``glue_solar/sources/analysis.py`` has what the analyses share:
 
 - ``check(data)`` raises why ``data`` is not an IRIS raster window or a stack of its scans.
-- ``dataset(data, label)`` makes the new dataset, on the raster's scans, steps and slit pixels.
+- ``dataset(data, label)`` makes the new dataset, on the raster's scans, steps and slit pixels, and
+  ``with_times(maps, data)`` adds the ``Time`` of each step once the maps are in it.
 - ``start(data_collection, text, title, function, *args)`` computes ``function(*args)`` on a worker
   thread while glue's status bar says ``text``, then adds the result, its helioprojective coordinates
   linked with the other IRIS data's. An error shows in a box, under ``title``. With ``view=True`` the
@@ -119,7 +120,7 @@ This one maps the largest value of each spectrum::
         values = np.fmax.reduce(data[cid], axis=-1)  # NaN where every sample is missing
         maps = analysis.dataset(data, f"{data.label} peak")
         maps.add_component(Component(values, units=data.get_component(cid).units), "peak")
-        return maps
+        return analysis.with_times(maps, data)
 
 
     @layer_action(

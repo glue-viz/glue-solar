@@ -1,3 +1,4 @@
+import itertools
 import shutil
 import sys
 import threading
@@ -9,6 +10,7 @@ from glue.core import Data, DataCollection, component_link, coordinate_helpers
 from glue.core.autolinking import find_possible_links
 from glue.core.component_id import PixelComponentID
 from glue.core.component_link import CoordinateComponentLink
+from glue.core.data_factories import load_data
 from glue.core.exceptions import IncompatibleAttribute
 from glue.core.hub import Hub
 from glue.core.link_helpers import LinkSame, LinkSameWithUnits
@@ -31,6 +33,7 @@ import astropy.units as u
 import astropy.wcs
 from astropy.coordinates import SkyCoord
 from astropy.io import fits
+from astropy.utils.exceptions import AstropyUserWarning
 from astropy.wcs import WCS
 from astropy.wcs.wcsapi import HighLevelWCSWrapper
 
@@ -42,7 +45,7 @@ from glue_solar.regrid import north_up, rebin, regrid_on_time
 from glue_solar.sources.bursts import si_iv_bursts, sji_bursts
 from glue_solar.sources.calibration import radiometric_calibration, remove_dust
 from glue_solar.sources.doppler import doppler_image
-from glue_solar.sources.iris import browse_iris, link_iris, shift_pointing_iris
+from glue_solar.sources.iris import browse_iris, link_iris, read_iris_mosaic, shift_pointing_iris
 from glue_solar.sources.loaders.iris import (
     _RUNNING,
     WCS_LOCK,
@@ -432,22 +435,160 @@ def test_copies_of_data_linked_on_request_are_linked_as_it_is(app, qtbot, monkey
         tree.ui.layerTree.set_selected_layers([data])
         tree._actions["IRIS: regrid on time"].trigger()
     copies = collection[4:]
-    assert [data.label.removeprefix(sot.label) for data in copies] == [" rebinned 1x2x2", " regridded"] * 2
+    ends = [" rebinned 1x2x2", " regridded", " rebinned 1x2x2_01", " regridded_01"]  # sot and other share their label
+    assert [data.label.removeprefix(sot.label) for data in copies] == ends
     assert linked_data(collection) == {*sns, sot, *copies[:2]}
 
 
-def _sunpy_map(lon, lat, scale, shape, label, rotation=0, obstime="2021-09-05T00:30"):
+def _sunpy_map(lon, lat, scale, shape, label, rotation=0, obstime="2021-09-05T00:30", observer="earth"):
     """A map of ``shape`` pixels of ``scale``″ around (``lon``, ``lat``)″ seen from Earth, as glue-solar loads one."""
     import sunpy.map
     from sunpy.coordinates import frames
 
     from glue_solar.sources.maps import _parse_sunpy_map
 
-    center = SkyCoord(lon * u.arcsec, lat * u.arcsec, obstime=obstime, observer="earth", frame=frames.Helioprojective)
+    center = SkyCoord(lon * u.arcsec, lat * u.arcsec, obstime=obstime, observer=observer, frame=frames.Helioprojective)
     header = sunpy.map.make_fitswcs_header(
         shape, center, scale=[scale, scale] * u.arcsec / u.pix, rotation_angle=rotation * u.deg
     )
     return _parse_sunpy_map(sunpy.map.Map(np.zeros(shape), header), label)
+
+
+def _place(lon, share, time="2021-09-05T00:30"):
+    """An observer at ``time``, ``lon`` degrees west of the Earth, at ``share`` of its distance from the Sun."""
+    from sunpy.coordinates import HeliographicStonyhurst, get_earth
+
+    earth = get_earth(time)
+    return HeliographicStonyhurst(lon * u.deg, earth.lat, share * earth.radius, obstime=time)
+
+
+@pytest.mark.parametrize("order", list(itertools.permutations(range(3))))
+def test_maps_seen_from_one_place_are_linked_whichever_is_opened_first(order):
+    # beside STEREO's, opened first, AIA's and HMI's were linked to nothing
+    maps = [
+        _sunpy_map(0, 0, 12, (20, 20), label, observer=observer)
+        for label, observer in (("aia", "earth"), ("hmi", "earth"), ("euvi", _place(-40, 0.96)))
+    ]
+    dc = DataCollection([maps[i] for i in order])
+    link_iris(None, dc)
+    assert linked_data(dc) == set(maps[:2])
+
+
+def test_maps_seen_from_elsewhere_are_linked_to_each_other_beside_iris_data(qtbot, sns):
+    # in a restored session too, and again once the one they were linked through is removed
+    euvi = [_sunpy_map(0, 0, 12, (20, 20), f"euvi {i}", observer=_place(-40, 0.96)) for i in range(3)]
+    collection = DataCollection([euvi[0], *sns, *euvi[1:]])
+    link_iris(None, collection)
+    restored = next(twice(collection))
+    first, sji, raster, *others = restored
+
+    def linked():
+        return {frozenset((link.data1, link.data2)) for link in restored.external_links}
+
+    assert linked() == {frozenset((sji, raster)), *(frozenset((first, data)) for data in others)}
+    assert {type(data.coords) for data in (first, *others)} == {_LockedWCS}
+    restored.remove(first)
+    qtbot.waitUntil(lambda: linked() == {frozenset((sji, raster)), frozenset(others)})
+
+
+def test_a_map_seen_from_elsewhere_is_left_out_and_the_menu_entry_says_what_it_linked(app, sns):
+    # a point on one was drawn on the other at the same arcsec, another place on the Sun
+    def labels(*among):
+        return ", ".join(data.label for data in among)
+
+    status, dc = app.statusBar(), app.data_collection
+    link_iris(app.session, dc)
+    assert status.currentMessage() == "Nothing to link: fewer than two datasets have helioprojective coordinates."
+    aia = _sunpy_map(0, 0, 4, (200, 200), "aia")
+    euvi = _sunpy_map(0, 0, 4, (200, 200), "euvi", observer=_place(-40, 0.96))
+    dc.extend([aia, euvi])
+    link_iris(app.session, dc)
+    assert not dc.external_links
+    alone = "Not linked, as no other is seen from the same place"
+    route = "Link Data → Create advanced link → Astronomy → WCS link"
+    route = f"To link two seen from different places, use {route}."
+    assert status.currentMessage() == f"{alone}: {labels(aia, euvi)}. {route}"
+    dc.add_link(LinkSame(aia.main_components[0], euvi.main_components[0]))  # their values, which gives no place
+    link_iris(app.session, dc)
+    assert status.currentMessage() == f"{alone}: {labels(aia, euvi)}. {route}"
+    dc.remove_link(dc.external_links[-1])
+    # as Solar Orbiter's on the Sun-Earth line; from L1, or the Earth on another day, they are linked
+    eui = _sunpy_map(0, 0, 12, (200, 200), "eui", observer=_place(0, 0.5))
+    eit = _sunpy_map(0, 0, 12, (200, 200), "eit", observer=_place(0, 0.99))
+    later = "2022-03-05T00:30"
+    hmi = _sunpy_map(0, 0, 12, (200, 200), "hmi", obstime=later, observer=_place(0, 1, later))
+    dc.extend([eui, eit, hmi, Data(label="image", x=np.zeros((3, 4))), Data(label="table", x=np.zeros(3))])
+    link_iris(app.session, dc)
+    assert linked_data(dc) == {aia, eit, hmi}
+    bare = "Left out, without helioprojective coordinates: image."
+    assert status.currentMessage() == (
+        f"{alone}: {labels(euvi, eui)}. {route} Linked 3 datasets: {labels(aia, eit, hmi)}. {bare}"
+    )
+    # one linked by the WCS link it names, whose links are of pixels, is linked
+    dc.add_link(WCSLink(aia, euvi))
+    link_iris(app.session, dc)
+    assert status.currentMessage() == (
+        f"{alone}: {labels(eui)}. {route} Linked 4 datasets: {labels(aia, euvi, eit, hmi)}. {bare}"
+    )
+    dc.remove_link(dc.external_links[-1])
+    # with IRIS data, those linked to it, and a cube whose header names no observer, as seen from the Earth
+    header = {"CTYPE1": "HPLN-TAN", "CTYPE2": "HPLT-TAN", "CTYPE3": "WAVE", "CUNIT3": "nm"}
+    cube = Data(label="cube", x=np.zeros((2, 3, 4)), coords=WCS(header))
+    dc.extend([*sns, cube])
+    link_iris(app.session, dc)
+    assert linked_data(dc) == {aia, eit, hmi, cube, *sns}
+
+
+def test_a_full_disk_iris_mosaic_opens_as_one_dataset_that_a_map_is_drawn_over(app, tmp_path):
+    # glue's FITS reader gave a dataset per HDU, on axes 'Solar X' and 'Solar Y', which nothing links to a map's
+    raw = np.random.default_rng(0).integers(-31968, -31000, (5, 60, 10), dtype=np.int16)
+    mosaic = fits.PrimaryHDU(raw)
+    mosaic.header.update(BSCALE=0.25, BZERO=7992, DATE_OBS="2015-02-22T20:47:42.140", LAMREF=2796.352, OBSID="3801604195")
+    axes = (("Solar X", "arcsec", 200, 5, 20), ("Solar Y", "arcsec", 30, 30, -10), ("Wavelength", "Angstrom", 0.035, 3, 2796.352))
+    for i, (name, unit, step, pixel, value) in enumerate(axes, 1):
+        for key, card in zip(("CTYPE", "CUNIT", "CDELT", "CRPIX", "CRVAL"), (name, unit, step, pixel, value)):
+            mosaic.header[f"{key}{i}"] = card
+    others = [fits.ImageHDU(values) for values in (np.ones(5), np.zeros((60, 10)), np.zeros((60, 10), np.int16))]
+    path = tmp_path / "IRISMosaic_20150222_MgIIk.fits"
+    fits.HDUList([mosaic, *others]).writeto(path)
+    data = load_data(str(path))
+    assert (data.label, data.shape) == ("IRISMosaic_20150222_MgIIk", (5, 60, 10))
+    np.testing.assert_array_equal(data["Intensity"], raw * 0.25 + 7992)
+    wave, lat, lon = data.world_component_ids
+    assert [data.get_component(cid).units for cid in (wave, lat, lon)] == ["Angstrom", "arcsec", "arcsec"]
+    # the header's, where the second HDU is a reference profile
+    np.testing.assert_allclose(data[wave][:, 0, 0], 2796.352 + 0.035 * np.arange(-2, 3))
+    np.testing.assert_allclose(data[lon][0, 29], 20 + 200 * np.arange(-4, 6), atol=0.05)
+    aia = _sunpy_map(0, 0, 12, (200, 200), "aia", obstime="2015-02-22T20:47")
+    aia.update_components({aia.main_components[0]: np.broadcast_to(np.arange(200.0), (200, 200))})
+    app.data_collection.extend([data, aia])
+    link_iris(app.session, app.data_collection)
+    viewer = app.new_data_viewer(ImageViewer, data=data)
+    viewer.add_data(aia)
+    assert [layer.enabled for layer in viewer.layers] == [True, True]
+    drawn = aia.compute_fixed_resolution_buffer(
+        [2, 29, (0, 9, 10)], target_data=data, target_cid=aia.main_components[0]
+    )
+    np.testing.assert_allclose(drawn, np.round((20 + 200 * np.arange(-4, 6)) / 12 + 99.5), atol=1)
+    # and a session reads it from its file
+    for restored in twice(DataCollection([load_data(str(path))])):
+        np.testing.assert_array_equal(restored[0]["Intensity"], data["Intensity"])
+        np.testing.assert_allclose(restored[0][restored[0].world_component_ids[2]], data[lon])
+    # another file, chosen by hand, and one cut short, say so
+    fits.PrimaryHDU(np.zeros((4, 5))).writeto(tmp_path / "image.fits")
+    with pytest.raises(ValueError, match="image.fits is not an IRIS full-disk mosaic"):
+        read_iris_mosaic(tmp_path / "image.fits")
+    floats = tmp_path / "IRISMosaic_floats.fits"
+    for key in ("BSCALE", "BZERO"):
+        del mosaic.header[key]
+    fits.PrimaryHDU(raw.astype(np.float32), mosaic.header).writeto(floats)
+    (tmp_path / "cut").mkdir()  # not the file loaded, as Windows refuses to write to one in use
+    for whole in (path, floats):  # in the file, and read whole
+        cut = tmp_path / "cut" / whole.name
+        cut.write_bytes(whole.read_bytes()[:5000])
+        truncated = pytest.warns(AstropyUserWarning, match="File may have been truncated")
+        with truncated, pytest.raises(EOFError, match=f"{cut.name} is cut short: download it again"):
+            read_iris_mosaic(cut)
 
 
 @pytest.mark.parametrize("frame", [0, -1])
@@ -651,6 +792,20 @@ def test_a_sunpy_map_over_quicklook_panels_leaves_one_crosshair(app, sns):
             if artist.layer.label == "Point" and artist._line_x.get_visible()
         }
     assert list(crosshairs.values()) == [{(30, 15)}, set()]
+
+
+def test_the_last_dataset_goes_from_a_viewer_whose_point_was_hidden(app):
+    # glue draws the point's layer, shown again, once more as its data go, when the viewer has no reference data left
+    data = Data(x=np.zeros((4, 5)), label="image")
+    app.data_collection.append(data)
+    viewer = app.new_data_viewer(ImageViewer, data=data)
+    select_point(viewer, 3, 2)
+    [point] = [artist for artist in viewer.layers if artist.layer is not data]
+    for visible in (False, True):
+        point.state.visible = visible
+        viewer.figure.canvas.draw()
+    app.data_collection.remove(data)
+    assert not viewer.layers
 
 
 def test_data_outside_the_iris_observations_link_only_on_request(app, sns):

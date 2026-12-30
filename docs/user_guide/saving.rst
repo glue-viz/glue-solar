@@ -14,16 +14,17 @@ dialog starts with (see glue's `guide
 <http://docs.glueviz.org/en/stable/getting_started/index.html#saving-your-work>`__). It refers to the
 IRIS, SST and DKIST files rather than holding their values, and opens wherever the files keep their
 place relative to it. A DKIST dataset's coordinates, too, are read again from its ASDF file, which
-must still be where the session found it. Datasets made from them, such as line maps, are saved
-with their values: export a copy of each (see `Exporting derived data`_).
+must still be where the session found it. Where a file is missing, glue opens nothing and the message
+says where to put it back. Datasets made from them, such as line maps, are saved with their values:
+export a copy of each (see `Exporting derived data`_).
 
 A session keeps the datasets' coordinates, pointing shifts, colormaps, metadata and links, and the
 viewers' slices, colormaps and Profile axes. Each quicklook opens again with its point, the dataset
-leading the time, panel settings, the datasets dragged onto its panels and panels turned off. A
-quicklook's raster overlays, panels moved by hand, a blink and the viewers' mouse modes are not
-saved. Each Image viewer opens zoomed to fit its reference dataset, such as a VBI mosaic's center
-tile. A light curve, row or column at the point opens where it was, but does not follow the point.
-For sessions that fail to save or open, see :ref:`Known issues
+leading the time, panel settings, the datasets dragged onto its panels, without the layers removed
+from them, and panels turned off. A quicklook's raster overlays, panels moved by hand, a blink and
+the viewers' mouse modes are not saved. Each Image viewer opens zoomed to fit its reference dataset,
+such as a VBI mosaic's center tile. A light curve, row or column at the point opens where it was, but
+does not follow the point. For sessions that fail to save or open, see :ref:`Known issues
 <glue_solar_users_guide_known_issues>`.
 
 Restoring the last session
@@ -33,8 +34,16 @@ As glue quits with data loaded, glue-solar keeps the session, with absolute path
 ``~/.glue/glue-solar-last-session.glu``. "Restore last session" in the "Plugins" menu opens it
 as File → Open Session does.
 
-A session over 1 MB, such as one holding line maps, or one glue cannot save, is not kept. A message
-says why as glue quits, and the session kept before stays.
+A session is not kept, and the one kept before stays, where:
+
+- it is large: its datasets hold over 1 MB of values not in files, such as line maps, or it takes over
+  10 MB in all. Export it with File → Export Session.
+- "Per-frame limits" is on in an Image viewer outside a quicklook, as glue cannot open such a session:
+  turn it off first.
+- glue cannot save it, which an error says.
+
+In the first two cases a message says so as glue quits, and its "Cancel" keeps glue open. A large
+session exported or opened, and not changed since, brings no message.
 
 .. _glue_solar_users_guide_iris_save_frames:
 
@@ -50,12 +59,16 @@ Frames and movies
 
 PNG files take the index after the name: ``sji.png`` gives ``sji_0000.png``, ``sji_0001.png``, ….
 Movies play at 10 frames per second. A GIF is held in memory until written: save long sequences as
-MP4 or PNG.
+MP4 or PNG. A movie replaces one of the same name only once written: after an error, the one there
+stays.
 
-Each frame is what "Save plot to file" saves at that index, and the other viewers follow, as when the
-slider plays. Every frame has the same color limits, the whole cube's with "Per-frame limits" on.
-glue stays usable while the viewer saves, grayed. "Cancel", closing the viewer or resizing it keeps
-the frames saved so far.
+Each frame is what "Save plot to file" saves at that index, at the screen's own resolution, and the
+other viewers follow, as when the slider plays. A frame far from the time of the dataset that leads
+it is saved in its own colors, not grayed as NO MATCH. Where that dataset puts the viewer back, a
+message ends the save: choose "Lead the time" in the viewer's Coordinate menu first.
+Every frame has the same color limits, the whole cube's with "Per-frame limits" on. glue stays usable
+while the viewer saves, grayed. "Cancel", closing the viewer or resizing it keeps the frames saved so
+far, as does quitting glue, even if you then press "Cancel" to keep glue open.
 
 .. _glue_solar_users_guide_iris_save_profiles:
 
@@ -100,13 +113,20 @@ right-click menu, then the file type:
   moments, a line ratio, a red-blue asymmetry or the Mg II features. Each attribute is an image named
   after it, with its unit in ``BUNIT``. The coordinates, pointing shift included, are a FITS-TAB WCS,
   and a ``Time`` attribute is the ``TIME`` image, in s since its ``DATEREF``. A stack's maps, of
-  (scan, step, slit), export with glue's "FITS (1 component/HDU)", without their coordinates.
+  (scan, step, slit), export with glue's "FITS (1 component/HDU)", with their ``TIME`` image but
+  without their coordinates.
 - **"ECSV (with Time)"**, for 1-D data such as the light curves at the point: a column per
   attribute, with its unit, and times in UTC.
 
-Both hold the observation's ``OBSID`` and ``STARTOBS``. Raster windows and slit-jaw images export
-with glue's own types, without their IRIS coordinates. astropy reads the files back; for positions in
-the helioprojective frame, import sunpy too::
+A subset's FITS file holds NaN, or the header's ``BLANK``, outside it, and a ``SUBSET`` image, 1 inside
+it. An attribute of unsigned 8-bit integers, such as ``<window> mask``, or 64-bit ones is written whole:
+the ``SUBSET`` image says where the subset is.
+
+These files hold the observation's ``OBSID`` and ``STARTOBS``, and an analysis's FITS file the settings
+in the map's ``meta`` as ``HISTORY`` cards of every image: they say how the map was made, a line fit's
+model and a line ratio's curve included, and are not read back. Raster windows and slit-jaw images
+export with glue's own types, without their IRIS coordinates. astropy reads the files back; for
+positions in the helioprojective frame, import sunpy too::
 
     import sunpy.coordinates  # noqa: F401
     from astropy.io import fits

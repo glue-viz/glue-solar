@@ -3,6 +3,10 @@
 gets of irispy's labels and events, of a scan or a stack.
 """
 
+import gc
+import weakref
+
+import irispy.utils.bursts
 import numpy as np
 import pytest
 from glue.core import Data
@@ -19,6 +23,7 @@ import astropy.units as u
 from glue_solar import glue_patches
 from glue_solar.conftest import SCAN, find_irispy_test_file
 from glue_solar.regrid import rebin
+from glue_solar.sources import analysis
 from glue_solar.sources.bursts import si_iv_bursts, sji_bursts
 from glue_solar.sources.calibration import remove_dust
 from glue_solar.sources.loaders import iris
@@ -34,9 +39,12 @@ SJI_1400 = "iris_l2_20130902_163935_4000255147_SJI_1400_t000.fits"
 POSITION = ["time", "coordinate.Tx", "coordinate.Ty", "intensity"]
 
 
-def run(app, qtbot, data, count):
-    """Trigger the action on ``data``; returns the two datasets it adds, the status bar then saying ``count`` bursts."""
-    status, said = f"Detecting UV bursts in {data.label}…", f"{data.label} bursts: {count} bursts"
+def run(app, qtbot, data, count, repeat=""):
+    """
+    Trigger the action on ``data``; returns the two datasets it adds, the status bar then saying ``count`` bursts, of
+    the ``repeat``, as '_01', of a run before.
+    """
+    status, said = f"Detecting UV bursts in {data.label}…", f"{data.label} bursts{repeat}: {count} bursts"
     return run_action(app, qtbot, data, ACTION, status, said, added=2)
 
 
@@ -88,7 +96,7 @@ def test_a_raster_window_gives_irispys_labels_and_events_linked_and_the_labels_i
     assert link_hpc(collection) == []
     # the typed velocities and the median test off
     answer(monkeypatch, threshold="80", velocity_range=30.0, median_factor=0.0)
-    labels, table = run(app, qtbot, raster, 6)
+    labels, table = run(app, qtbot, raster, 6, "_01")
     assert (labels.meta["bursts_velocity_range"], labels.meta["bursts_median_factor"]) == (30.0, None)
     speeds = [-30, 30] * u.km / u.s
     direct, events = find_si_iv_bursts(
@@ -103,7 +111,7 @@ def test_a_raster_window_gives_irispys_labels_and_events_linked_and_the_labels_i
     raster.coords.pointing_offset = (0.0, 0.0)
     # irispy's threshold, left blank, which finds none here
     answer(monkeypatch)
-    labels, table = run(app, qtbot, raster, 0)
+    labels, table = run(app, qtbot, raster, 0, "_02")
     direct, events = find_si_iv_bursts(cube)
     assert_irispys(labels, table, direct, events)
     assert labels.meta["bursts_threshold"] == events.meta["threshold"].value
@@ -157,6 +165,8 @@ def assert_each_scans(labels, table, paths, **parameters):
         # by at most 0.12% in 10 hours
         assert labels.meta["bursts_threshold"] == pytest.approx(alone.meta["bursts_threshold"], rel=2e-3, abs=0)
         np.testing.assert_array_equal(labels["label"][k], np.where(alone["label"] > 0, alone["label"] + count, 0))
+        for maps, at in ((labels, k), (alone, ...)):
+            np.testing.assert_array_equal(maps["Time"][at], scan["Time"][..., 0])
         rows, shifted = table["raster"] == k, {"label": events["label"] + count, "raster": np.full(events.size, k)}
         for cid in events.main_components:
             expected = shifted.get(cid.label, events[cid])
@@ -208,7 +218,16 @@ def test_a_slit_jaw_image_gives_irispys_labels_and_events_on_its_coordinates(
     collection.extend([raster, sji])
     keep_hpc_linked(collection)
     opened = answer(monkeypatch)
-    labels, table = run(app, qtbot, sji, 26)
+    given = []  # to irispy: slabs of frames, not all at once
+    with monkeypatch.context() as patch:
+        patch.setattr(analysis, "SLAB", 2 * sji.shape[1] * sji.shape[2])
+        patch.setattr(
+            irispy.utils.bursts,
+            "find_bright_image_events",
+            lambda cube, **kwargs: given.append(cube.shape[0]) or find_bright_image_events(cube, **kwargs),
+        )
+        labels, table = run(app, qtbot, sji, 26)
+    assert given == [2, 1]
     assert opened == [{"sigma_factor": 10.0, "min_pixels": 2}]
     [[viewer]] = app.viewers  # glue's Image viewer of the labels, none of the table
     assert viewer.state.layers[0].attribute is labels.main_components[0]
@@ -236,7 +255,7 @@ def test_a_slit_jaw_image_gives_irispys_labels_and_events_on_its_coordinates(
     assert set(labels.world_component_ids[1:]) <= linked
     # the typed threshold and fewest pixels
     answer(monkeypatch, sigma_factor=12.5, min_pixels=1)
-    labels, table = run(app, qtbot, sji, 20)
+    labels, table = run(app, qtbot, sji, 20, "_01")
     cube = read_sji(path)
     assert_irispys(labels, table, *find_bright_image_events(cube, sigma_factor=12.5, min_pixels=1))
     # a dust-removed one, whose meta is no longer irispy's
@@ -247,6 +266,26 @@ def test_a_slit_jaw_image_gives_irispys_labels_and_events_on_its_coordinates(
     values = dust[dust.main_components[0]]
     clean = SJICube(values, cube.wcs, unit=cube.unit, mask=np.isnan(values), meta=cube.meta)
     assert_irispys(labels, table, *find_bright_image_events(clean))
+
+
+def test_each_slab_of_a_slit_jaw_image_is_freed_before_the_next(monkeypatch, irispy_test_files):
+    sji = image_data(find_irispy_test_file(irispy_test_files, SJI_1400))
+    cubes, kept = [], []
+
+    def find(cube, **kwargs):
+        kept.append(sum(ref() is not None for ref in cubes))
+        found = find_bright_image_events(cube, **kwargs)
+        cubes.extend([weakref.ref(cube), weakref.ref(found[0])])
+        return found
+
+    monkeypatch.setattr(analysis, "SLAB", 1)  # a frame a slab
+    monkeypatch.setattr(irispy.utils.bursts, "find_bright_image_events", find)
+    gc.disable()  # else it may free them too
+    try:
+        sji_bursts(sji)
+    finally:
+        gc.enable()
+    assert kept == [0] * len(sji["Time"])
 
 
 def test_refusals_and_errors_show_why(app, monkeypatch, irispy_test_files):
@@ -267,17 +306,18 @@ def test_refusals_and_errors_show_why(app, monkeypatch, irispy_test_files):
         tree.ui.layerTree.set_selected_layers([data])
         refused(action)
     assert opened == []  # refused before asking
-    for typed in ({"threshold": "Si IV"}, {"velocity_range": 0.1}):
+    for typed in ({"threshold": "Si IV"}, {"threshold": "-5"}, {"threshold": "0"}, {"velocity_range": 0.1}):
         answer(monkeypatch, **typed)
         tree.ui.layerTree.set_selected_layers([raster])
         action.trigger()
-    assert all(text.startswith("Could not detect UV bursts\n") for text in shown)
+    titles = ["Could not detect UV bursts"] * 4 + ["Could not apply the settings"] * 4
+    assert [text.split("\n", 1)[0] for text in shown] == titles
     assert [text.split("\n", 1)[1] for text in shown] == [
         f"No wavelength of {c_ii.label} (1332.73 to 1336.88 Å) lies within 50.0 km / s of Si IV 1402.77 Å.",
         f"{sji.label} is not a 1400 Å slit-jaw image, in which irispy finds UV bursts.",
         "plain is not an IRIS raster window or slit-jaw image.",
         f"{bursts.label} is not an IRIS slit-jaw image.",
-        "'Si IV' is not a threshold in DN / s, such as 500.",
+        *(f"'{text}' is not a threshold in DN / s, above 0, such as 500." for text in ("Si IV", "-5", "0")),
         f"No wavelength of {raster.label} (1402.50 to 1403.04 Å) lies within 0.1 km / s of Si IV 1402.77 Å.",
     ]
     # Cancel adds nothing

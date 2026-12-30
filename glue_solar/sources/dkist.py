@@ -379,16 +379,36 @@ class _Files:
         """The values at ``view``, as NumPy indexes an array; None for a view of other kinds."""
         view, n = view if isinstance(view, tuple) else (view,), len(self.shape)
         if len(view) == n and all(isinstance(v, np.ndarray) and v.dtype.kind in "iu" for v in view):
-            # the pixels glue's Image buffer samples (`_EXACT`): the distinct ones read, then picked
-            picks = [np.arange(size)[unbroadcast(v)] for v, size in zip(view, self.shape)]
-            axes = [np.unique(pick) for pick in picks]
-            values = self._outer(axes)[tuple(np.searchsorted(a, pick) for a, pick in zip(axes, picks))]
+            # the pixels glue's Image buffer samples (`_EXACT`)
+            picks = np.broadcast_arrays(*(np.arange(size)[unbroadcast(v)] for v, size in zip(view, self.shape)))
+            values = self._at([pick.ravel() for pick in picks]).reshape(picks[0].shape)
             return np.broadcast_to(values, np.broadcast_shapes(*(v.shape for v in view)))
         if len(view) <= n and all(isinstance(v, (slice, np.integer)) or type(v) is int for v in view):
             view += (slice(None),) * (n - len(view))
             values = self._outer([np.atleast_1d(np.arange(size)[v]) for v, size in zip(view, self.shape)])
             return values[tuple(slice(None) if isinstance(v, slice) else 0 for v in view)]
         return None
+
+    def _at(self, picks):
+        """
+        The values at pixels, ``picks`` an array of their indices per array axis, from each file the box of those in it: a
+        VBI tile drawn over a raster's map takes other pixels of each frame.
+        """
+        k, values = self.paths.ndim, np.full(picks[0].size, np.nan, self.dtype)
+        files = np.ravel_multi_index(picks[:k], self.paths.shape) if k else np.zeros(values.size, int)
+        order = np.argsort(files, kind="stable")
+
+        def read(samples):
+            frame = [pick[samples] for pick in picks[k:]]
+            low = [int(a.min()) for a in frame]
+            key = self.lead + tuple(slice(start, int(a.max()) + 1) for start, a in zip(low, frame))
+            part = _section(self.paths.flat[files[samples[0]]], self.target, key, self)
+            if part is not None:
+                values[samples] = part[tuple(a - start for a, start in zip(frame, low))]
+
+        parts = np.split(order, np.flatnonzero(np.diff(files[order])) + 1) if values.size else []
+        list((_READERS.map if len(parts) > 1 else map)(read, parts))
+        return values
 
     def _outer(self, axes):
         """The values at each combination of the indices ``axes``, an array of them per array axis."""
@@ -506,6 +526,21 @@ class DKISTData(Data):
                     data._samples.clear()  # its mosaic's tiles' too
                     data.__dict__.pop("_noise_cached", None)
 
+    def _missing(self, view):
+        """
+        How many of the FITS files that ``view`` reads are missing, those that arrived since not (`_look`), of how many.
+        Those that were there are looked for only once the first is gone, as with its folder or drive: glue asks at each
+        move of the mouse in Follow/lock, and a map reads up to thousands.
+        """
+        if self._dataset is None:  # made of no files
+            return 0, 0
+        view, folder = view[: self._present.ndim], Path(self._dataset.files.basepath)
+        present = np.atleast_1d(self._present[view])
+        names = np.atleast_1d(np.reshape(self._dataset.files.fileuri_array, self._present.shape)[view])
+        gone = present.any() and not (folder / names[present][0]).exists()
+        paths = [folder / name for name in (names.ravel() if gone else names[~present])]
+        return sum(str(path) in _ARRIVING or not path.exists() for path in paths), present.size
+
     def _sample(self, size):
         """At least ``size`` values of the frames, as `DKISTData` samples them."""
         self._look()
@@ -537,25 +572,27 @@ class DKISTData(Data):
         The noise level of Stokes Q, U and V, by index, by an SST cube's rule (`~glue_solar.sources.sst._Cube._noise`):
         the standard deviation of each at the quieter end of its wavelengths, as an artifact or a line at one end only
         raises it, as at AIOMGG's first, from the median absolute deviation of about 10,000 values there, evenly spaced
-        along the other axes of up to 4 frames, whose files the GUI thread opens (16 took 0.28 s on TXIPCV), NaN, such
-        as all of DL-NIRSP's first wavelength, left out; 0 if all are NaN at both ends.
+        along the other axes of up to 4 frames whose files are present, which the GUI thread opens (16 took 0.28 s on
+        TXIPCV), NaN, such as all of DL-NIRSP's first wavelength, left out; 0 if all are NaN at both ends.
         """
         types = self.coords.world_axis_physical_types
         s, w = (self.coords.world_n_dim - 1 - types.index(kind) for kind in ("phys.polarization.stokes", "em.wl"))
-        lead, other = self._present.ndim, [a for a in range(self.ndim) if a not in (s, w)]  # its frames' axes first
-        view = [0] * self.ndim
+        present, lead = np.argwhere(self._present), self._present.ndim  # its frames' axes first
+        view, other = [0] * self.ndim, [a for a in range(lead, self.ndim) if a not in (s, w)]
         for a in other:
-            along = [b for b in other if (b < lead) == (a < lead)]
-            step = max(1, round(self.shape[a] / (4 if a < lead else 2500) ** (1 / len(along))))
+            step = max(1, round(self.shape[a] / 2500 ** (1 / len(other))))
             view[a] = slice(step // 2, None, step)
-        cid, ends = self.main_components[0], []
-        for view[w] in (0, self.shape[w] - 1):
+
+        def noise(k, end):
+            view[s], view[w], frames = k, end, present
+            for a in {s, w} & set(range(lead)):
+                frames = frames[frames[:, a] == view[a]]
+            picks = np.unique((np.arange(4) + 0.5) * len(frames) // 4).astype(int)[: len(frames)]
+            values = [self[self.main_components[0], (*frame, *view[lead:])].ravel() for frame in frames[picks]]
             with warnings.catch_warnings(action="ignore", category=RuntimeWarning):  # 'All-NaN slice encountered'
-                noise = {
-                    k: float(np.nan_to_num(mad_std(self[cid, (*view[:s], k, *view[s + 1 :])], ignore_nan=True)))
-                    for k in (1, 2, 3)
-                }
-            ends.append(noise)
+                return float(np.nan_to_num(mad_std(np.concatenate([[np.nan], *values]), ignore_nan=True)))
+
+        ends = [{k: noise(k, end) for k in (1, 2, 3)} for end in (0, self.shape[w] - 1)]
         return {k: min((end[k] for end in ends if end[k]), default=0.0) for k in (1, 2, 3)}
 
     def register_to_hub(self, hub):

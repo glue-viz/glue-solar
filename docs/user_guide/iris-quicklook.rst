@@ -90,7 +90,9 @@ Coordinate menu's "Point" submenu (the link icon), removes the point until the n
 removing the point's dataset from the data collection.
 
 Each quicklook has its own point. Drag "Point" from the data collection onto another viewer to show
-it there.
+it there. Closing the quicklook's tab removes the point and its spectra, rows and columns, also from
+that viewer. The tab closes by itself once all its datasets are removed, unless a viewer is left in
+it.
 
 Stepping in time and wavelength
 -------------------------------
@@ -103,12 +105,14 @@ The panels follow one time. The raster leads the time: each slit-jaw viewer show
 the time of the point's exposure or step. Choose "Lead the time" in a slit-jaw viewer's Coordinate
 menu to make it lead; the raster then follows, moving to the exposure or scan nearest each of its
 frames. An Image viewer of an aligned AIA cutout or SOT cube of the observation follows the time too,
-and can lead it.
+and can lead it. Every Image viewer of the leading dataset moves with the one whose slider moves, and
+one opened later shows the same frame.
 
 The "Frame time" line under each panel gives the time of day of the frame shown, such as
 ``17:19:13``; its tooltip gives the date and milliseconds. It also says "leads time", or gives the
 offset Δt from the leading dataset's time. A dataset with nothing within half its time step of that
-time keeps its frame, is grayed and says "NO MATCH".
+time keeps its frame, is grayed and says "NO MATCH" with that frame's offset. A slit-jaw image keeps
+the frame you click, and is not grayed, until the point moves again.
 
 - **Go to a time.** "Go to UTC…" in the Coordinate menu moves the dataset that leads the time to its
   frame nearest a typed time, such as ``2013-09-02T17:00:00``.
@@ -126,10 +130,11 @@ Regions
 -------
 
 Draw a region with glue's region tools, such as "Rectangular ROI" (:kbd:`R`), and the spectrum panel
-adds its mean spectrum. A region on the map or a slit-jaw image also selects that place on the Sun
-in the other data; one on the spectrogram or the wavelength panel selects on that
-raster only. The Pixel tool still moves the point. To change a region, such as adding to it, pick it
-as the toolbar's "Active Subset" first, and pick "Point" again after.
+adds its spectrum, the mean until you pick another function: on a stack that of every scan the region
+covers, not of the one shown, as the panel says. A region on the map or a slit-jaw image also selects
+that place on the Sun in the other data; one on the spectrogram or the wavelength panel selects on
+that raster only. The Pixel tool still moves the point. To change a region, such as adding to it, pick
+it as the toolbar's "Active Subset" first, and pick "Point" again after.
 
 Light curves, rows and columns
 ------------------------------
@@ -137,12 +142,14 @@ Light curves, rows and columns
 The Coordinate menu's "Point" submenu plots the data through the point. Each plot follows the point.
 
 - **"Light curves at the point"**, on any Image viewer of IRIS, AIA or SOT data, plots the value at
-  the point against time in one Scatter viewer. It has a curve for each window with exposures or
-  scans, and one for each slit-jaw channel the quicklook shows. A window's curve is over the
-  wavelength or band its map shows when the entry is chosen, else its line core. Each curve is a new
-  dataset: ``<label> light curve <wavelength>``, a band's written as ``2796.17–2796.37``, or
-  ``<label> light curve`` for a slit-jaw image. "ECSV (with Time)" exports it (see :ref:`Exporting
-  derived data <glue_solar_users_guide_exporting_derived_data>`).
+  the point, in DN / s, against time in one Scatter viewer. It has a curve for each window with
+  exposures or scans, and one for each slit-jaw channel the quicklook shows. A window's curve is over
+  the wavelength or band its map shows when the entry is chosen, else its line core. Each curve is a
+  new dataset: ``<label> light curve <wavelength>``, a band's written as ``2796.17–2796.37``, or
+  ``<label> light curve`` for a slit-jaw image. On a sit-and-stare raster that one ends in
+  ``under the slit``: the point is under the slit in every frame, so the curve is of the slit's shadow.
+  "ECSV (with Time)" exports a curve (see :ref:`Exporting derived data
+  <glue_solar_users_guide_exporting_derived_data>`).
 - **"Row at the point"** and **"Column at the point"**, on any raster map: the map's row along x, or
   its column along the slit, through the point.
 
@@ -163,6 +170,7 @@ sit-and-stare raster or a stack its wavelength panel too. The point is the same 
 the main window. The point, the time and each kept panel's settings stay.
 
 Untick a panel in the Panels list to hide it: it does no work until ticked again, when it catches up.
+The entry of a panel not opened yet turns gray once its dataset is removed.
 
 AIA and SOT cubes
 -----------------
@@ -223,9 +231,10 @@ adds a top axis in km / s while the x unit is a length. Both follow "Set rest wa
 window without one, such as ``2832``, has neither.
 
 **Mean spectrum.** "IRIS: subtract mean spectrum", in a raster window's right-click menu, adds
-``<window> mean spectrum`` and ``<window> minus mean spectrum``. Set the "attribute" of "Point" in the
-spectrum panel to the difference to see the point's spectrum less the mean. As a map's attribute, it
-shows where each wavelength is brighter or fainter than the mean.
+``<window> mean spectrum`` and ``<window> minus mean spectrum``, both in DN / s, so that a longer
+exposure does not look brighter. Set the "attribute" of "Point" in the spectrum panel to the
+difference to see the point's spectrum less the mean. As a map's attribute, it shows where each
+wavelength is brighter or fainter than the mean.
 
 "Save profiles as ECSV…" in the panel's save menu writes the profiles shown to a table (see
 :ref:`Saving the profiles <glue_solar_users_guide_iris_save_profiles>`).
@@ -264,8 +273,9 @@ its point at that place, or at its map's center if the place is off the cube.
 
 Q, U and V are scaled by their noise level, their standard deviation at the continuum. Their maps'
 limits are ±5 times it for Q and U and ±10 times for V. Their spectra span at least as much, with
-the noise level shaded about 0. View → "Per-frame limits" gives each frame its own limits instead;
-on the second map it changes I's only.
+the noise level shaded about 0, and leave out a spike of a few samples, as at a detector's edge: the
+Home button shows it. View → "Per-frame limits" gives each frame its own limits instead; on the
+second map it changes I's only.
 
 A cube of another instrument, such as a FITS file glue's own reader opens, has a quicklook when it
 has one wavelength axis and two axes of position, besides any time and Stokes axes. Choose

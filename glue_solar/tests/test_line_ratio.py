@@ -22,7 +22,7 @@ from glue_solar.sources.line_ratio import O_IV, line_ratio, o_iv_density
 from glue_solar.sources.loaders import iris
 from glue_solar.sources.loaders.iris import keep_hpc_linked, link_hpc, raster_data
 from glue_solar.sources.moments import line_moments
-from glue_solar.tests.helpers import refused
+from glue_solar.tests.helpers import press_ok, refused
 
 ACTION = "Line ratio diagnostic…"
 # A synthetic theoretical ratio, increasing with log10 n_e in cm^-3
@@ -59,7 +59,7 @@ def answer(monkeypatch, table, picks=(), quantity=None, accept=True, browse=Fals
             box.setCurrentIndex(index)
         if quantity is not None:
             boxes[2].setEditText(quantity)
-        return QtWidgets.QDialog.Accepted if accept else QtWidgets.QDialog.Rejected
+        return press_ok(dialog, accept)
 
     monkeypatch.setattr(QtWidgets.QDialog, "exec", exec_)
     return opened
@@ -77,6 +77,11 @@ def direct(numerator, denominator, quantity=LOG_NE, curve=CURVE):
     """irispy's own map from the ratio of the arrays ``numerator`` to ``denominator``, NaN where it is 0."""
     found = density_diagnostic(numerator, denominator, quantity, curve)
     return found["ratio"].value, found["density"].value
+
+
+def points(quantity, ratio):
+    """A curve's record in ``meta``, its points as text."""
+    return "log n_e and the ratio at it: " + "; ".join(f"{x:.9g} {y:.9g}" for x, y in zip(quantity, ratio))
 
 
 def test_the_action_adds_irispys_map_of_two_moments_maps_as_one_linked_dataset_in_a_viewer(
@@ -97,11 +102,13 @@ def test_the_action_adds_irispys_map_of_two_moments_maps_as_one_linked_dataset_i
         "STARTOBS": raster.meta["STARTOBS"],
         "ratio_numerator": names[0],
         "ratio_denominator": names[1],
+        "ratio_curve": points(LOG_NE, CURVE),
         "ratio_table": table,
     }
     assert [(cid.label, result.get_component(cid).units) for cid in result.main_components] == [
         ("ratio", ""),
         ("log n_e", ""),
+        ("Time", ""),
     ]
     [[viewer]] = app.viewers  # glue's Image viewer of its first map
     assert viewer.state.layers[0].attribute is result.main_components[0]
@@ -129,6 +136,7 @@ def test_the_line_moments_of_a_stack_give_irispys_map_of_each_scan(app, monkeypa
     np.testing.assert_array_equal(result["ratio"], ratio)
     np.testing.assert_array_equal(result["log n_e"], log_ne)
     assert np.isfinite(log_ne).any()
+    assert run(app, lines).label == f"{result.label}_01"
 
 
 def test_a_synthetic_ratio_gives_irispys_quantity(app, monkeypatch, tmp_path):
@@ -187,16 +195,18 @@ def test_refusals_and_errors_show_why(app, monkeypatch, tmp_path, irispy_test_fi
     plain = Data(label="plain", intensity=np.ones(shape))
     shifted = Data(label="shifted", intensity=np.ones(shape), coords=WCS(naxis=2))
     counts = Data(label="counts", intensity=np.ones(shape), coords=maps.coords)
+    timed = Data(label="timed", intensity=np.ones(shape), Time=np.full(shape, np.datetime64("2014-03-29", "ns")))
     partner = Data(label="partner", coords=maps.coords)
     partner.add_component(Component(np.ones(shape), units="DN_IRIS_FUV / s"), "intensity")
     collection = app.data_collection
-    collection.extend([raster, maps, small, plain, shifted, counts, partner])
+    collection.extend([raster, maps, small, plain, shifted, counts, timed, partner])
     shown = []
     monkeypatch.setenv("GLUE_TESTING", "False")  # glue raises the error instead while testing
     monkeypatch.setattr(QtWidgets.QMessageBox, "exec_", lambda box: shown.append(box.text()))
     opened = answer(monkeypatch, table)
-    app._layer_widget.ui.layerTree.set_selected_layers([raster])
-    refused(app._layer_widget._actions[ACTION])
+    for data in (raster, timed):  # one map and its times
+        app._layer_widget.ui.layerTree.set_selected_layers([data])
+        refused(app._layer_widget._actions[ACTION])
     assert opened == []  # refused before asking
     for other in (small, plain, shifted, counts):
         run(app, [maps, other])
@@ -206,11 +216,11 @@ def test_refusals_and_errors_show_why(app, monkeypatch, tmp_path, irispy_test_fi
     for path in (tmp_path / "none.txt", one_column, curl):
         answer(monkeypatch, str(path))
         run(app, [maps, partner])
-    assert all(text.startswith("Could not map the line ratio\n") for text in shown)
+    assert all(text.startswith("Could not apply the settings\n") for text in shown[2:])
     with pytest.raises(FileNotFoundError) as error:  # the system's own words, with the path as Python writes it
         (tmp_path / "none.txt").read_bytes()
     assert [text.split("\n", 1)[1] for text in shown] == [
-        "Select two maps on the same grid, such as the line moments of two lines.",
+        *["Select two maps on the same grid, such as the line moments of two lines."] * 2,
         f"{maps.label} and small are not on the same grid.",
         f"{maps.label} and plain are not on the same grid.",
         f"{maps.label} and shifted are not on the same grid.",
@@ -223,8 +233,45 @@ def test_refusals_and_errors_show_why(app, monkeypatch, tmp_path, irispy_test_fi
     for typed, quantity, accept in (("", None, True), (table, " ", True), (table, None, False)):
         answer(monkeypatch, typed, quantity=quantity, accept=accept)
         run(app, [maps, partner])
-    assert len(shown) == 8
-    assert len(collection) == 7
+    assert shown[9:] == ["Could not apply the settings\nPick a ratio table and name its quantity."] * 2
+    for name in ("time", "Ratio"):  # the map had two of them, and its FITS file no times
+        answer(monkeypatch, table, quantity=name)
+        run(app, [maps, partner])
+        said = f"{name} names another component of the map: give the quantity another name."
+        assert shown[-1] == f"Could not apply the settings\n{said}"
+    assert len(collection) == 8
+
+
+def test_maps_a_little_apart_or_in_other_units_are_not_on_the_same_grid():
+    def map_at(start=359.9, step=0.001, unit="deg", shape=(2, 3000)):
+        wcs = WCS(naxis=2)
+        wcs.wcs.crval, wcs.wcs.crpix, wcs.wcs.cdelt, wcs.wcs.cunit = (start, 0), (1, 1), (step, 0.001), (unit, "deg")
+        return Data(label="map", intensity=np.ones(shape), coords=wcs)
+
+    def mapped(other):
+        return line_ratio(map_at().id["intensity"], other.id["intensity"], LOG_NE, CURVE)
+
+    assert mapped(map_at()).shape == (2, 3000)
+    # 1.8 arcsec apart, a step longer by 1e-8 deg, which shows along the 3000 columns alone, and another unit
+    for other in (map_at(start=359.9005), map_at(step=0.00100001), map_at(unit="s")):
+        with pytest.raises(ValueError, match="^map and map are not on the same grid.$"):
+            mapped(other)
+
+
+@pytest.mark.filterwarnings("ignore::astropy.wcs.FITSFixedWarning")  # MJD-OBS from DATE-OBS
+def test_maps_of_the_same_numbers_from_another_place_or_in_another_frame_are_not_on_the_same_grid():
+    def seen(longitude, frame="HP"):
+        header = {"CTYPE1": f"{frame}LN-TAN", "CTYPE2": f"{frame}LT-TAN", "CDELT1": 0.01, "CDELT2": 0.01}
+        place = {"DATE-OBS": "2021-09-05T00:30:00", "HGLN_OBS": longitude, "HGLT_OBS": 7.2, "DSUN_OBS": 1.5e11}
+        return Data(label="map", intensity=np.ones((2, 3)), coords=WCS({**header, **place}))
+
+    def mapped(other):
+        return line_ratio(seen(0).id["intensity"], other.id["intensity"], LOG_NE, CURVE)
+
+    assert mapped(seen(0.1)).shape == (2, 3)  # as a spacecraft about the Earth
+    for other in (seen(40), seen(0, "HG")):  # as STEREO, and heliographic
+        with pytest.raises(ValueError, match="^map and map are not on the same grid.$"):
+            mapped(other)
 
 
 def o_iv_ratio(densities, log_temperature=5.15):
@@ -284,7 +331,7 @@ def preset(monkeypatch, typed=()):
         assert [number.isEnabled() for number in numbers] == [box.isChecked()] * 3
         for number, value in zip(numbers, typed):
             number.setValue(value)
-        return QtWidgets.QDialog.Accepted
+        return press_ok(dialog)
 
     monkeypatch.setattr(QtWidgets.QDialog, "exec", exec_)
     return opened
@@ -315,6 +362,7 @@ def test_the_o_iv_preset_adds_irispys_density_diagnostic_of_two_moments_maps(
         "STARTOBS": raster.meta["STARTOBS"],
         "ratio_numerator": names[0],
         "ratio_denominator": names[1],
+        "ratio_curve": points(np.log10(DENSITIES), o_iv_ratio(DENSITIES)),
         "ratio_preset": O_IV,
         "ratio_log_n_e": (8, 13),
         "ratio_log_t": 5.15,
@@ -322,6 +370,7 @@ def test_the_o_iv_preset_adds_irispys_density_diagnostic_of_two_moments_maps(
     assert [(cid.label, result.get_component(cid).units) for cid in result.main_components] == [
         ("ratio", ""),
         ("log n_e", ""),
+        ("Time", ""),
     ]
     [[viewer]] = app.viewers  # glue's Image viewer of its first map
     assert viewer.state.layers[0].attribute is result.main_components[0]
@@ -349,7 +398,8 @@ def test_the_o_iv_preset_adds_irispys_density_diagnostic_of_two_moments_maps(
     assert app.statusBar().currentMessage() == "Mapping the O IV density…"
     qtbot.waitUntil(lambda: len(collection) == 5 and not iris._RUNNING)
     typed = collection[-1]
-    assert typed.meta == {**result.meta, "ratio_log_n_e": (9, 12), "ratio_log_t": 5.4}
+    curve = points(np.linspace(9, 12, 31), o_iv_ratio(np.logspace(9, 12, 31), 5.4))
+    assert typed.meta == {**result.meta, "ratio_curve": curve, "ratio_log_n_e": (9, 12), "ratio_log_t": 5.4}
     [_, (_, densities, _)] = fiasco.calls
     np.testing.assert_array_equal(densities, np.logspace(9, 12, 31) * u.cm**-3)
     direct = density_diagnostic(over, under, densities, o_iv_ratio(densities.value, 5.4))
@@ -357,7 +407,7 @@ def test_the_o_iv_preset_adds_irispys_density_diagnostic_of_two_moments_maps(
     both = np.isfinite(typed["log n_e"]) & np.isfinite(result["log n_e"])
     assert both.any()
     assert (typed["log n_e"][both] != result["log n_e"][both]).all()
-    # errors are shown as the table's are, densities that do not increase before anything starts
+    # errors are shown as the table's are, before anything starts
     counts = Data(label="counts", intensity=np.ones(lines[0].shape), coords=lines[0].coords)
     collection.append(counts)
     shown = []
@@ -370,11 +420,10 @@ def test_the_o_iv_preset_adds_irispys_density_diagnostic_of_two_moments_maps(
     preset(monkeypatch)
     tree.ui.layerTree.set_selected_layers([lines[0], counts])
     tree._actions[ACTION].trigger()
-    assert app.statusBar().currentMessage() == "Mapping the O IV density…"
-    qtbot.waitUntil(lambda: len(shown) == 2 and not iris._RUNNING)
+    assert not iris._RUNNING
     assert shown == [
-        "Could not map the line ratio\nThe densities, from log n_e 13 to 8, do not increase.",
-        f"Could not map the line ratio\n{names[0]} is in 'DN_IRIS_FUV / s' but counts: intensity in ''.",
+        "Could not apply the settings\nThe densities, from log n_e 13 to 8, do not increase.",
+        f"Could not apply the settings\n{names[0]} is in 'DN_IRIS_FUV / s' but counts: intensity in ''.",
     ]
     assert len(collection) == 6
     # a temperature outside fiasco's O IV temperatures, which the dialog cannot take
@@ -399,7 +448,11 @@ def test_the_o_iv_preset_needs_fiasco(app, monkeypatch):
     monkeypatch.setitem(sys.modules, "fiasco", None)  # import fiasco fails
     over, under = Data(label="over", intensity=np.ones((2, 3))), Data(label="under", intensity=np.ones((2, 3)))
     app.data_collection.extend([over, under])
+    shown = []
+    monkeypatch.setenv("GLUE_TESTING", "False")  # glue raises the error instead while testing
+    monkeypatch.setattr(QtWidgets.QMessageBox, "exec_", lambda box: shown.append(box.text()))
     opened = preset(monkeypatch)
     run(app, [over, under])
+    assert shown == ["Could not apply the settings\nPick a ratio table and name its quantity."]
     assert opened == [(False, "Needs fiasco: pip install 'glue-solar[density]'", (8, 13, 5.15))]
     assert len(app.data_collection) == 2  # unticked, with no table: nothing added

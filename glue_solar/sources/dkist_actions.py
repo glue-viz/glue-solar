@@ -353,6 +353,8 @@ def _ask_download(tiles, at):
                 box.setValue(value)
                 box.valueChanged.connect(update)
                 row.addWidget(box)
+            first, last = boxes[axis]
+            first.valueChanged.connect(last.setMinimum)  # which raises a last step before it
             form.addRow(f"{name} ({size}):", row)
             continue
         value = str(at[axis])
@@ -381,8 +383,6 @@ def _watch_download(data_collection, label, pending):
     """
     # shortcut: a transfer stalled one look mid-file reads as whole; Globus's task status if that happens
     app, total, seen, idle = _application(data_collection), len(pending), {}, 0
-    if app is None:  # its window closed while the transfer started: its files read as they are, as a session's
-        return
     datasets, folder = next(iter(pending.values()))[0]._mosaic, Path(next(iter(pending))).parent
     _ARRIVING.update(pending)
     timer = QtCore.QTimer(app)  # gone with glue's window, its files then read as they are, as a session restores them
@@ -424,6 +424,8 @@ def _watch_download(data_collection, label, pending):
                         limits.update_values(force=True)  # but limits typed (glue's 'Custom')
                 if artist.layer.data in arrived:
                     artist.update()  # glue's NumericalDataChangedMessage would reset the viewer's sliders
+            if "solar:frame_time" in viewer.toolbar.tools:  # an Image viewer, which says what is missing
+                viewer.toolbar.tools["solar:frame_time"]._refresh()
         app.statusBar().showMessage(f"{label}: {total - len(pending)} of {total} files downloaded")
         if not pending:
             timer.stop()

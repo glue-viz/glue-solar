@@ -6,13 +6,16 @@ Analyses
 
 Each analysis is in the right-click menu of a dataset in the data collection, but for the line fit
 maps, which start on a Profile viewer's "Fit" tab. It runs in the background while glue's status bar
-says so. Its result is a new dataset, linked with the other IRIS data, which opens in an Image viewer
-in the current tab, with the quicklook's point. A stack's result has a scan slider, each scan's as
-that scan alone gives it. The result's ``meta`` holds the observation's ``OBSID`` and ``STARTOBS``
-and the settings used. To save a map of one scan with its coordinates, see :ref:`Exporting derived
-data <glue_solar_users_guide_exporting_derived_data>`.
+says so. Its result is a new dataset, linked with the other IRIS data, which opens in an Image
+viewer in the current tab, with the quicklook's point, which a Pixel click on it moves. A stack's
+result has a scan slider, each scan's as that scan alone gives it, and a click takes the scan shown.
+Its ``Time`` is that of each raster step. The result's ``meta`` holds the observation's ``OBSID`` and
+``STARTOBS`` and the settings used, which tell a repeated analysis's results apart, named ``…_01``
+and on. To save a map of one scan with its coordinates, see :ref:`Exporting derived data
+<glue_solar_users_guide_exporting_derived_data>`.
 
-Should an analysis refuse its data or settings, glue says why and adds nothing.
+Should an analysis refuse its data, glue says why and adds nothing. A setting it refuses is said over
+its dialog, which stays open with everything typed.
 
 .. _glue_solar_users_guide_iris_line_moments:
 
@@ -106,19 +109,22 @@ To fit a line in every spectrum of a raster window, or of each scan of a stack:
 
 The viewer's last such fit is fitted to every spectrum over the range dragged, on all processor
 cores. A fit made in ``km / s`` is converted to Angstrom exactly. A progress dialog shows the run;
-"Cancel" stops it and adds nothing. Where the window and a subset of it are both shown at the fit,
+"Cancel", or opening another session, stops it and adds nothing. Where the window and a subset of it
+are both shown at the fit,
 the fit of the layer listed last, usually the subset, is the one taken. A linear or polynomial
 background with a bound or a fixed term needs a fit against a length. Each spectrum starts at its
-own background and line peaks; the widths, fixed values, bounds and ties are as fitted. Missing
-samples are left out, and saturated ones, which are only a lower bound. A large window takes minutes
-and several GB of memory.
+own background and line peaks; the widths, fixed values, bounds and ties are as fitted. A line's
+center stays within the fitted range, unless you gave it a bound or a tie. Missing samples are left
+out, and saturated ones, which are only a lower bound. A spectrum left with fewer samples than the
+model has free parameters is not fitted, as with "Fit". A large window takes minutes and several GB
+of memory.
 
 The result, ``<label> fit <rest>``, holds for each line ``i`` its ``velocity_i`` and
 ``fwhm_velocity_i`` in km / s, from the rest wavelength, its ``fwhm_i`` in Angstrom and its
-``integrated_intensity_i``. Then comes ``quality``: 0 for a good fit, 1 for none (every sample
-missing), 2 where the fitter did not converge, 3 where a parameter stopped at a bound and 4 where
-the spectrum has samples left out, missing or saturated. Then comes each parameter of the model.
-Each map but ``quality`` has ``<map> error``, from the fit's covariance.
+``integrated_intensity_i``. Then comes ``quality``: 0 for a good fit, 1 for none (too few samples),
+2 where the fitter did not converge, 3 where a parameter stopped at a bound and 4 where the spectrum
+has samples left out, missing or saturated. Then comes each parameter of the model. Each map but
+``quality`` has ``<map> error``, from the fit's covariance.
 
 A script of your own that starts glue needs Python's ``if __name__ == "__main__":`` guard, as the
 fits run in processes that import it.
@@ -138,13 +144,18 @@ C II 1334.53 Å and its 1335.66 and 1335.71 Å blend:
 2. Tie ``mean_2`` to ``mean_1`` by 1.1305, and ``mean_3`` to ``mean_1`` by 1.1756.
 3. Give each amplitude the lower bound 0, press "OK", drag over 1334.1 to 1336.2 Å and press "Fit".
 
-The fit is drawn over the spectrum in a darker shade of its color, with each line on the background
-dashed; "Clear" removes them. A line without a start begins at one of the most prominent peaks.
-These are emission peaks only where each such line's amplitude has a lower bound of 0 or more, and
-absorption peaks only where each has an upper bound of 0 or less. Each line then starts at its peak
-among the samples nearer its center than any other line's, so give a blend's lines starts or ties.
-The fit can be made with the x unit in Å or ``km / s``, the starts, bounds and separations then in
-it.
+The report under the button gives each parameter, then each line's center and velocity, its
+``fwhm_velocity_i`` and its ``integrated_intensity_i``, as the maps of "Fit every spectrum" do. Each
+has its standard deviation, from the fit's covariance, unless a fixed or tied parameter enters it.
+The report starts with "Not converged", and why, where the fitter gave up: try another range, or
+give starts. The fit is drawn over the spectrum in a darker shade of its color, with each line on
+the background dashed; "Clear" removes them. Once the spectrum changes, as where the point moves, the
+curves go and the report, which stays, says so. A line without a start begins at one of the most
+prominent peaks. These are emission peaks only where each such line's amplitude has a lower bound of
+0 or more, and absorption peaks only where each has an upper bound of 0 or less. Each line then
+starts at its peak among the samples nearer its center than any other line's, so give a blend's
+lines starts or ties. The fit can be made with the x unit in Å or ``km / s``, the starts, bounds and
+separations then in it.
 
 **Saving a model.** "Save…" in Settings writes the components and every start, "Fixed", bound and
 tie to a file, and "Open…" reads one back. Its values are in the x unit it was made in.
@@ -180,8 +191,8 @@ Rest wavelength
 
 The line maps, the Profile viewer's :ref:`Doppler velocity <glue_solar_users_guide_iris_velocity>`
 and the cursor readout's velocity take a window's rest wavelength. It is the one set with "Set rest
-wavelength…" in the window's right-click menu. The dialog lists the main lines within the window
-and takes a wavelength typed in Å; a blank one removes it. A script can set
+wavelength…" in the window's right-click menu. The dialog lists the main lines within the window and
+takes a wavelength within the window, typed in Å; a blank one removes it. A script can set
 ``meta['rest_wavelength']``, in Å, too. With none set, it is:
 
 - on IRIS data, the main IRIS line of the window's ion nearest the wavelength it is named for,

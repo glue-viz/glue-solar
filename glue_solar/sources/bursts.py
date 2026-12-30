@@ -18,7 +18,7 @@ from astropy.wcs.wcsapi.wrappers import SlicedLowLevelWCS
 from glue_solar import describe
 from glue_solar.glue_patches import layer_action
 from glue_solar.sources import analysis
-from glue_solar.sources.loaders.iris import _add_time, _GlueWCS, _irispy_meta
+from glue_solar.sources.loaders.iris import SAMPLED_EXPOSURE, _add_time, _GlueWCS, _irispy_meta
 
 __all__ = ["bursts_iris", "si_iv_bursts", "sji_bursts"]
 
@@ -111,6 +111,9 @@ def _si_iv_bursts(data, crop, threshold, velocity_range, median_factor):
     for k, scan in enumerate(np.ndindex(data.shape[:-3])):  # each scan of a stack, as that scan alone gives them
         rows = (*scan, slice(None), slice(None), crop)
         values = data[data.main_components[0], rows]  # scaled float32 DN, NaN where missing
+        sampled = data.find_component_id(SAMPLED_EXPOSURE)
+        if sampled is not None:  # irispy divides by each step's exposure time
+            values = values * (data["Exposure time", rows] / data[sampled, rows]).astype(np.float32)
         times = data[data.id["Time"], (*scan, slice(None), 0, 0)]
         # a time for a regridded gap's NaT, which irispy's gwcs cannot convert; its NaN values give no burst
         times = Time(np.where(np.isnat(times), np.nanmin(data[data.id["Time"], (..., 0, 0)]), times), scale="utc")
@@ -143,7 +146,7 @@ def _si_iv_bursts(data, crop, threshold, velocity_range, median_factor):
     )
     maps.add_component(Component(np.reshape(labels, data.shape[:-1])), "label")
     events = vstack(tables, metadata_conflicts="silent")  # their thresholds are the map's
-    return [maps, _table(events, f"{data.label} burst events", dict(maps.meta), maps)]
+    return [analysis.with_times(maps, data), _table(events, f"{data.label} burst events", dict(maps.meta), maps)]
 
 
 def si_iv_bursts(data, threshold=None, velocity_range=VELOCITY_RANGE, median_factor=MEDIAN_FACTOR):
@@ -153,11 +156,12 @@ def si_iv_bursts(data, threshold=None, velocity_range=VELOCITY_RANGE, median_fac
     steps and slit pixels, and a table of them; a stack's scan by scan, its labels numbered on from the previous
     scan's. How a burst is found is in :ref:`UV bursts <glue_solar_users_guide_iris_bursts>`.
 
-    The map, ``<label> bursts``, has ``label``, 0 outside bursts and 1 to N for the N bursts, and ``meta`` with the
-    observation's ``OBSID`` and ``STARTOBS``, ``bursts_threshold``, irispy's in DN / s per wavelength bin,
-    ``bursts_velocity_range`` and ``bursts_median_factor``. The table, ``<label> burst events``, has irispy's columns a
-    row a burst: ``label``, ``raster``, the scan, ``npix``, and the ``step``, ``y``, ``time``, ``coordinate.Tx``,
-    ``coordinate.Ty`` and ``intensity`` of its brightest pixel; and the map's ``meta``.
+    The map, ``<label> bursts``, has ``label``, 0 outside bursts and 1 to N for the N bursts, ``Time``, that of each
+    raster step, and ``meta`` with the observation's ``OBSID`` and ``STARTOBS``, ``bursts_threshold``, irispy's in
+    DN / s per wavelength bin, ``bursts_velocity_range`` and ``bursts_median_factor``. The table,
+    ``<label> burst events``, has irispy's columns a row a burst: ``label``, ``raster``, the scan, ``npix``, and the
+    ``step``, ``y``, ``time``, ``coordinate.Tx``, ``coordinate.Ty`` and ``intensity`` of its brightest pixel; and the
+    map's ``meta``.
 
     Parameters
     ----------
@@ -208,36 +212,51 @@ def sji_bursts(data, sigma_factor=SIGMA_FACTOR, min_pixels=MIN_PIXELS):
 
     if not _is_sji(data):
         raise ValueError(f"{data.label} is not an IRIS slit-jaw image.")
-    values = data[data.main_components[0], (slice(None),)]  # scaled float32, NaN where missing, read with a view
-    # shortcut: one irispy call on every frame, about 6 times the image's float32 at its peak (1.6 GB for the 400
-    # frames of 4000255147's SJI 1400); slabs of frames, their labels offset, if larger images need less
     unit = DN_UNIT.get(data.meta["TDESC1"], u.DN)  # the passband's, as irispy reads it
-    cube = SJICube(values, data.coords._wcs, unit=unit, mask=np.isnan(values), meta=data.meta)
-    labels, events = find_bright_image_events(cube, sigma_factor=sigma_factor, min_pixels=min_pixels)
+    labels, tables = np.zeros(data.shape, np.int32), []
+    # a slab of frames at a time, as irispy finds each frame's alone and takes about 6 times its input's float32; only
+    # which of a burst's equally bright pixels it gives as the brightest depends on the slab
+    frames = max(1, analysis.SLAB // (data.shape[1] * data.shape[2]))
+    for start in range(0, data.shape[0], frames):
+        rows = slice(start, start + frames), slice(None), slice(None)
+        values = data[data.main_components[0], rows]  # scaled float32, NaN where missing
+        wcs = SlicedLowLevelWCS(data.coords._wcs, rows)
+        # a dict: irispy's own meta keeps the shape of every frame
+        cube = SJICube(values, wcs, unit=unit, mask=np.isnan(values), meta=dict(data.meta))
+        found, events = find_bright_image_events(cube, sigma_factor=sigma_factor, min_pixels=min_pixels)
+        count = sum(len(table) for table in tables)  # numbered on through the frames, as irispy numbers them
+        labels[rows] = np.where(found.data > 0, found.data + count, 0)
+        events["label"] += count
+        events["frame"] += start
+        tables.append(events)
+        vars(cube).clear()  # these are reference cycles: else each slab's values stay until Python collects them
+        vars(found).clear()
+        del cube, found
     parameters = {"bursts_sigma_factor": sigma_factor, "bursts_min_pixels": min_pixels}
     bursts = Data(label=f"{data.label} bursts", coords=_GlueWCS(data.coords._wcs))
     bursts.coords.follow(data)
     bursts.meta = {**data.meta, **parameters}
-    bursts.add_component(Component(labels.data), "label")
+    bursts.add_component(Component(labels), "label")
     _add_time(bursts, data[data.id["Time"], (slice(None), 0, 0)])
     meta = {key: data.meta[key] for key in ("OBSID", "STARTOBS") if key in data.meta}
-    table = _table(events, f"{data.label} burst events", {**meta, **parameters}, bursts)
+    table = _table(vstack(tables), f"{data.label} burst events", {**meta, **parameters}, bursts)
     return [bursts, table]
 
 
 def _ask(data, sji):
-    """irispy's parameters typed for ``data``, a slit-jaw image's if ``sji``, by name; or None for Cancel."""
+    """
+    What `sji_bursts` takes of the values typed for ``data``, if ``sji``, else `_si_iv_bursts`, its crop first; or None
+    for Cancel.
+    """
     dialog, form = analysis.form(f"IRIS: UV bursts in {data.label}")
     if sji:
-        sigma = QtWidgets.QDoubleSpinBox(objectName="sigma_factor", decimals=1, maximum=1000)
+        sigma = QtWidgets.QDoubleSpinBox(objectName="sigma_factor", decimals=1, minimum=0.1, maximum=1000)
         sigma.setValue(SIGMA_FACTOR)
         form.addRow("Threshold [standard deviations]:", sigma)
         pixels = QtWidgets.QSpinBox(objectName="min_pixels", minimum=1, maximum=10**6)
         pixels.setValue(MIN_PIXELS)
         form.addRow("Fewest pixels of a burst:", pixels)
-        return (
-            {"sigma_factor": sigma.value(), "min_pixels": pixels.value()} if analysis.accepted(dialog, form) else None
-        )
+        return (sigma.value(), pixels.value()) if analysis.accepted(dialog, form) else None
     threshold = QtWidgets.QLineEdit(objectName="threshold", placeholderText="irispy's, from the effective area")
     form.addRow("Threshold [DN / s, summed by 2]:", threshold)
     velocity = QtWidgets.QDoubleSpinBox(objectName="velocity_range", decimals=1, maximum=1000, suffix=" km / s")
@@ -247,14 +266,19 @@ def _ask(data, sji):
     median = QtWidgets.QDoubleSpinBox(objectName="median_factor", decimals=1, maximum=1000, specialValueText="off")
     median.setValue(MEDIAN_FACTOR)
     form.addRow("Particle-hit test, times the median:", median)
-    if not analysis.accepted(dialog, form):
-        return None
-    text = threshold.text().strip()
-    try:
-        value = float(text) if text else None
-    except ValueError:
-        raise ValueError(f"'{text}' is not a threshold in DN / s, such as 500.") from None
-    return {"threshold": value, "velocity_range": velocity.value(), "median_factor": median.value() or None}
+
+    def read():
+        text, value = threshold.text().strip(), None
+        if text:
+            try:
+                value = float(text)
+                if not 0 < value < np.inf:  # below 0 the faintest pixels would be bursts
+                    raise ValueError
+            except ValueError:
+                raise ValueError(f"'{text}' is not a threshold in DN / s, above 0, such as 500.") from None
+        return _crop(data, velocity.value()), value, velocity.value(), median.value() or None
+
+    return analysis.accepted(dialog, form, read)
 
 
 def _found(datasets):
@@ -280,10 +304,5 @@ def bursts_iris(data, data_collection):
     if parameters is None:
         return
     text, title = f"Detecting UV bursts in {data.label}…", "Could not detect UV bursts"
-    if sji:
-        analysis.start(data_collection, text, title, sji_bursts, data, *parameters.values(), said=_found, view=True)
-    else:
-        crop = _crop(data, parameters["velocity_range"])
-        analysis.start(
-            data_collection, text, title, _si_iv_bursts, data, crop, *parameters.values(), said=_found, view=True
-        )
+    find = sji_bursts if sji else _si_iv_bursts
+    analysis.start(data_collection, text, title, find, data, *parameters, said=_found, view=True)

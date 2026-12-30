@@ -2,7 +2,7 @@
 What every analysis action shares: the check that data is an IRIS raster window (`check`), the wavelength pixels of a
 range and the unit of its values (`window`, `unit`), the reader of its values a slab at a time (`read`, `slab_rows`,
 `slabs`) and irispy's cube of them (`cube`), the dataset its maps go in (`dataset`), its dialog (`form`, `accepted`),
-and the worker that computes it in the background, adds its result and opens its maps (`start`, `view`).
+and the worker that computes it in the background, adds its result and opens its maps (`start`, `wait`, `view`).
 """
 
 import gc
@@ -12,10 +12,11 @@ from functools import partial
 import numpy as np
 from glue.core.data import Data
 from glue.core.link_helpers import LinkSame
+from glue.core.util import disambiguate
 from glue_qt.utils.decorators import messagebox_on_error
 from glue_qt.utils.threading import Worker
 from glue_qt.viewers.image import ImageViewer
-from qtpy import QtWidgets
+from qtpy import QtCore, QtWidgets
 
 import astropy.units as u
 from astropy.nddata import StdDevUncertainty
@@ -23,11 +24,12 @@ from astropy.wcs.wcsapi.wrappers import SlicedLowLevelWCS
 
 from glue_solar import describe
 from glue_solar.glue_patches import _application, refresh_layer_actions
-from glue_solar.quicklook import _show, coordinator
+from glue_solar.quicklook import _show, coordinator, edit_point
 from glue_solar.sources.loaders.iris import (
     _AXIS_NAMES,
     _HPC,
     _RUNNING,
+    SAMPLED_EXPOSURE,
     WCS_LOCK,
     _GlueWCS,
     keep_hpc_linked,
@@ -104,8 +106,11 @@ def read(data, rows, wavelengths, rate=None):
         rate = data.find_component_id(f"{cid.label} DN / s") is not None
     if not rate:
         return values, None, at_ceiling(values)
-    # glue's derived component reads them again
-    seconds = data["Exposure time", (*rows[:-1], slice(0, 1), slice(0, 1))].astype(np.float32)
+    exposure, view = data.find_component_id(SAMPLED_EXPOSURE), (*rows, wavelengths)
+    if exposure is None:  # one a step
+        exposure, view = data.id["Exposure time"], (*rows[:-1], slice(0, 1), slice(0, 1))
+    # glue's derived component reads the values again
+    seconds = data[exposure, view].astype(np.float32)
     return per_second(values.astype(float), seconds), seconds, at_ceiling(values)
 
 
@@ -168,14 +173,38 @@ def dataset(data, label):
     return maps
 
 
-def accepted(dialog, form):
-    """Add OK and Cancel to ``form``, run ``dialog`` and say whether OK was pressed."""
+def with_times(maps, data):
+    """
+    ``maps``, a finished `dataset` of ``data``, with the ``Time`` of each step, if ``data`` has times, by whatever name
+    the user gave them, last: glue shows a dataset's first.
+    """
+    time = next((cid for cid in data.main_components if data.get_kind(cid) == "datetime"), None)
+    if time is not None:
+        times = data.get_component(time)
+        maps.add_component(type(times)(times.data[..., 0]), "Time")  # one a step, broadcast as those of ``data``
+    return maps
+
+
+def accepted(dialog, form, read=None):
+    """
+    Add OK and Cancel to ``form``, run ``dialog`` and say whether OK was pressed; or with ``read``, return what it gives
+    of the values typed, None for Cancel: an error it raises shows over the dialog, which stays open as it is.
+    """
+    taken = []
+
+    @messagebox_on_error("Could not apply the settings")
+    def ok():
+        taken.append(read())
+        dialog.accept()
+
     buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
-    buttons.accepted.connect(dialog.accept)
+    buttons.accepted.connect(ok if read else dialog.accept)
     buttons.rejected.connect(dialog.reject)
     form.addRow(buttons)
     accepted = dialog.exec() == QtWidgets.QDialog.Accepted
     dialog.deleteLater()  # else each run keeps a hidden dialog under the main window
+    if read:
+        return taken[0] if taken else None
     return accepted
 
 
@@ -195,7 +224,7 @@ def view(data_collection, result):
     on 4000255147's sit-and-stare. Return the last viewer opened, or None.
     """
     app, viewer = _application(data_collection), None
-    if app is None:  # its window closed meanwhile
+    if app is None:  # a script's, without a window
         return
     coord = coordinator(data_collection)
     for data in result if isinstance(result, list) else [result]:
@@ -210,6 +239,8 @@ def view(data_collection, result):
         # glue-qt's default mouse mode empties the edit subset, the Point, at a click with no tool on (#244)
         viewer.toolbar._default_mouse_mode.deactivate()
         viewer.toolbar._default_mouse_mode = None
+        viewer._edit_point = partial(edit_point, viewer)  # as a quicklook's panel's, which Follow/lock calls
+        viewer.figure.canvas.mpl_connect("button_press_event", viewer._edit_point)
         for group in coord._owners:  # the followed Point alone, as on the quicklook's panels
             if group is not coord.group:
                 _show(viewer, group, False)
@@ -220,10 +251,12 @@ def view(data_collection, result):
     return viewer
 
 
-def _add(data_collection, said, add, to_view, result):
-    if result is None:  # a run canceled
+def _add(data_collection, app, said, add, to_view, result):
+    if result is None or _application(data_collection) is not app:  # a run canceled, or its window closed meanwhile
         return
     if add is None:
+        for data in result if isinstance(result, list) else [result]:  # each run of an analysis its own name
+            data.label = disambiguate(data.label, [other.label for other in data_collection])
         data_collection.append(result)  # a list too
         keep_hpc_linked(data_collection)
     else:
@@ -231,7 +264,7 @@ def _add(data_collection, said, add, to_view, result):
     if to_view:
         view(data_collection, result)
     message = said(result) if said else None
-    status = status_bar(data_collection)  # none once its window closed meanwhile
+    status = status_bar(data_collection)
     if message and status is not None:  # in place of what it says while it is computed
         status.showMessage(message)
 
@@ -248,8 +281,9 @@ def clear(data_collection, text):
         status.clearMessage()
 
 
-def reraise(exc_info):
-    raise exc_info[1]
+def reraise(data_collection, app, exc_info):
+    if _application(data_collection) is app:  # else its window closed meanwhile
+        raise exc_info[1]
 
 
 def start(data_collection, text, title, function, *args, said=None, add=None, view=False):
@@ -257,13 +291,14 @@ def start(data_collection, text, title, function, *args, said=None, add=None, vi
     Compute ``function(*args)`` on glue-qt's `Worker`, while glue's status bar says ``text``, and add it, a dataset or
     a list, to ``data_collection``, or give it to ``add``, on the main thread, with ``view``, an analysis's, opening its
     maps (`view`), the status bar then saying ``said(result)``, if anything; or show its error in glue-qt's error box
-    ``title``; then refresh the right-click entries (`refresh_layer_actions`).
+    ``title``; then refresh the right-click entries (`refresh_layer_actions`). A run that outlives its glue window,
+    closed or replaced by another session's, adds and shows nothing.
     """
     worker = Worker(function, *args)
-    status = status_bar(data_collection)
-    worker.result.connect(partial(_add, data_collection, said, add, view))
+    app, status = _application(data_collection), status_bar(data_collection)
+    worker.result.connect(partial(_add, data_collection, app, said, add, view))
     # glue-qt's decorator, as its GLUE_TESTING bypass is in it alone
-    worker.error.connect(messagebox_on_error(title)(reraise))
+    worker.error.connect(messagebox_on_error(title)(partial(reraise, data_collection, app)))
     if status is not None:  # until the dataset is added or the error shown
         status.showMessage(text)
         worker.finished.connect(partial(clear, data_collection, text))
@@ -276,3 +311,10 @@ def start(data_collection, text, title, function, *args, said=None, add=None, vi
     # one slot, the last: one queued after the discard could run once the worker is collected, its slots freed (segfault)
     worker.finished.connect(finished)
     worker.start()
+
+
+def wait(function):
+    """Turn the event loop, but for the user's input, until every run of ``function`` (`start`) ended and was handled."""
+    flags = QtCore.QEventLoop.WaitForMoreEvents | QtCore.QEventLoop.ExcludeUserInputEvents
+    while any(worker.func is function for worker in _RUNNING):
+        QtWidgets.QApplication.processEvents(flags)

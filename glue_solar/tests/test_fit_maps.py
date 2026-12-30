@@ -7,6 +7,7 @@ seconds to start.
 
 import gc
 import sys
+import threading
 import weakref
 
 import dask.local
@@ -16,6 +17,7 @@ import numpy as np
 import pytest
 from glue.core.fitters import PolynomialFitter
 from glue.core.link_helpers import LinkSame
+from glue_qt.app.application import GlueApplication
 from glue_qt.viewers.profile import ProfileViewer
 from qtpy import QtWidgets
 
@@ -25,6 +27,7 @@ from astropy import constants
 from astropy.io import fits
 from astropy.modeling import models
 
+import glue_solar
 from glue_solar import describe
 from glue_solar.fitters import GaussianConstantFitter, _component
 from glue_solar.sources import analysis, fit_maps
@@ -118,6 +121,72 @@ def test_the_button_follows_the_viewer_s_iris_fit(app, qtbot, scan_path):
     assert button.toolTip() == f"Fit every spectrum of {raster.label} with this viewer's last IRIS fit"
 
 
+def test_a_failed_fit_shows_its_reason_alone(app, qtbot, monkeypatch, scan_path):
+    [raster] = raster_data([scan_path], ["Si IV 1403"])
+    app.data_collection.append(raster)
+    tools = profile(app, raster)
+    log = tools.ui.text_log
+    reason = (
+        "Gaussian + constant needs at least 4 finite, unsaturated samples in the range, one per free parameter, and "
+        "has 2: widen the range"
+    )
+
+    def broken(*args, **kwargs):
+        raise ValueError("x < 3 & y")
+
+    for narrow, said in ((True, reason), (False, "x < 3 & y")):
+        fit(qtbot, tools)
+        assert "Converged" in log.toPlainText()
+        assert log.lineWrapMode() == log.LineWrapMode.NoWrap  # its columns
+        assert tools._fit_artists
+        with monkeypatch.context() as patch:
+            if narrow:
+                tools.rng_mode.state.x_max = LINE[0] + 0.5
+            else:
+                patch.setattr(GaussianConstantFitter, "fit", broken)
+            tools.ui.button_fit.click()
+            tools.wait_for_fit()
+            qtbot.waitUntil(tools.ui.button_fit.isEnabled)
+        assert log.toPlainText() == f"Error during fitting: {said}"
+        assert log.lineWrapMode() == log.LineWrapMode.WidgetWidth
+        assert tools._fit_artists == []  # not the curve of the fit before
+
+
+@pytest.mark.parametrize("line", [models.Gaussian1D(), models.Lorentz1D()])
+@pytest.mark.parametrize("unit", ["Angstrom", "km / s"])
+def test_the_report_gives_a_line_as_every_spectrums_maps_do(app, qtbot, monkeypatch, scan_path, line, unit):
+    """
+    A window with one spectrum, a noisy line, its own Mean: the Profile fit's velocity, width and integrated intensity, and the
+    error of each, and of its background, are irispy's in the maps of every spectrum.
+    """
+    monkeypatch.setattr(iris, "LAZY", False)
+    [raster] = raster_data([scan_path], ["Si IV 1403"])
+    cid = raster.main_components[0]
+    values, one, wavelengths = np.full(raster.shape, np.nan, np.float32), (2, 20), describe.wavelengths(raster)[0]
+    noise = np.random.default_rng(1).normal(0, 1, wavelengths.size)
+    values[one] = 12 + 60 * np.exp(-0.5 * ((wavelengths - 1402.9) / 0.4) ** 2) + noise
+    raster.update_components({cid: values})
+    app.data_collection.append(raster)
+    tools = profile(app, raster, unit)
+    fitter = GaussianConstantFitter(components=[_component(models.Const1D()), _component(line)])
+    monkeypatch.setattr(GaussianConstantFitter, "__init__", lambda self, **kw: vars(self).update(vars(fitter)))
+    x_range = (np.array([1400.5, 1405.5]) * u.AA).to_value(unit, u.doppler_optical(REST * u.AA))
+    fit(qtbot, tools, x_range)
+    report = dict(row.split(" = ") for row in tools.ui.text_log.toPlainText().splitlines() if " = " in row)
+    maps = run(app, qtbot, tools)
+    report = {name.strip(): value.split(" ") for name, value in report.items()}
+    velocity = report["center_1"][3:]  # after the center, '±', and its error
+    assert report["integrated_intensity_1"][3:] == ["Å", "×", "DN_IRIS_FUV"]
+    for name, (value, _, error, *_), places in (
+        ("velocity_1", velocity, 2),
+        ("fwhm_velocity_1", report["fwhm_velocity_1"], 2),
+        ("integrated_intensity_1", report["integrated_intensity_1"], 3),
+        ("amplitude_0", report["amplitude_0"], 3),
+    ):
+        assert float(value) == pytest.approx(maps[name][one], abs=2 * 10.0**-places), name
+        assert float(error) == pytest.approx(maps[f"{name} error"][one], rel=0.06), name
+
+
 def test_each_viewer_fits_the_window_with_its_own_fit(app, qtbot, scan_path, calls, once):
     """Of two Profile viewers of a window, each button takes its own viewer's fit, the second's the newer."""
     [raster] = raster_data([scan_path], ["Si IV 1403"])
@@ -131,6 +200,41 @@ def test_each_viewer_fits_the_window_with_its_own_fit(app, qtbot, scan_path, cal
     for call, model, (low, high) in zip(calls, fitted, (LINE, narrow), strict=True):
         np.testing.assert_array_equal(call["world"][0].value, wavelengths[(wavelengths >= low) & (wavelengths <= high)])
         np.testing.assert_array_equal(call["model"].stddev_1.value, model.stddev_1.value)  # the width kept
+
+
+def test_a_fit_s_curve_goes_and_its_report_says_so_once_the_spectrum_changes(app, qtbot, scan_path):
+    [raster] = raster_data([scan_path], ["Si IV 1403"])
+    app.data_collection.append(raster)
+    tools = profile(app, raster)
+    tools.viewer.state.layers[0].visible = False
+    pixel = raster.pixel_component_ids
+    point = app.data_collection.new_subset_group("Point", pixel[0] == 2)
+    log, note = tools.ui.text_log, "The spectrum has changed since this fit:"
+
+    def click_fit():
+        tools.rng_mode.state.x_min, tools.rng_mode.state.x_max = LINE
+        tools.ui.button_fit.click()
+        tools.wait_for_fit()
+
+    click_fit()
+    qtbot.waitUntil(tools.ui.button_fit.isEnabled)
+    report = log.toPlainText()
+    assert report.startswith("Point\nConverged")
+    tools.viewer.layers[1].update()  # as glue does as a layer is added: the same spectrum computed again
+    assert (len(tools._fit_artists), log.toPlainText()) == (2, report)
+    for step in (3, 4):
+        point.subset_state = pixel[0] == step
+        assert (tools._fit_artists, log.toPlainText()) == ([], f"{note}\n{report}")  # to be read and copied
+    tools.ui.button_clear.click()
+    point.subset_state = pixel[0] == 2
+    assert log.toPlainText() == ""
+    click_fit()
+    point.subset_state = pixel[0] == 3  # before the fit's end is handled
+    qtbot.waitUntil(lambda: log.toPlainText() == f"{note}\n{report}")
+    assert tools._fit_artists == []
+    click_fit()
+    qtbot.waitUntil(tools.ui.button_fit.isEnabled)
+    assert (len(tools._fit_artists), log.toPlainText().startswith("Point\nConverged")) == (2, True)
 
 
 def test_the_viewer_keeps_the_last_fit_of_each_dataset(app, qtbot, scan_path):
@@ -227,14 +331,16 @@ def test_the_profile_fit_of_a_window_maps_every_spectrum_into_one_linked_dataset
     # the Profile fit's model, a start per spectrum seeded from it, on dask's processes
     [call] = calls
     start = call["model"]
-    assert (start.param_names, start.bounds) == (fitted.param_names, fitted.bounds)
+    assert start.param_names == fitted.param_names
+    [wavelengths] = call["world"]
+    # the center within the samples fitted, as noise was fitted by lines far outside them, flagged as good fits
+    assert start.bounds == {**fitted.bounds, "mean_1": (wavelengths[0].value, wavelengths[-1].value)}
     assert start.mean_1.value.shape == raster.shape[:2]
     np.testing.assert_array_equal(start.stddev_1.value, fitted.stddev_1.value)  # the width kept
     assert (call["fitting_axes"], call["fitter_kwargs"]["filter_non_finite"]) == (2, True)
     assert call["fit_info"] == ("param_cov", "success", "active_mask")  # what irispy reads, not every fit's Jacobian
     assert call["scheduler"].func is dask.local.get_sync  # dask.multiprocessing.get, patched
     assert str(call["data_unit"]) == "DN_IRIS_FUV"
-    [wavelengths] = call["world"]
     assert wavelengths.unit == u.AA
     assert LINE[0] <= wavelengths[0].value < wavelengths[-1].value <= LINE[1]
     assert call["data"].shape == (*raster.shape[:2], len(wavelengths))
@@ -246,7 +352,7 @@ def test_the_profile_fit_of_a_window_maps_every_spectrum_into_one_linked_dataset
     maps_first = ["velocity_1", "fwhm_1", "fwhm_velocity_1", "integrated_intensity_1"]
     labels = [cid.label for cid in maps.main_components]
     assert labels[:9] == [label + end for label in maps_first for end in ("", " error")] + ["quality"]
-    assert labels[9:] == [label + end for label in fitted.param_names for end in ("", " error")]
+    assert labels[9:] == [*(label + end for label in fitted.param_names for end in ("", " error")), "Time"]
     units = {cid.label: maps.get_component(cid).units for cid in maps.main_components}
     assert [units[label] for label in (*maps_first, "quality")] == [
         "km / s",
@@ -260,9 +366,11 @@ def test_the_profile_fit_of_a_window_maps_every_spectrum_into_one_linked_dataset
         "STARTOBS": raster.meta["STARTOBS"],
         "fit_rest_wavelength": 1402.77,
         "fit_range": (wavelengths[0].value, wavelengths[-1].value),
+        "fit_model": fit_maps._model_text(fit_maps._last_fit(raster, fitted)[0]),
     }
     assert np.isnan(maps["velocity_1"][missing]).all()
     assert (maps["quality"][missing] == 1).all()  # irispy's no fit
+    assert LINE[0] <= np.nanmin(maps["mean_1"]) < np.nanmax(maps["mean_1"]) <= LINE[1]
     [*_, viewer] = app.viewers[0]  # glue's Image viewer of its first map
     assert viewer.state.layers[0].attribute is maps.main_components[0]
     assert link_hpc(collection) == []
@@ -299,6 +407,31 @@ def test_saturated_samples_are_left_out_of_the_fits(app, qtbot, monkeypatch, sca
     [sample] = np.flatnonzero(wavelengths.value == describe.wavelengths(raster)[0][peak])
     assert cube.mask[:, 10, sample].all()
     np.testing.assert_array_equal(call["data"], np.where(cube.mask, np.nan, cube.data))
+
+
+def test_a_spectrum_with_fewer_samples_than_free_parameters_is_not_fitted(app, qtbot, scan_path, calls, once):
+    """The fewest usable samples 'Fit every spectrum' fits are those the Profile fit does: one per free parameter."""
+    with fits.open(scan_path, mode="update", do_not_scale_image_data=True) as hdulist:  # Si IV 1403's raw int16
+        hdulist[5].data[:, 10:12] = 0
+        [raster] = raster_data([scan_path], ["Si IV 1403"])
+        [low, high] = np.searchsorted(describe.wavelengths(raster)[0], LINE)
+        for slit, usable in ((10, 3), (11, 4)):  # the others saturated, left out
+            hdulist[5].data[:, slit, low + usable : high] = 32760
+            hdulist[5].data[:, slit, low + 1] = 100  # a line
+    [raster] = raster_data([scan_path], ["Si IV 1403"])
+    app.data_collection.append(raster)
+    tools = profile(app, raster)
+    fitted = fit(qtbot, tools)
+    fitter, x = GaussianConstantFitter(), describe.wavelengths(raster)[0][low:high]
+    three, four = np.asarray(raster[raster.main_components[0]][0, 10:12, low:high])
+    with pytest.raises(ValueError, match="needs at least 4 finite, unsaturated samples in the range, .* and has 3"):
+        fitter.fit(x, three, None, fitter.constraints, three >= 16182)
+    fitter.fit(x, four, None, fitter.constraints, four >= 16182)
+    maps = run(app, qtbot, tools)
+    assert (maps["quality"][:, 10] == 1).all()  # irispy's no fit
+    assert all(np.isnan(maps[name][:, 10]).all() for name in fitted.param_names)
+    assert (maps["quality"][:, 11] != 1).all()
+    assert np.isfinite(maps["mean_1"][:, 11]).all()
 
 
 def test_the_fit_reaches_the_window_in_angstrom_with_its_settings(app, qtbot, monkeypatch, scan_path, calls):
@@ -363,7 +496,7 @@ def test_a_fit_in_km_s_maps_as_the_same_fit_in_angstrom(app, qtbot, scan_path, c
     for name in angstrom["model"].param_names:
         np.testing.assert_allclose(getattr(km_s["model"], name).value, getattr(angstrom["model"], name).value, 1e-6)
     assert [cid.label for cid in maps[1].main_components] == [cid.label for cid in maps[0].main_components]
-    for cid in maps[0].main_components:
+    for cid in maps[0].main_components[:-1]:  # all but Time
         np.testing.assert_allclose(maps[1][cid.label], maps[0][cid], rtol=1e-6, atol=1e-9, err_msg=cid.label)
 
 
@@ -406,6 +539,10 @@ def test_c_ii_built_in_settings_fits_one_spectrum_then_the_window(app, qtbot, mo
     )
     maps = run(app, qtbot, tools)
     [call] = calls
+    terms, *limits = maps.meta["fit_model"].split("; ")  # a record of it
+    assert [term.split("(")[0] for term in terms.split(" + ")] == ["<Gaussian1D"] * 3 + ["<Polynomial1D"]
+    assert "mean=1334." in terms
+    assert {"mean_1 = mean_0 * 1 + 1.1305", "mean_2 = mean_0 * 1 + 1.1756", "amplitude_1 >= 0"} <= {*limits}
     assert {name for name, tie in call["model"].tied.items() if tie} == {"mean_1", "mean_2"}
     assert {f"velocity_{line}" for line in (0, 1, 2)} <= {cid.label for cid in maps.main_components}
     fits = np.isfinite(maps["mean_0"])
@@ -504,6 +641,8 @@ def test_cancel_adds_nothing(app, qtbot, monkeypatch, scan_path):
     shown = []
     monkeypatch.setenv("GLUE_TESTING", "False")  # glue raises the error instead while testing
     monkeypatch.setattr(QtWidgets.QMessageBox, "exec_", lambda box: shown.append(box.text()))
+    pressed, posttask = threading.Event(), fit_maps._Progress._posttask  # a fast computer fits all of it before Cancel
+    monkeypatch.setattr(fit_maps._Progress, "_posttask", lambda *args: pressed.wait(60) and posttask(*args))
     tools.button_fit_every.click()
     tools.button_fit_every.click()  # while it runs: one run a dataset
     [dialog] = app.findChildren(QtWidgets.QProgressDialog)
@@ -511,11 +650,31 @@ def test_cancel_adds_nothing(app, qtbot, monkeypatch, scan_path):
     qtbot.waitUntil(lambda: dialog.maximum() > 0, timeout=60000)  # the tasks counted
     [cancel] = dialog.findChildren(QtWidgets.QPushButton)
     cancel.click()
+    pressed.set()
     # after the chunk being fitted, which a slow runner takes seconds over
     qtbot.waitUntil(lambda: not iris._RUNNING and not app.findChildren(QtWidgets.QProgressDialog), timeout=60000)
     assert len(collection) == 1
     assert shown == [f"Could not fit the line maps\nThe line fit maps of {raster.label} are being computed."]
     assert app.statusBar().currentMessage() == ""
+
+
+def test_the_fit_of_every_spectrum_ends_with_its_window(qtbot, monkeypatch, scan_path, calls):
+    glue_solar.setup()
+    app = GlueApplication()  # not given to qtbot, which cannot close a window glue-qt deletes as it closes
+    [raster] = raster_data([scan_path], ["Si IV 1403"])
+    app.data_collection.append(raster)
+    tools = profile(app, raster)
+    fit(qtbot, tools)
+    gone, starts = threading.Event(), irispy.utils.fitting.starts_from_model
+    monkeypatch.setattr(irispy.utils.fitting, "starts_from_model", lambda *args: gone.wait(60) and starts(*args))
+    tools.button_fit_every.click()
+    [worker] = iris._RUNNING
+    results = []
+    worker.result.connect(results.append)
+    app.destroyed.connect(lambda: gone.set())
+    qtbot.addWidget(app._reset_session())  # as Open Session and 'Restore last session' replace it
+    qtbot.waitUntil(lambda: not iris._RUNNING, timeout=60000)
+    assert results == [None]  # canceled, not fitted to the end
 
 
 def test_refusals_show_why(app, qtbot, monkeypatch, scan_path):
@@ -539,7 +698,9 @@ def test_refusals_show_why(app, qtbot, monkeypatch, scan_path):
     fit(qtbot, tools)
     tools.button_fit_every.click()
     tools.viewer.state.layers[0].attribute = raster.main_components[0]
-    fit(qtbot, tools)
+    fitted = fit(qtbot, tools)
+    fitted.mean_1 = 1404.2  # by its wing, which irispy refuses once the run began
+    tools.button_fit_every.click()
     monkeypatch.setattr(fit_maps, "rest_wavelength", lambda data: None)
     tools.button_fit_every.click()
     title = "Could not fit the line maps\n"
@@ -549,6 +710,8 @@ def test_refusals_show_why(app, qtbot, monkeypatch, scan_path):
         f"{last} is of the sum of its spectra, which scales its amplitudes: fit their Mean or Median.",
         f"{last} is against pixels: fit against its wavelength, in a length such as Angstrom or in km / s.",
         f"{last} is of {mask.label}: fit its values, in DN or DN / s.",
+        f"{last} has a line at 1404.200 Å, outside the wavelengths fitted, 1401.938 to 1403.465 Å: fit again over a "
+        "range with the line inside it.",
         f"{raster.label} has no rest wavelength: set one with 'Set rest wavelength…'.",
     ]
     assert len(collection) == 1

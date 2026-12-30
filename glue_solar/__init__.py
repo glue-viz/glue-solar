@@ -11,10 +11,12 @@ from functools import partialmethod
 import glue.config
 import qtpy
 from glue.config import fit_plugin, menubar_plugin, stretches, unit_converter
-from glue.core import Data
+from glue.core import Data, HubListener
+from glue.core.message import Message
 from glue.core.state import GlueSerializer
 from glue.logger import logger
 from glue.utils import unbroadcast
+from glue_qt.app.splash_screen import QtSplashScreen
 from glue_qt.config import keyboard_shortcut, layer_action
 from glue_qt.utils.decorators import messagebox_on_error
 from glue_qt.viewers.image import ImageViewer
@@ -89,15 +91,34 @@ def _last_session():
     return os.path.join(glue.config.CFG_DIR, "glue-solar-last-session.glu")
 
 
+def _not_kept(app, why):
+    """Say in a box why the session of ``app`` is not kept as the last session; True where glue is not to quit then."""
+    box = QtWidgets.QMessageBox
+    text = f"This session was not kept: {why} OK quits without it."
+    return box.information(app, "Restore last session", text, box.Ok | box.Cancel, box.Cancel) == box.Cancel
+
+
 @messagebox_on_error("Could not keep this session for 'Restore last session'")  # the app has no terminal
 def _save_last_session(app):
     """
     Keep the session of ``app``, a shown glue application with data, as the last session, as glue's Export Session
-    writes it with absolute paths to the files; one over 1 MB or that glue cannot save raises, leaving the last session
-    as it was.
+    writes it with absolute paths to the files. One whose datasets hold over 1 MB of values, over 10 MB in all, or that
+    glue would not open again leaves the last session as it was, which a box says (`_not_kept`), and one that glue
+    cannot save raises. True where the user cancels quitting there; a large one exported or opened (`_session_changed`)
+    and left as it was needs no box.
     """
     if not app.isVisible() or not len(app.data_collection):
         return
+    # glue-core 1.28.0 cannot open such a viewer again; a quicklook's panels, opened again by glue-solar, it can
+    plain = [viewer for tab in app.viewers for viewer in tab if not hasattr(viewer, "_solar_key")]
+    if any(not getattr(layer, "stretch_global", True) for viewer in plain for layer in viewer.state.layers):
+        return _not_kept(
+            app,
+            "'Per-frame limits' is on in an Image viewer outside a quicklook, and glue cannot open such a session. "
+            "To keep it, press Cancel and turn that off.",
+        )
+    saved = getattr(app, "_solar_saved", None) is not None
+    export = "To keep such work, press Cancel and choose File → Export Session."
     held = sum(  # the values glue would save, not their files: less than the session, measured before encoding
         unbroadcast(component.data).nbytes  # a broadcast component saves its values before the broadcast
         for data in app.data_collection
@@ -106,10 +127,11 @@ def _save_last_session(app):
         if not hasattr(component, "_load_log")
     )
     if held > 1e6:
-        raise ValueError(f"its data hold {held / 1e6:.1f} MB of values, over 1 MB")
+        why = f"its datasets hold {held / 1e6:.1f} MB of values not in files, over 1 MB. {export}"
+        return not saved and _not_kept(app, why)
     state = GlueSerializer(app, absolute_paths=True).dumps(indent=2)
-    if len(state) > 1e6:  # data saved with their values, not their files
-        raise ValueError(f"the session is {len(state) / 1e6:.1f} MB, over 1 MB")
+    if len(state) > 1e7:  # a repeated raster's links hold a number a scan: 5 MB for 1230 scans
+        return not saved and _not_kept(app, f"it takes {len(state) / 1e6:.1f} MB, over 10 MB. {export}")
     os.makedirs(glue.config.CFG_DIR, exist_ok=True)
     with tempfile.NamedTemporaryFile("w", dir=glue.config.CFG_DIR, suffix=".glu", delete_on_close=False) as file:
         file.write(state)
@@ -119,6 +141,7 @@ def _save_last_session(app):
 
 _glue_close_event = None  # glue-qt's ``GlueApplication.closeEvent``, once `setup` wraps it
 _glue_init = None  # glue-qt's ``GlueApplication.__init__``, once `setup` wraps it
+_glue_session_changed = None  # glue-qt's ``GlueApplication._on_session_changed``, once `setup` wraps it
 
 
 def _init(self, *args, **kwargs):
@@ -132,15 +155,29 @@ def _init(self, *args, **kwargs):
     self.setWindowIcon(icon)
 
 
+def _session_changed(self, name):
+    """
+    glue-qt's ``GlueApplication._on_session_changed``, for a session just exported to the file ``name`` or opened from
+    it, noting so until glue broadcasts a change of its data, links or subsets.
+    """
+    _glue_session_changed(self, name)
+    self._solar_saved = HubListener()  # which the hub holds weakly
+    self.session.hub.subscribe(self._solar_saved, Message, handler=lambda message: setattr(self, "_solar_saved", None))
+
+
 def _close_event(self, event):
     """
-    glue-qt's ``GlueApplication.closeEvent``, keeping the session first, while its viewers are open, on quit only: the
-    window another session replaces (Open Session, Reset Session, 'Restore last session') has glue-qt's
-    ``_new_application``, and keeping it would swap sessions at each restore.
+    glue-qt's ``GlueApplication.closeEvent``, writing a movie being saved in full first, and keeping the session, while
+    its viewers are open, on quit only: the window another session replaces (Open Session, Reset Session, 'Restore last
+    session') has glue-qt's ``_new_application``, and keeping it would swap sessions at each restore. Glue stays open
+    where the user cancels in the box that says the session is not kept.
     """
+    tools.finish_saving(self)
     if not hasattr(self, "_new_application"):
         try:
-            _save_last_session(self)
+            if _save_last_session(self):
+                event.ignore()
+                return
         except Exception as error:  # glue closes whatever happens
             logger.warning(f"glue-solar kept no last session: {error}")
     _glue_close_event(self, event)
@@ -170,7 +207,26 @@ def _add_keys(viewer, keys):
 
 
 def setup():
-    global _glue_close_event, _glue_init
+    """
+    Set glue-solar up (`_setup`): in glue with a box saying what failed, which glue logs only at info level, not shown;
+    without a Qt application, as in a script, whose box nobody could close, raising it.
+    """
+    _setup() if QtWidgets.QApplication.instance() is None else _setup_in_glue()
+
+
+@messagebox_on_error("glue-solar did not set up in full, so some of its tools or menu entries are missing")
+def _setup_in_glue():
+    try:
+        _setup()
+    except Exception:
+        for widget in QtWidgets.QApplication.topLevelWidgets():
+            if isinstance(widget, QtSplashScreen):  # which would stay on top of the box
+                widget.hide()
+        raise
+
+
+def _setup():
+    global _glue_close_event, _glue_init, _glue_session_changed
     # Every sunpy colormap, under its own name; glue-qt draws each one's icon once (`glue_patches.update_icons`)
     for name in sorted(cmlist):
         _add_colormap(name)
@@ -192,11 +248,9 @@ def setup():
             tools.RasterOverlaysTool,
             tools.FieldOfViewTool,
             tools.DKISTFootprintsTool,
+            tools.CursorReadoutTool,
         ],
     }
-    # glue-qt with its own readout (glue-viz/glue-qt#74, draft) does not need ours
-    if not hasattr(ImageViewer, "cursor_status"):
-        menus[tools.ViewTool].append(tools.CursorReadoutTool)
     # Right after glue's Home, Pan and Zoom, so that a narrow viewer moves glue's region tools, Pixel, Contrast/Bias and
     # the Profile viewer button behind the toolbar's » button first; without glue-qt's Slice Extraction ("slice"), as
     # Path diagram replaces it: glue loads its plugin before or after this one, in its entry points' order, so
@@ -209,8 +263,6 @@ def setup():
     # glue-qt 0.4.2's Profile viewer button has neither text nor tooltip
     if ProfileViewerTool.tool_tip is None:
         ProfileViewerTool.tool_tip = "Open a Profile viewer of this viewer's data along a slider's axis"
-    from glue.plugins.tools import python_export  # noqa: F401, registers glue's "save:python", as its plugin does
-
     for viewer, tool in ((ImageViewer, tools.SaveSequenceTool), (ProfileViewer, tools.SaveProfileTool)):
         if tool.tool_id not in viewer.subtools["save"]:
             # a copy, as glue makes for its own entry: the Matplotlib viewers share the list
@@ -247,3 +299,6 @@ def setup():
         _glue_close_event, GlueApplication.closeEvent = GlueApplication.closeEvent, _close_event
     if GlueApplication.__init__ is not _init:
         _glue_init, GlueApplication.__init__ = GlueApplication.__init__, _init
+    if GlueApplication._on_session_changed is not _session_changed:
+        _glue_session_changed = GlueApplication._on_session_changed
+        GlueApplication._on_session_changed = _session_changed

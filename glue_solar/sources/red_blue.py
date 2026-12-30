@@ -58,7 +58,7 @@ def _red_blue(data, rest, wavelengths, velocities, step, crop, unit):
     )
     for name, parts in maps.items():
         asymmetry.add_component(Component(np.concatenate(parts).reshape(data.shape[:-1])), name)
-    return asymmetry
+    return analysis.with_times(asymmetry, data)
 
 
 def red_blue_asymmetry(data, rest, wavelengths=WAVELENGTHS, velocities=VELOCITIES, step=STEP):
@@ -69,9 +69,9 @@ def red_blue_asymmetry(data, rest, wavelengths=WAVELENGTHS, velocities=VELOCITIE
 
     How it is computed is in :ref:`Line maps <glue_solar_users_guide_iris_line_moments>`. Its components are irispy's:
     ``red_blue_asymmetry``, NaN where it is not computed, and ``quality``, an `~irispy.utils.red_blue.RBAQualityFlag`
-    code, 0 where it is; a pixel with a saturated sample taken is flagged saturated. ``meta`` holds the observation's
-    ``OBSID`` and ``STARTOBS``, ``red_blue_rest``, ``red_blue_wavelengths``, ``red_blue_velocities`` and
-    ``red_blue_step``.
+    code, 0 where it is; a pixel with a saturated sample taken is flagged saturated. ``Time``, last, is that of each
+    raster step. ``meta`` holds the observation's ``OBSID`` and ``STARTOBS``, ``red_blue_rest``,
+    ``red_blue_wavelengths``, ``red_blue_velocities`` and ``red_blue_step``.
 
     Parameters
     ----------

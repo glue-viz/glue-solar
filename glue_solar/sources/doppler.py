@@ -61,7 +61,7 @@ def _doppler(data, rest, velocities, normalized, wings, unit):
         ratio = np.divide(difference, red + blue, out=np.full(red.shape, np.nan), where=positive)
         for k, v in enumerate(velocities):
             doppler.add_component(Component(ratio[..., k]), f"(red - blue) / (red + blue) {v:g} km / s")
-    return doppler
+    return analysis.with_times(doppler, data)
 
 
 def doppler_image(data, rest, velocities=VELOCITIES, normalized=False):
@@ -74,8 +74,9 @@ def doppler_image(data, rest, velocities=VELOCITIES, normalized=False):
     ``rest * (1 ± v / c)``, the optical Doppler shift of velocity v, between the two samples about it; NaN where
     either sample is missing or saturated, as the window's mask marks the Level 2 ceiling, 16182 DN. Its
     components are ``red - blue <v> km / s``, in that unit, positive for a brighter red wing, and with ``normalized``,
-    ``(red - blue) / (red + blue) <v> km / s``, NaN where a wing is not positive. ``meta`` holds the observation's
-    ``OBSID`` and ``STARTOBS``, ``doppler_rest``, ``doppler_velocities`` and ``doppler_sign``, ``"red - blue"``.
+    ``(red - blue) / (red + blue) <v> km / s``, NaN where a wing is not positive, then ``Time``, that of each raster
+    step. ``meta`` holds the observation's ``OBSID`` and ``STARTOBS``, ``doppler_rest``, ``doppler_velocities`` and
+    ``doppler_sign``, ``"red - blue"``.
 
     Parameters
     ----------

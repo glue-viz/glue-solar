@@ -21,8 +21,6 @@ Loading
 
 - **Files in use:** don't overwrite, move or unplug a file while its data are loaded. They are read
   from it as they are viewed, and glue can crash.
-- **SST cubes:** open maps before SST cubes, and cubes without Stokes before those with. Otherwise
-  glue shows an error as they load, although the data load.
 - **Mosaics of many tiles:** linking the tiles of a large mosaic, such as DL-NIRSP's, takes a while,
   and so does each draw of them all in one Image viewer. Show only the tiles you need in a viewer.
 
@@ -47,6 +45,8 @@ Saving
 - **"Per-frame limits":** turn them off before saving a session. A session saved with them on in any
   Image viewer but a quicklook's panels does not open ("'NoneType' object has no attribute
   'add_callback'").
+- **Units:** a session opened again has lost the units of ``DN / s``, radiance and values minus their
+  mean spectrum, as glue does not save those of derived attributes. The values are unchanged.
 - **"Glue Session including data"** fails on IRIS data read from their files as they are viewed, on
   SST cubes and on DKIST datasets: save with relative paths to data.
 - **Data regridded on time** from data read as they are viewed do not save ("Don't know how to

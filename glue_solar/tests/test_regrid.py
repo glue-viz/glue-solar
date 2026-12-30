@@ -46,13 +46,14 @@ from glue_solar.tools import _exposure_label
 GAP = 100  # the first exposure of the sit-and-stare raster after the 10 left out
 
 
-def known_times(n, step, gap):
+def known_times(n, step, gap, late=0.3):
     """
     Seconds after STARTOBS of ``n`` exposures or frames every ``step`` s, with 10 left out before number ``gap``, one
-    early and one late by 0.45 steps, and the last 0.3 steps late, so that it fills the last two pixels.
+    early and one late by 0.45 steps, and the last ``late`` steps late: by 0.3 it fills the last two pixels, by less
+    than 0.25 the last alone.
     """
     seconds = step * (np.arange(n) + 10 * (np.arange(n) >= gap))
-    seconds[[gap // 5, gap // 3, -1]] += np.array([0.45, -0.45, 0.3]) * step
+    seconds[[gap // 5, gap // 3, -1]] += np.array([0.45, -0.45, late]) * step
     return seconds
 
 
@@ -73,11 +74,11 @@ def sit_and_stare(tmp_path, irispy_test_files):
 def expected_regrid(times):
     """
     The median step between ``times`` (s), and the index of the time nearest each multiple of it after the first time
-    up to the last (the earlier of two as near), or -1 where none is within 0.75 steps: by brute force.
+    up to 0.75 steps past the last (the earlier of two as near), or -1 where none is within 0.75 steps: by brute force.
     """
     seconds = (times - times[0]) / np.timedelta64(1, "s")
     step = np.median(np.diff(seconds))
-    distance = np.abs(np.arange(np.ceil(seconds[-1] / step) + 1)[:, None] * step - seconds)
+    distance = np.abs(np.arange(np.floor(seconds[-1] / step + 0.75) + 1)[:, None] * step - seconds)
     return step, np.where(distance.min(axis=1) <= 0.75 * step, distance.argmin(axis=1), -1)
 
 
@@ -130,7 +131,7 @@ def check_regrid(source, regridded):
 def test_a_sit_and_stare_regrids_at_its_median_exposure_step(monkeypatch, tmp_path, irispy_test_files):
     raster = sit_and_stare(tmp_path, irispy_test_files)
     regridded = regrid_on_time(raster)
-    # ceil(span / step) + 1 pixels, NaN where the 10 exposures were left out, and only there
+    # NaN where the 10 exposures were left out, and only there
     gaps = list(check_regrid(raster, regridded))
     assert gaps == list(range(GAP, GAP + 10))
     # its planes stay in the file: views of the source's, but in the gaps
@@ -150,22 +151,22 @@ def test_a_sit_and_stare_regrids_at_its_median_exposure_step(monkeypatch, tmp_pa
     np.testing.assert_array_equal(eager[eager.main_components[0]], regridded[regridded.main_components[0]])
 
 
-def test_a_slit_jaw_image_regrids_on_its_frame_times(tmp_path, irispy_test_files):
+@pytest.mark.parametrize(("late", "frames"), [(0.3, 73), (0.1, 72)])  # 0.1 added a frame past the last, all NaN
+def test_a_slit_jaw_image_regrids_on_its_frame_times(tmp_path, irispy_test_files, late, frames):
     path = with_times(int16_copy(find_irispy_test_file(irispy_test_files, SJI), tmp_path / SJI, [0]),
-                      known_times(62, 10.0, 30))
+                      known_times(62, 10.0, 30, late))
     sji = image_data(path)
     regridded = regrid_on_time(sji)
     assert list(check_regrid(sji, regridded)) == list(range(30, 40))
-    assert regridded.shape[0] == 73
+    assert regridded.shape[0] == frames
     assert set(_SJI_POINTING) <= set(sji.meta)
     # a regular time axis: steps after frame 0's time, as the slit-jaw image's own coordinates give it, up to its
-    # last frame's, which the last pixel, past it, takes
+    # last frame's, which a last pixel past it takes
     time = list(sji.coords.world_axis_physical_types).index("time")
     start, end = (sji.coords.pixel_to_world_values(0, 0, frame)[time] for frame in (0, sji.shape[0] - 1))
     pixels = np.arange(regridded.shape[0])
     times = regridded.coords.pixel_to_world_values(0, 0, pixels)[time]
-    np.testing.assert_allclose(times[:-1], start + pixels[:-1] * regridded.meta["time_step"], atol=1e-6)
-    assert start + pixels[-1] * regridded.meta["time_step"] > end == times[-1]
+    np.testing.assert_allclose(times, np.minimum(start + pixels * regridded.meta["time_step"], end), atol=1e-6)
 
 
 @pytest.mark.remote_data
@@ -332,6 +333,8 @@ def test_north_up_shows_a_rolled_slit_jaw_image_north_up(app, tmp_path):
     corners = np.meshgrid([-0.5, nx - 0.5], [-0.5, ny - 0.5], np.arange(nt))
     x, y, t = grid.coords.world_to_pixel_values(*sji.coords.pixel_to_world_values(*corners))
     assert np.all((x >= -0.5) & (x <= grid.shape[2] - 0.5) & (y >= -0.5) & (y <= grid.shape[1] - 0.5))
+    north_up_iris(sji, collection)
+    assert collection[-1].label == f"{grid.label}_01"
     np.testing.assert_allclose(t, corners[2], atol=1e-9)
     cid = sji.main_components[0]
     for frame in range(nt):
@@ -471,7 +474,7 @@ def test_rebin_takes_each_bins_mean_of_its_values_and_keeps_the_finite_mean(
         rebinned.coords.pixel_to_world_values(*zeros, np.arange(2)),
         rebinned.coords.pixel_to_world_values(*np.zeros((len(zeros), 2)), np.arange(2)),
     )
-    # the mean time and exposure time of each bin, NaN where one is 0 s, over which its DN / s are its values
+    # the mean time and exposure time of each bin, over which its DN / s are its values, NaN with DN of a 0 s step
     lead, along = (slice(None),) * (data.ndim - 2) + (0, 0), bins[:-2]  # per exposure, frame, or scan and step
     times = data[data.id["Time"]][lead]
     start = times.flat[0]
@@ -479,12 +482,57 @@ def test_rebin_takes_each_bins_mean_of_its_values_and_keeps_the_finite_mean(
     np.testing.assert_array_equal(rebinned[rebinned.id["Time"]][lead], mean)
     seconds = data["Exposure time"][lead]
     exposure = rebinned["Exposure time"][lead]
+    np.testing.assert_allclose(exposure, binned(np.where(seconds > 0, seconds, np.nan), along)[0], rtol=1e-6)
     zero = binned(seconds == 0, along)[0] > 0
-    np.testing.assert_allclose(exposure, np.where(zero, np.nan, binned(seconds, along)[0]), rtol=1e-6)
-    assert list(np.flatnonzero(np.isnan(exposure))) == ([1] if kind == "raster" else [])
-    np.testing.assert_allclose(
-        rebinned[f"{cid.label} DN / s"], values / exposure[..., None, None], rtol=1e-6, equal_nan=True
-    )
+    assert list(np.flatnonzero(zero)) == ([1] if kind == "raster" else [])
+    rate = values / np.where(zero, np.nan, exposure)[..., None, None]
+    np.testing.assert_allclose(rebinned[f"{cid.label} DN / s"], rate, rtol=1e-6, equal_nan=True)
+
+
+@pytest.mark.parametrize("missing", [0, np.nan])
+def test_a_bin_of_several_exposure_times_and_missing_samples_keeps_its_rate(monkeypatch, scan_path, missing):
+    """
+    DN / s are the bin's DN over the exposure times of the same samples, those of the missing ones left out, also of a
+    step of 0 s, as 3860107071's first, or NaN, as in a regridded gap, for glue and the analyses, also binned again;
+    the DN stay the mean of those present.
+    """
+    monkeypatch.setattr(iris, "LAZY", False)
+    monkeypatch.setattr(analysis, "SLAB", 1)
+    [data] = raster_data([scan_path], ["Si IV 1403"])
+    cid = data.main_components[0]
+    seconds = np.resize([1.0, 4.0, 4.0, 2.0], data.shape[0])[:, None, None]
+    seconds[2] = missing
+    values = np.where(np.isfinite(data[cid]), 5 * seconds, np.nan).astype(np.float32)  # 5 DN / s all over
+    values[1, ::3], values[2], values[4, 1::3] = np.nan, np.nan, np.nan
+    data.update_components({cid: values, data.id["Exposure time"]: np.broadcast_to(seconds, data.shape).copy()})
+    rebinned = rebin(data, (2, 2, 1))
+    np.testing.assert_allclose(rebinned[cid.label], binned(values, (2, 2, 1))[0], rtol=1e-6)
+    seconds[2] = np.nan
+    np.testing.assert_allclose(rebinned["Exposure time"][:, 0, 0], binned(seconds[:, 0, 0], (2,))[0])
+    assert rebinned["Exposure time of the samples"].dtype == np.float32  # as the DN
+    twice = rebin(rebinned, (2, 1, 3))
+    for result in (rebinned, twice):
+        rate = result[f"{cid.label} DN / s"]
+        np.testing.assert_allclose(rate[np.isfinite(result[cid.label])], 5, rtol=1e-6)
+        rows = (slice(1, 2), slice(3, None))
+        given, _, _ = analysis.read(result, rows, slice(2, 9))
+        np.testing.assert_allclose(given, rate[*rows, 2:9], rtol=1e-6)
+    # without bins of several exposure times, one a step still
+    assert "Exposure time of the samples" not in [cid.label for cid in rebin(data, (1, 2, 1)).main_components]
+
+
+@pytest.mark.parametrize(("apart", "sampled"), [(0.009, True), (3e-4, False)])  # the latter 0.13 ms at 0.5 s
+def test_exposure_times_a_little_apart_are_told_from_a_fixed_ones_jitter(monkeypatch, scan_path, apart, sampled):
+    monkeypatch.setattr(iris, "LAZY", False)
+    [data] = raster_data([scan_path], ["Si IV 1403"])
+    cid = data.main_components[0]
+    seconds = np.resize([1, 1 + apart], data.shape[0])[:, None, None]
+    values = np.broadcast_to(5 * seconds, data.shape).astype(np.float32)  # 5 DN / s all over
+    values[1::2] = np.nan
+    data.update_components({cid: values, data.id["Exposure time"]: np.broadcast_to(seconds, data.shape).copy()})
+    rebinned = rebin(data, (2, 1, 1))
+    assert ("Exposure time of the samples" in [cid.label for cid in rebinned.main_components]) == sampled
+    np.testing.assert_allclose(rebinned[f"{cid.label} DN / s"], 5, rtol=1e-6 if sampled else apart)
 
 
 def test_rebin_refuses_other_data_and_bins_that_do_not_fit(scan_path):

@@ -4,6 +4,7 @@ while irispy's test files hold float32.
 """
 
 import gzip
+import re
 import warnings
 from itertools import combinations
 
@@ -640,7 +641,7 @@ def hover(viewer, x, y):
     from glue_solar.tests.helpers import mouse
 
     mouse(viewer, "motion_notify_event", x, y)
-    return viewer.statusBar().currentMessage()
+    return viewer.statusBar().currentMessage().partition(" | ")[2]  # after the value
 
 
 def time_and_exposure(data, pixel):
@@ -673,12 +674,20 @@ def test_readout_gives_the_hovered_raster_steps_time_and_exposure(app, tmp_path,
         for step, slit in ((0, 10), (5, 50), (7, 100)):
             pixel = (*scans, step, slit, k)
             _, latitude, longitude = data.coords.pixel_to_world_values(*pixel[::-1])[:3]
-            position = f'{latitude:.2f}" {longitude:.2f}"'  # the wavelength is on the slider
+            position = f'lon {longitude:.2f}" lat {latitude:.2f}"'  # the wavelength is on the slider
             assert hover(viewer, step, slit).startswith(position + time_and_exposure(data, pixel))
-    # W switches WCSAxes to pixel positions, which the readout keeps
+    # W switches WCSAxes to pixel positions, which the readout keeps, to 0.1 pixel
     canvas = viewer.figure.canvas
     canvas.callbacks.process("key_press_event", KeyEvent("key_press_event", canvas, "w"))
-    assert time_and_exposure(stack, (2, 5, 50, k)).replace("world", "pixel") in hover(viewer, 5, 50)
+    after = time_and_exposure(stack, (2, 5, 50, k)).replace("world", "pixel")
+    assert re.match(r"[45]\.\d (49|50)\.\d" + re.escape(after), hover(viewer, 5, 50))
+    # the wavelength against the scans, the angles first there too
+    scans_viewer = app.new_data_viewer(ImageViewer, data=stack)
+    scans_viewer.state.x_att, scans_viewer.state.y_att = stack.pixel_component_ids[3], stack.pixel_component_ids[0]
+    scans_viewer.state.slices = (0, 7, 100, 0)
+    wavelength, latitude, longitude, *_ = stack.coords.pixel_to_world_values(k, 100, 7, 2)
+    text = f'lon {longitude:.2f}" lat {latitude:.2f}" {wavelength:.3f} Å '
+    assert hover(scans_viewer, k, 2).startswith(text)
     # the Pixel tool still selects a point
     select_point(viewer, 5, 50)
     assert viewer.toolbar.active_tool.tool_id == "image:point_selection"
@@ -711,12 +720,13 @@ def test_readout_reads_the_time_along_sit_and_stare_exposures_and_slit_jaw_frame
         # slit against time: the latitude along the slit
         viewer.state.x_att, viewer.state.y_att = raster.pixel_component_ids[0], raster.pixel_component_ids[1]
         viewer.state.slices = (0, 0, k)
-        assert hover(viewer, exposure, slit).startswith(f'{latitude:.2f}"' + time_and_exposure(raster, pixel))
+        assert hover(viewer, exposure, slit).startswith(f'lat {latitude:.2f}"' + time_and_exposure(raster, pixel))
     # a slit-jaw frame, and x against the frames
     viewer = app.new_data_viewer(ImageViewer, data=sji)
     viewer.state.slices = (30, 0, 0)
     longitude, latitude, _ = sji.coords.pixel_to_world_values(10, 20, 30)
-    assert hover(viewer, 10, 20).startswith(f'{longitude:.2f}" {latitude:.2f}"' + time_and_exposure(sji, (30, 20, 10)))
+    position = f'lon {longitude:.2f}" lat {latitude:.2f}"'
+    assert hover(viewer, 10, 20).startswith(position + time_and_exposure(sji, (30, 20, 10)))
     viewer.state.slices = (AggregateSlice(slice(10, 15), 12, np.nansum), 0, 0)  # a Collapse: its middle frame's
     assert time_and_exposure(sji, (12, 20, 10)) in hover(viewer, 10, 20)
     viewer.state.x_att, viewer.state.y_att = sji.pixel_component_ids[0], sji.pixel_component_ids[2]
@@ -769,7 +779,8 @@ def test_subset_exports_of_lazy_data(tmp_path, int16_raster):
     values = np.full(oracle.shape, np.nan, np.float32)
     values[2, 5] = oracle[2, 5]
     np.testing.assert_array_equal(fits.getdata(tmp_path / "point.fits", lazy_result.main_components[0].label), values)
-    # and its mask, unsigned, whole
+    # and its mask, of 8 bits, whole, beside an image of the subset
+    np.testing.assert_array_equal(fits.getdata(tmp_path / "point.fits", "SUBSET"), point.to_mask())
     mask = fits.getdata(tmp_path / "point.fits", lazy_result.derived_components[0].label)
     assert mask.dtype == np.uint8
     np.testing.assert_array_equal(mask, np.isnan(oracle))
@@ -797,11 +808,25 @@ def test_a_lazy_window_exports_a_section_at_a_time_as_glue_exports_it(monkeypatc
     assert (tmp_path / "sections.fits").read_bytes() == (tmp_path / "glue.fits").read_bytes()
 
 
-def test_a_subset_export_gives_each_integer_component_its_own_blank(tmp_path):
+def test_a_subset_export_blanks_each_integer_component_and_marks_the_subset(tmp_path):
     from glue_solar import glue_patches
 
     data = Data(a=np.arange(6, dtype=np.int16).reshape(2, 3), b=np.arange(6, dtype=np.int32).reshape(2, 3), label="d")
     data.add_component(np.ones((2, 3)), "c")
+    for name, dtype in (("d", np.uint16), ("e", np.uint32), ("f", np.uint8)):  # whole outside the subset, all three
+        data.add_component(np.arange(6, dtype=dtype).reshape(2, 3), name)
+    identifiers = 2**63 + np.arange(6, dtype=np.uint64).reshape(2, 3)
+    data.add_component(identifiers, "g")
     glue_patches.export_fits(str(tmp_path / "subset.fits"), data.new_subset(data.id["a"] > 2))
     with fits.open(tmp_path / "subset.fits") as hdus:
-        assert [hdu.header.get("BLANK") for hdu in hdus] == [-32768, -(2**31), None]  # a, b and c
+        assert [hdu.header.get("BLANK") for hdu in hdus][:3] == [-32768, -(2**31), None]  # a, b and c
+        for name, kind in (("D", "f4"), ("E", "f8")):
+            assert hdus[name].data.dtype.str[1:] == kind
+            np.testing.assert_array_equal(hdus[name].data, [[np.nan] * 3, [3, 4, 5]])
+        np.testing.assert_array_equal(hdus["F"].data, data["f"])  # 8 bits hold no blank to spare
+        np.testing.assert_array_equal(hdus["G"].data, identifiers)  # nor does a float hold 64
+        np.testing.assert_array_equal(hdus["SUBSET"].data, [[0] * 3, [1] * 3])
+    glue_patches.export_fits(str(tmp_path / "data.fits"), data)
+    with fits.open(tmp_path / "data.fits") as hdus:
+        assert [hdu.name for hdu in hdus] == list("ABCDEFG")
+        assert hdus["D"].data.dtype == np.uint16

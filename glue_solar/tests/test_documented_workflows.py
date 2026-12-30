@@ -36,7 +36,7 @@ SNS = "iris_l2_20210905_001833_3620258102_{}.fits"
 
 
 def arcsec(text):
-    """The two angles of a WCSAxes readout such as '12" -34" (world)', in arcsec."""
+    """The angles of a readout such as 'lon 12.00" lat -34.00" (world)', in arcsec."""
     return [float(value.replace("−", "-")) for value in re.findall(r"(−?-?[\d.]+)\"", text)]
 
 
@@ -96,10 +96,11 @@ def test_browser_stacks_scans_into_4d_data_with_per_pixel_time(qtbot, irispy_tes
     )
     entries = [observation.child(i) for i in range(observation.childCount())]
     next(entry for entry in entries if entry.text(0).startswith("C II 1336")).setCheckState(0, Qt.Checked)
+    dialog.stack.setChecked(False)
     load_selected(qtbot, dialog)
     assert [data.ndim for data in dialog.datasets] == [3] * len(scans)
 
-    dialog.stack.setChecked(True)
+    dialog.stack.setChecked(True)  # as the browser opens
     load_selected(qtbot, dialog)
     [stack] = dialog.datasets
     assert stack.ndim == 4
@@ -233,7 +234,7 @@ def test_adding_an_analysis(qtbot, registries, sns):
         values = np.fmax.reduce(data[cid], axis=-1)  # NaN where every sample is missing
         maps = analysis.dataset(data, f"{data.label} peak")
         maps.add_component(Component(values, units=data.get_component(cid).units), "peak")
-        return maps
+        return analysis.with_times(maps, data)
 
     @layer_action(
         "IRIS: peak map",

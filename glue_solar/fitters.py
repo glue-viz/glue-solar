@@ -21,6 +21,7 @@ from qtpy import QtWidgets
 from scipy import signal
 
 import astropy.units as u
+from astropy import constants
 from astropy.modeling import fitting, models
 
 from glue_solar import describe
@@ -246,6 +247,15 @@ class _Settings(QtWidgets.QDialog):
         self._read()
         if not self.components:
             raise ValueError("Add a component to fit.")
+        for index, (leaf, settings) in enumerate(self.components):
+            for name, setting in settings.items():
+                full, (lower, upper) = _name(name, index, self.components), setting["limits"] or (None, None)
+                if isinstance(leaf, _LINES) and name == leaf.param_names[-1]:  # a width, positive as `fit` keeps it
+                    lower = max(lower or 0, 0)
+                    if setting["value"] is not None and setting["value"] <= 0:
+                        raise ValueError(f"The width {full}, {setting['value']:g}, is not above 0.")
+                if None not in (lower, upper) and not lower < upper:
+                    raise ValueError(f"The lower bound of {full}, {lower:g}, is not below its upper bound, {upper:g}.")
         self.fitter.components = self.components
         super().accept()
 
@@ -260,8 +270,10 @@ class GaussianConstantFitter(AstropyFitter1D):
     peaks, of the sign the amplitude bounds of the lines so started agree on, if any, and its width that of its
     samples above half the peak, a Gaussian's standard deviation or a Lorentzian's full width at half maximum. An
     amplitude with no bounds keeps its start's sign, as a blend otherwise fits as one line up and one down. The
-    summary adds each center and its Doppler velocity from the layer's rest wavelength, how many saturated samples
-    were left out and how many kept include saturated pixels.
+    summary says why a fit did not converge and adds each line's center, its Doppler velocity and full width at half
+    maximum from the layer's rest wavelength and its integrated intensity, as irispy's ``maps_from_fit`` gives them,
+    each value's standard deviation, from the fit's covariance to first order, but for those a fixed or tied parameter
+    enters, how many saturated samples were left out and how many kept include saturated pixels.
     """
 
     label = "Gaussian + constant"
@@ -321,11 +333,11 @@ class GaussianConstantFitter(AstropyFitter1D):
             if constraints[name]["fixed"] and constraints[name]["value"] is None:
                 constraints[name]["value"] = start
         model, fitter = self._get_model_fitter(x, y, dy, constraints)
-        # widths positive, as irispy's: glue's `_get_model_fitter` sets an upper bound alone as (None, upper)
+        # widths positive, as irispy's, whatever the bounds set in Settings, as an upper one alone, (None, upper)
         for index, (leaf, _) in enumerate(self.components):
             width = getattr(model, _name(leaf.param_names[-1], index, self.components))
-            if isinstance(leaf, _LINES) and width.min is None:
-                width.min = models.Gaussian1D.stddev.bounds[0]
+            if isinstance(leaf, _LINES):
+                width.min = max(width.min or 0, 0)
         for name, (lower, upper) in model.bounds.items():  # a start from the data within the bounds set in Settings
             if not (model.fixed[name] or model.tied[name]):
                 parameter = getattr(model, name)
@@ -417,16 +429,44 @@ class GaussianConstantFitter(AstropyFitter1D):
         return artists
 
     def summarize(self, fit_result, x, y, dy=None):
-        model = fit_result[0]  # glue-qt summarizes with a new fitter, its components at their defaults
-        rest, unit = model.meta.get("rest_wavelength"), model.meta.get("x_unit")
-        text = f"{super().summarize(fit_result, x, y, dy)}\n"
-        for index, leaf in enumerate(_leaves(model)):
-            if isinstance(leaf, _LINES):
-                center = leaf.parameters[1]
-                text += f"\ncenter_{index} = {center:.6f}"
-                if rest is not None:
-                    velocity = (center * u.Unit(unit)).to_value(KM_S, u.doppler_optical(rest * u.AA))
-                    text += f", {velocity:+.2f} {KM_S} from {rest} Å"
+        model, fitter = fit_result  # glue-qt summarizes with a new fitter, its components at their defaults
+        rest, unit, leaves = model.meta.get("rest_wavelength"), model.meta.get("x_unit"), _leaves(model)
+        free = [name for name in model.param_names if not (model.fixed[name] or model.tied[name])]
+        covariance = fitter.fit_info["param_cov"]  # of the free parameters; None with no sample more than those
+
+        def error(**gradient):
+            """' ± ' and the standard deviation of what has ``gradient`` by parameter name."""
+            if covariance is None or not set(gradient) <= set(free):
+                return ""
+            slopes = np.array([gradient.get(name, 0) for name in free])
+            return f" ± {np.sqrt(slopes @ covariance @ slopes):.2g}"
+
+        converged, blank, *values = super().summarize(fit_result, x, y, dy).split("\n")
+        if not fitter.fit_info["success"]:  # glue says 'Converged' of any fit
+            converged = f"Not converged: {fitter.fit_info['message']}"
+        values = [value + error(**{value.split(" ")[0]: 1}) for value in values]
+        text = "\n".join([converged, blank, *values, ""])
+        angstrom, units = 1, [unit, model.meta.get("y_unit")]  # the integrated intensity's, in Angstrom where known
+        if rest is not None:
+            doppler, units[0] = u.doppler_optical(rest * u.AA), "Å"
+            zero, one = ([0, 1] * u.Unit(unit)).to_value(u.AA, doppler)
+            angstrom = one - zero
+            speed = constants.c.to_value(KM_S) / rest * angstrom
+        for index, leaf in enumerate(leaves):
+            if not isinstance(leaf, _LINES):
+                continue
+            gaussian = isinstance(leaf, models.Gaussian1D)
+            to_fwhm, to_area = (np.sqrt(8 * np.log(2)), np.sqrt(2 * np.pi)) if gaussian else (1, np.pi / 2)
+            amplitude, center, width = (_name(name, index, leaves) for name in leaf.param_names)
+            height, middle, spread = *leaf.parameters[:2], abs(leaf.parameters[2])
+            text += f"\ncenter_{index} = {middle:.6f}{error(**{center: 1})}"
+            if rest is not None:
+                velocity, fwhm = (middle * u.Unit(unit)).to_value(KM_S, doppler), to_fwhm * speed
+                text += f", {velocity:+.2f}{error(**{center: speed})} {KM_S} from {rest} Å"
+                text += f"\nfwhm_velocity_{index} = {fwhm * spread:.2f}{error(**{width: fwhm})} {KM_S}"
+            area = to_area * angstrom
+            text += f"\nintegrated_intensity_{index} = {area * height * spread:.5g}"
+            text += f"{error(**{amplitude: area * spread, width: area * height})} {' × '.join(filter(None, units))}"
         if count := model.meta.get("saturated"):
             text += f"\n{count} saturated sample{'s' if count > 1 else ''} left out"
         if count := model.meta.get("partly_saturated"):  # their mean biased low
@@ -466,8 +506,10 @@ def _fit(self, fitter, xlim=None):
     spectrum' take: the layer's rest wavelength and attribute, the viewer's x unit and function, the range, how many
     saturated samples it left out and how many it kept that include saturated DN; the viewer keeps its last IRIS fit of
     each dataset while the dataset lives, of the layer listed last where a dataset and a subset of it are both
-    fitted.
+    fitted; and the spectra any fit takes (`glue_solar.sources.fit_maps._Outdated`).
     """
+    layers = [layer for layer in self.viewer.layers if layer.enabled and layer.visible]
+    self._fitted = weakref.WeakKeyDictionary({layer: layer.state.profile for layer in layers})
     if not isinstance(fitter, GaussianConstantFitter):
         return _profile_fit(self, fitter, xlim)
     if not hasattr(ProfileTools, "_get_fitter"):  # else glue-qt gives its own, which its Settings set
@@ -488,6 +530,7 @@ def _fit(self, fitter, xlim=None):
                 model.meta.update(
                     rest_wavelength=_doppler_rest(layer.layer, state.x_att),
                     x_unit=state.x_display_unit,
+                    y_unit=state.y_display_unit or layer.layer.data.get_component(layer.state.attribute).units,
                     function=state.function,
                     attribute=layer.state.attribute.label,
                     x_range=tuple(sorted(xlim)),

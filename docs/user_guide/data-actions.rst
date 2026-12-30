@@ -5,8 +5,8 @@ Data actions
 ============
 
 These actions are in a dataset's right-click menu in the data collection. Regridding, rebinning,
-north up and dust removal add a new dataset, linked as the original is; only north up opens a
-viewer, so drag the others onto one.
+north up and dust removal add a new dataset, linked as the original is, named ``…_01`` and on where
+another has its name; only north up opens a viewer, so drag the others onto one.
 
 .. _glue_solar_users_guide_iris_regrid:
 
@@ -36,8 +36,11 @@ To trade resolution for signal, choose "IRIS: rebin…" on a raster window, stac
 AIA cutout and type the pixels in a bin along each axis, 2 by 2 in space at first. It adds
 ``<label> rebinned <bins>``, such as ``… rebinned 2x2x1``. Each pixel is the mean of its bin, missing
 samples left out, and pixels past the last whole bin are dropped.
-``Time`` and ``Exposure time`` are the bin's means. A rebinned window's line moments are those of
-each bin's mean, without error maps.
+``Time`` and ``Exposure time`` are the bin's means, exposure times of 0 s left out. Where a bin's
+exposure times differ, its DN / s are over those of the samples present, their mean in ``Exposure time
+of the samples``. A rebinned window's line moments are those of each bin's mean, without error maps. A
+bin with only some samples saturated is not marked saturated, and its mean is too low: check the
+original there.
 
 .. _glue_solar_users_guide_iris_pointing:
 
@@ -47,9 +50,9 @@ Shifting the pointing
 IRIS pointing can be off by an arcsecond or two between a slit-jaw image and its raster, or against
 AIA. Choose "IRIS: shift pointing…" and type Δx and Δy in arcsec, added to the helioprojective
 longitude and latitude; 0, 0 removes the offset. A raster window shifts with the other windows of its
-file. Every viewer, readout and link follows, and so do the data made from it. Chosen on those, it
-shifts the dataset they were made from. Only IRIS data shift: shift them against a map. Draw a
-quicklook's region again after shifting its dataset.
+file. Every viewer, readout, link and light curve at the point follows, and so do the data made from
+it. Chosen on those, it shifts the dataset they were made from. Only IRIS data shift: shift them
+against a map. Draw a quicklook's region again after shifting its dataset.
 
 To co-align a slit-jaw image with its raster:
 

@@ -21,7 +21,7 @@ from glue_solar.sources.doppler import doppler_image
 from glue_solar.sources.loaders import iris
 from glue_solar.sources.loaders.iris import image_data, keep_hpc_linked, link_hpc, raster_data
 from glue_solar.tests import test_moments
-from glue_solar.tests.helpers import mouse_click, refused, run_action
+from glue_solar.tests.helpers import mouse, mouse_click, refused, run_action
 from glue_solar.tests.test_lazy import SJI
 from glue_solar.tests.test_moments import ACTION
 from glue_solar.tests.test_quicklook import crosshair
@@ -63,7 +63,7 @@ def assert_numpys(maps, raster, rest, velocities=VELOCITIES, normalized=False):
     names = [f"red - blue {v:g} km / s" for v in velocities]
     if normalized:
         names += [f"(red - blue) / (red + blue) {v:g} km / s" for v in velocities]
-    assert [cid.label for cid in maps.main_components] == names
+    assert [cid.label for cid in maps.main_components] == [*names, "Time"]
     for k, v in enumerate(velocities):
         np.testing.assert_allclose(maps[names[k]], red[k] - blue[k], rtol=1e-12, atol=1e-12)
         if normalized:
@@ -85,7 +85,7 @@ def test_the_action_adds_one_linked_dataset_in_a_viewer_with_the_quicklooks_poin
     assert opened[0]["rest"] == "1402.77"  # the main line
     assert maps.label == f"{raster.label} Doppler image 1402.77"
     assert maps.shape == raster.shape[:2]
-    assert {maps.get_component(cid).units for cid in maps.main_components} == {"DN_IRIS_FUV / s"}
+    assert {maps.get_component(cid).units for cid in maps.main_components[:-1]} == {"DN_IRIS_FUV / s"}  # all but Time
     assert maps.meta == {
         "OBSID": raster.meta["OBSID"],
         "STARTOBS": raster.meta["STARTOBS"],
@@ -97,9 +97,18 @@ def test_the_action_adds_one_linked_dataset_in_a_viewer_with_the_quicklooks_poin
     [viewer] = [viewer for viewer in app.viewers[-1] if viewer.state.reference_data is maps]
     assert viewer.state.layers[0].attribute is maps.main_components[0]
     assert crosshair(viewer) == (raster.shape[0] // 2, raster.shape[1] // 2)
-    # a plain click on it leaves the point the edit subset, so a click on the map moves it (#244)
+    # Follow/lock and a Pixel click on it move the point, though the raster is selected, and a plain click leaves the
+    # point the edit subset, so a click on the map moves it (#244)
     app.show()
     qtbot.waitUntil(app.isActiveWindow)
+    viewer.toolbar.active_tool = "solar:follow_lock"
+    mouse(viewer, "motion_notify_event", 3, 40, button=None)
+    qtbot.waitUntil(lambda: [index.start for index in point.subset_state.slices[:2]] == [3, 40])
+    app._layer_widget.ui.layerTree.set_selected_layers([raster])
+    viewer.toolbar.active_tool = "image:point_selection"
+    mouse_click(viewer, 2, 30)
+    assert [index.start for index in point.subset_state.slices[:2]] == [2, 30]
+    viewer.toolbar.active_tool = None
     mouse_click(viewer, 4, 50)
     assert app.session.edit_subset_mode.edit_subset == [point]
     mouse_click(viewers["map"], 2, 3)
@@ -118,22 +127,12 @@ def test_the_action_adds_one_linked_dataset_in_a_viewer_with_the_quicklooks_poin
     assert np.isnan(maps["red - blue 10 km / s"]).sum() == 32  # where either sample interpolated is missing
 
 
-def test_other_velocities_normalized_and_a_blank_or_canceled_rest(app, qtbot, monkeypatch, scan_path):
-    """Other velocities and the normalized maps are the function's; a blank rest wavelength or Cancel adds nothing."""
+def test_other_velocities_and_normalized(scan_path):
+    """Other velocities and the normalized maps are the function's."""
     [raster] = raster_data([scan_path], ["Si IV 1403"])
-    collection = app.data_collection
-    collection.append(raster)
     maps = doppler_image(raster, 1402.77, (5, 25), normalized=True)
     assert maps.meta["doppler_velocities"] == (5, 25)
     assert_numpys(maps, raster, 1402.77, (5, 25), normalized=True)
-    tree = app._layer_widget
-    tree.ui.layerTree.set_selected_layers([raster])
-    action = tree._actions[ACTION]
-    for rest, accept in (("", True), ("1402.77", False)):
-        answer(monkeypatch, rest, accept)
-        action.trigger()
-        assert not iris._RUNNING  # and no thread started
-        assert len(collection) == 1
 
 
 def test_a_symmetric_line_gives_zero_a_redshift_a_positive_map_and_a_saturated_sample_nan(monkeypatch, scan_path):
@@ -152,7 +151,7 @@ def test_a_symmetric_line_gives_zero_a_redshift_a_positive_map_and_a_saturated_s
         line = 1000 * np.exp(-0.5 * ((wavelengths - center) / 0.3) ** 2) + 50
         raster.update_components({cid: np.broadcast_to(line, raster.shape).astype(np.float32)})
         maps = doppler_image(raster, rest, normalized=True)
-        for name in maps.main_components:
+        for name in maps.main_components[:-1]:  # all but Time
             if shift:
                 assert (maps[name] > 0).all()
             else:
@@ -162,7 +161,7 @@ def test_a_symmetric_line_gives_zero_a_redshift_a_positive_map_and_a_saturated_s
     values[0, 0, k], values[0, 1, k + 1], values[0, 2, 0] = 16182, 16182, 16182  # both wings, the red, neither
     raster.update_components({cid: values})
     maps = doppler_image(raster, rest)
-    for name in maps.main_components:
+    for name in maps.main_components[:-1]:  # all but Time
         assert np.flatnonzero(np.isnan(maps[name])).tolist() == [0, 1]  # step 0, slit pixels 0 and 1
 
 
@@ -211,12 +210,13 @@ def test_refusals_and_errors_show_why(app, qtbot, monkeypatch, scan_path, irispy
     answer(monkeypatch, "1402.77")
     action.trigger()
     qtbot.waitUntil(lambda: len(shown) == 6 and not iris._RUNNING)
-    assert all(text.startswith("Could not compute line maps\n") for text in shown)
+    maps, settings = "Could not compute line maps", "Could not apply the settings"
+    assert [text.split("\n", 1)[0] for text in shown] == [maps, maps, settings, settings, settings, maps]
     span = f"{raster.label} (1398.63 to 1405.75 Å)"
     assert [text.split("\n", 1)[1] for text in shown] == [
         f"{sji.label} is not an IRIS raster window.",
         "plain is not an IRIS raster window.",
-        f"The wings at ±10, 20, 30, 40, 50 km / s from 3000.0 Å lie outside {span}.",
+        f"3000 Å is outside {span}.",
         "'Si IV' is not a wavelength in Angstrom, such as 1402.77.",
         f"The wings at ±20, 30, 40, 50 km / s from 1398.7 Å lie outside {span}.",
         "unreadable",

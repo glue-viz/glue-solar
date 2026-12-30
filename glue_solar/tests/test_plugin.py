@@ -3,14 +3,17 @@ import inspect
 import itertools
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import sys
+import warnings
 from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 
 import glue.utils.matplotlib
+import matplotlib
 import matplotlib.dates as mdates
 import numpy as np
 import pytest
@@ -38,13 +41,15 @@ from glue.viewers.image.state import AggregateSlice
 from glue.viewers.profile.state import ProfileViewerState
 from glue_qt.app.application import GlueApplication
 from glue_qt.app.layer_tree_widget import UserAction
+from glue_qt.app.splash_screen import QtSplashScreen
 from glue_qt.config import keyboard_shortcut
 from glue_qt.plugins.tools import pv_slicer
+from glue_qt.viewers.common.data_slice_widget import SliceWidget
 from glue_qt.viewers.histogram import HistogramViewer
 from glue_qt.viewers.image import ImageViewer
 from glue_qt.viewers.image.profile_viewer_tool import ProfileViewerTool
 from glue_qt.viewers.profile import ProfileViewer
-from glue_qt.viewers.profile.profile_tools import ProfileTools
+from glue_qt.viewers.profile.profile_tools import COLLAPSE_FUNCS, ProfileTools
 from glue_qt.viewers.scatter import ScatterViewer
 from glue_qt.viewers.table import TableViewer
 from irispy.io import read_sji
@@ -56,6 +61,7 @@ from qtpy.QtCore import QCoreApplication, QEvent, Qt
 from qtpy.QtGui import QCursor, QDesktopServices, QIcon, QKeySequence
 from qtpy.QtTest import QTest
 from qtpy.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -65,6 +71,7 @@ from qtpy.QtWidgets import (
     QMessageBox,
     QPushButton,
     QToolBar,
+    QWidget,
 )
 
 import astropy.units as u
@@ -75,6 +82,7 @@ from astropy.modeling import models
 from astropy.modeling.fitting import TRFLSQFitter
 from astropy.table import QTable, Table
 from astropy.time import Time
+from astropy.utils.exceptions import AstropyUserWarning
 from astropy.visualization import PowerStretch
 from astropy.visualization.wcsaxes import WCSAxes
 from astropy.wcs import WCS
@@ -82,7 +90,7 @@ from astropy.wcs import WCS
 from sunpy.coordinates import get_earth
 
 import glue_solar
-from glue_solar import describe, glue_patches
+from glue_solar import describe, glue_patches, tools
 from glue_solar.conftest import MD5, OBS_A, find_irispy_test_file
 from glue_solar.fitters import GaussianConstantFitter, _component, _label, _Settings
 from glue_solar.lines import rest_wavelength_iris
@@ -166,8 +174,7 @@ def test_setup_registers_hooks():
     assert ImageViewer.subtools["solar:modes"] == ["solar:measure", "solar:path", "solar:path_crosshair", "solar:slope"]
     view = ["solar:frame_time", "solar:hide_axes", "solar:per_frame_limits", "solar:band", "solar:physical_aspect"]
     view += ["solar:color_bar", "solar:raster_overlays", "solar:field_of_view", "solar:dkist_footprints"]
-    if not hasattr(ImageViewer, "cursor_status"):
-        view.append("solar:cursor_readout")
+    view += ["solar:cursor_readout"]
     assert ImageViewer.subtools["solar:view"] == view
     shown = ImageViewer.tools + [tool for tools in ImageViewer.subtools.values() for tool in tools]
     shortcuts = [viewer_tool.members[tool].shortcut for tool in shown]
@@ -196,6 +203,90 @@ def test_glue_shows_glue_solars_icon(app, tmp_path):
     assert all(window.testAttribute(Qt.WA_SetWindowIcon) for window in windows)
     for icon in (app.app.windowIcon(), app.windowIcon(), viewer.windowIcon(), *(w.windowIcon() for w in windows)):
         assert icon.pixmap(32).toImage() == ours
+
+
+def test_reset_session_asks_before_it_closes_everything(app, qtbot, monkeypatch):
+    # qglue's window, its process's first, loads glue-solar within glue-qt's own ``__init__``
+    monkeypatch.setattr(GlueApplication, "__init__", glue_solar._glue_init)
+    qtbot.addWidget(first := GlueApplication())
+    monkeypatch.delenv("GLUE_TESTING")  # glue-qt asks nothing while testing
+    asked = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args, **kwargs: asked.append(args[0]) or QMessageBox.Cancel)
+    for window in (app, first):
+        collection, data = window.data_collection, Data(label="kept", x=[1])
+        collection.append(data)
+        region = collection.new_subset_group()
+        window._actions["session_reset"].trigger()
+        assert not hasattr(window, "_new_application")  # no other window took its place
+        assert (list(collection), collection.subset_groups) == ([data], (region,))
+        collection.remove(data)
+        window._actions["session_reset"].trigger()  # as the region is left
+        assert not hasattr(window, "_new_application")
+    assert asked == [app, app, first, first]
+
+
+def opened(app, viewer_class, data, direct):
+    """A viewer of ``data`` in a tab of ``app``, or, if ``direct``, in a window of its own, as a script opens one."""
+    app.data_collection.append(data)
+    if not direct:
+        return app.new_data_viewer(viewer_class, data=data)
+    viewer = viewer_class(app.session)
+    viewer.register_to_hub(app.session.hub)
+    viewer.add_data(data)
+    return viewer
+
+
+@pytest.mark.parametrize("direct", [False, True])
+@pytest.mark.parametrize("viewer_class", [ImageViewer, ProfileViewer, TableViewer])
+def test_a_viewer_kept_by_cancel_keeps_its_layers(app, monkeypatch, viewer_class, direct):
+    x = np.arange(6.0) if viewer_class is TableViewer else np.arange(24.0).reshape(2, 3, 4)
+    data = Data(label="kept", x=x)
+    viewer = opened(app, viewer_class, data, direct)
+    sliders = viewer.options_widget().findChildren(SliceWidget)  # an Image viewer's
+    for slider in sliders:
+        slider._adjust_play("forw")
+    monkeypatch.delenv("GLUE_TESTING")  # glue-qt asks nothing while testing
+    answers = [QMessageBox.Cancel, QMessageBox.Ok]
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args, **kwargs: answers.pop(0))
+    window = viewer.parent() or viewer  # whose title bar has the close button
+    assert not QWidget.close(window)
+    assert [layer.layer for layer in viewer.layers] == [data]
+    assert all(slider._play_timer.isActive() for slider in sliders)
+    assert QWidget.close(window)  # asked once, not again within
+    assert answers == []
+    assert not any(slider._play_timer.isActive() for slider in sliders)
+
+
+@pytest.mark.parametrize("direct", [False, True])
+def test_a_viewer_whose_data_go_while_it_asks_to_close_closes(app, monkeypatch, direct):
+    data = Data(label="gone", x=np.zeros((2, 3)))
+    viewer = opened(app, ImageViewer, data, direct)
+    monkeypatch.delenv("GLUE_TESTING")  # glue-qt asks nothing while testing
+    monkeypatch.setattr(
+        QMessageBox, "warning", lambda *args, **kwargs: app.data_collection.remove(data) or QMessageBox.Cancel
+    )
+    assert QWidget.close(viewer.parent() or viewer)  # not left open, empty
+
+
+def test_a_viewer_that_refuses_to_close_asks_again_and_its_events_reach_another_plugins_handler(app, monkeypatch):
+    refusing, seen, handler = [True], [], glue_patches._original_viewer_event
+
+    class Refusing(ImageViewer):
+        def closeEvent(self, event):
+            event.ignore() if refusing else super().closeEvent(event)
+
+    def earlier(viewer, event):  # another plugin's, there before glue-solar's
+        seen.append(event.type())
+        return handler(viewer, event)
+
+    monkeypatch.setattr(glue_patches, "_original_viewer_event", earlier)
+    viewer = opened(app, Refusing, Data(label="kept", x=np.zeros((2, 3))), direct=True)
+    asked = []
+    monkeypatch.setattr(viewer, "_confirm_close", lambda: not asked.append(viewer))
+    assert not QWidget.close(viewer)
+    refusing.clear()
+    assert QWidget.close(viewer)
+    assert (len(asked), seen.count(QEvent.Close)) == (2, 2)
 
 
 def test_data_actions_show_only_for_the_data_they_take(app, monkeypatch, tmp_path, irispy_test_files, iris_tree):
@@ -350,6 +441,30 @@ def test_import_logs_an_error_where_glue_lacks_a_name_it_imports():
     assert result.stdout == "raised\n", result.stderr[-2000:]
     # glue logs a plugin that fails to load only at info level, which it does not show
     assert re.search(r"glue-solar could not be imported: ImportError\(.*_save_component", result.stderr)
+
+
+def test_a_failure_in_setup_shows_what_failed(qtbot, monkeypatch):
+    def add(name):
+        raise AttributeError("glue has no colormaps")  # as a glue that renames what setup changes
+
+    monkeypatch.setattr(glue_solar, "_add_colormap", add)
+    shown = []
+    monkeypatch.setenv("GLUE_TESTING", "False")  # glue raises the error instead while testing
+    monkeypatch.setattr(QMessageBox, "exec_", lambda box: shown.append((box.text(), box.detailedText())))
+    splash = QtSplashScreen()  # glue-qt's at its start, which stays on top
+    qtbot.addWidget(splash)
+    splash.show()
+    glue_solar.setup()
+    [(text, details)] = shown
+    assert text == (
+        "glue-solar did not set up in full, so some of its tools or menu entries are missing\nglue has no colormaps"
+    )
+    assert "_add_colormap(name)" in details
+    assert not splash.isVisible()
+    monkeypatch.setattr(QApplication, "instance", lambda: None)  # a script's, before any application
+    with pytest.raises(AttributeError, match="glue has no colormaps"):
+        glue_solar.setup()
+    assert len(shown) == 1
 
 
 _PLUGIN_LOAD = """
@@ -567,9 +682,11 @@ def test_readout_gives_arcsec_only_where_wcsaxes_shows_arcsec(app):
     viewer.figure.canvas.draw()
     for x in (2, 100):  # east and west of 0
         position = aia.coords.pixel_to_world(x, 60)
-        assert viewer.axes.format_coord(x, 60) == f'{position.Tx.arcsec:.2f}" {position.Ty.arcsec:.2f}" (world)'
-    # a right ascension, a Carrington longitude and a wavelength in meters keep WCSAxes' own text
-    for ctype in (("RA---TAN", "DEC--TAN"), ("CRLN-CEA", "CRLT-CEA"), ("WAVE", "LINEAR")):
+        assert viewer.axes.format_coord(x, 60) == (
+            f'lon {position.Tx.arcsec:.2f}" lat {position.Ty.arcsec:.2f}" (world)'
+        )
+    # a right ascension and a Carrington longitude keep WCSAxes' own text
+    for ctype in (("RA---TAN", "DEC--TAN"), ("CRLN-CEA", "CRLT-CEA")):
         wcs = WCS(naxis=2)
         wcs.wcs.ctype, wcs.wcs.crval = ctype, (150, 2)
         image = Data(label=ctype[0], flux=np.zeros((10, 10)), coords=wcs)
@@ -579,9 +696,22 @@ def test_readout_gives_arcsec_only_where_wcsaxes_shows_arcsec(app):
         assert viewer.axes.format_coord(3, 4) == viewer.axes._display_world_coords(3, 4)  # WCSAxes' readout
 
 
-def test_cursor_readout_shows_position_and_value(app, irispy_test_files):
-    if hasattr(ImageViewer, "cursor_status"):
-        pytest.skip("this glue-qt shows the position under the mouse itself")
+def test_readout_gives_every_wavelength_in_angstrom_and_the_time_once(app, tmp_path):
+    cube, _ = spectral_cube(tmp_path / "cube.fits", (3, 1, 5, 6, 7))  # which astropy gives in meters, without UTC times
+    write_sst_cube(tmp_path / "sst.fits")  # in nm
+    sst = sst_data(tmp_path / "sst.fits")
+    shown = {cube: ["6562.600 Å 10 (world)"], sst: ["6562.700 Å (world)", "2021-09-05T00:21:00.250 UTC"]}
+    for data, texts in shown.items():
+        app.data_collection.append(data)
+        viewer = app.new_data_viewer(ImageViewer, data=data)
+        wavelength, time = data.ndim - 3, 0
+        viewer.state.x_att, viewer.state.y_att = data.pixel_component_ids[wavelength], data.pixel_component_ids[time]
+        viewer.figure.canvas.draw()
+        parts = viewer.axes.format_coord(1, 1).split(" · ")
+        assert [part for part in parts if "km / s" not in part] == texts
+
+
+def test_cursor_readout_shows_position_and_value(app, qtbot, irispy_test_files):
     sji = find_irispy_test_file(irispy_test_files, "iris_l2_20210905_001833_3620258102_SJI_1400_t000.fits")
     sji = load_data(str(sji))
     app.data_collection.append(sji)
@@ -600,12 +730,19 @@ def test_cursor_readout_shows_position_and_value(app, irispy_test_files):
     event = move_to(10, 20)
     message = viewer.statusBar().currentMessage()
     assert message == tool.describe(event.xdata, event.ydata)
-    assert message.startswith(viewer.axes.format_coord(event.xdata, event.ydata))
-    name = viewer.layers[0].state.attribute.label
-    assert message.endswith(f"| {name} = {float(sji[viewer.layers[0].state.attribute, (0, 20, 10)]):.6g}")
+    name = viewer.layers[0].state.attribute
+    where = viewer.axes.format_coord(event.xdata, event.ydata)
+    # the value first, which a narrow panel's frame time does not cut off, and the attribute last
+    assert message == f"{float(sji[name, (0, 20, 10)]):.6g} | {where} | {name.label}"
     viewer.state.slices = (5, 0, 0)
-    assert tool.describe(10, 20).endswith(f"| {name} = {float(sji[viewer.layers[0].state.attribute, (5, 20, 10)]):.6g}")
+    assert tool.describe(10, 20).startswith(f"{float(sji[name, (5, 20, 10)]):.6g} | ")
     assert tool.describe(-3, 20) == viewer.axes.format_coord(-3, 20)  # outside the image: position only
+    status = viewer.statusBar().currentMessage
+    qtbot.waitUntil(lambda: status() == tool.describe(event.xdata, event.ydata) != message)  # under the still mouse
+    viewer.set_status("another tool's")
+    viewer.state.slices = (6, 0, 0)
+    qtbot.wait(150)
+    assert viewer.statusBar().currentMessage() == "another tool's"
 
     viewer.toolbar.active_tool = "image:point_selection"
     pixel, button = viewer.toolbar.active_tool, viewer.toolbar.actions["solar:cursor_readout"]
@@ -623,7 +760,62 @@ def test_cursor_readout_shows_position_and_value(app, irispy_test_files):
     still = Data(label="still", flux=np.full((4, 5), 3.5))
     app.data_collection.append(still)
     other = app.new_data_viewer(ImageViewer, data=still)
-    assert other.toolbar.tools["solar:cursor_readout"].describe(1, 1).endswith(" | flux = 3.5")
+    text = other.toolbar.tools["solar:cursor_readout"].describe(1, 1)
+    assert text == f"3.5 | {other.axes.format_coord(1, 1)} | flux"
+
+
+@pytest.mark.filterwarnings("ignore:Mean of empty slice:RuntimeWarning")
+def test_the_save_menu_offers_glue_s_python_script_only_where_it_runs(app, monkeypatch, tmp_path, scan_path):
+    monkeypatch.chdir(tmp_path)  # the script finds its data beside it
+
+    def offered(viewer):
+        menu = viewer.toolbar.widgetForAction(viewer.toolbar.actions["save"]).menu()
+        menu.aboutToShow.emit()  # as it opens
+        shown = [entry.text() for entry in menu.actions() if entry.isVisible()]
+        assert shown[0] == "Save plot to file"
+        if isinstance(viewer, ImageViewer | ProfileViewer):
+            assert shown[-1] in ("Save frames or movie…", "Save profiles as ECSV…")
+        return "Save Python script to reproduce plot" in shown
+
+    def tried(viewer):
+        """Whether the script is offered, and whether it runs: if always, glue fixed it and `tools._ScriptTool` can go."""
+        viewer.export_as_script("plot.py")
+        try:
+            runpy.run_path("plot.py")
+        except Exception:
+            return offered(viewer), False
+        return offered(viewer), True
+
+    cube = Data(label="cube", flux=np.arange(60.0).reshape(3, 4, 5))
+    times = Data(label="times", when=np.datetime64("2021-09-05", "ns") + np.arange(5) * np.timedelta64(1, "s"))
+    [raster] = raster_data([scan_path], ["Si IV 1403"])
+    app.data_collection.extend([cube, times, raster])
+
+    def check(cls, data, expected, **state):
+        viewer = app.new_data_viewer(cls, data=data)
+        for name, value in state.items():
+            setattr(viewer.state, name, value)
+        assert tried(viewer) == (expected, expected), (cls, data.label, state)
+        return viewer
+
+    for cls in (ImageViewer, ProfileViewer, ScatterViewer, HistogramViewer):
+        check(cls, cube, True)
+    check(ImageViewer, cube, False, slices=(AggregateSlice(slice(0, 3), 1, tools._band_mean), 0, 0))
+    check(ScatterViewer, times, False, x_att=times.id["when"])
+    check(ProfileViewer, raster, True)
+    check(HistogramViewer, raster, False)
+    image = check(ImageViewer, raster, False)
+    image.layers[0].state.cmap = matplotlib.colormaps["gray"]  # which matplotlib has, unlike IRIS's own
+    assert tried(image) == (True, True)
+    image.state.x_axislabel = "Exposure\n00:18:37 – 05:07:31 UTC"  # as a sit-and-stare's
+    assert tried(image) == (False, False)
+    spectrum = check(ProfileViewer, cube, True)
+    point = PixelSubsetState(cube, [slice(None), slice(1, 2), slice(2, 3)])
+    app.data_collection.new_subset_group("Point", point)
+    assert len(spectrum.layers) == 2
+    assert tried(spectrum) == (False, False)
+    spectrum.layers[-1].visible = False
+    assert tried(spectrum) == (True, True)
 
 
 def test_toolbar_menus_hold_the_mouse_modes_and_display_tools(app, qtbot, monkeypatch):
@@ -783,12 +975,12 @@ def test_hide_axes(app, qtbot, monkeypatch, irispy_test_files):
             assert (placed[viewer.axes] > 0) == viewer.state.show_axes  # no tick placement in a draw without axes
         assert len(margins(shown)) > 1  # ticks and labels
         assert len(margins(hidden)) == 1  # the background only
-        # the mouse-over readout stays in world coordinates, placing the ticks once after the step to format them
+        # the mouse-over readout stays in world coordinates, placing no ticks, which froze a DKIST map at every step
         placed.clear()
         assert hidden.axes.format_coord(10, 20) == shown.axes.format_coord(10, 20)
         assert hidden.axes.format_coord(11, 21) == shown.axes.format_coord(11, 21)
         assert '" (world) · ' in shown.axes.format_coord(10, 20)  # arcsec, then the frame's time
-        assert placed[hidden.axes] == 3  # longitude, latitude and the hidden time
+        assert not placed
 
     # the button repaints the viewer and leaves its mouse mode on, which glue-qt ends for a plain button
     hidden.toolbar.active_tool = "image:point_selection"
@@ -814,6 +1006,29 @@ def test_hide_axes(app, qtbot, monkeypatch, irispy_test_files):
         viewer.state.x_min, viewer.state.x_max, viewer.state.y_min, viewer.state.y_max = 10, 11, 20, 21
         viewer.figure.canvas.draw()
     assert hidden.axes.format_coord(10.3, 20.7) == shown.axes.format_coord(10.3, 20.7) == full  # whatever the zoom
+
+
+def test_the_readout_places_hidden_ticks_once_for_what_wcsaxes_formats(app, monkeypatch, sns):
+    wcs = WCS(naxis=3)
+    wcs.wcs.ctype = "RA---TAN", "DEC--TAN", "STOKES"
+    wcs.wcs.cdelt = 0.01, 0.01, 1
+    _, raster = sns
+    data = [Data(label="stars", flux=np.zeros((3, 40, 50)), coords=wcs), raster]
+    app.data_collection.extend(data)
+    stars, exposures = viewers = [app.new_data_viewer(ImageViewer, data=each) for each in data]
+    exposures.state.x_att = raster.pixel_component_ids[0]
+    for viewer in viewers:
+        viewer.state.show_axes = False
+        viewer.figure.canvas.draw()
+    exposures.axes._set_cursor_prefs(SimpleNamespace(key="w"))  # to the overlay of the exposures' numbers
+    placed, place = [], WCSAxes._update_tick_and_label_positions
+    monkeypatch.setattr(WCSAxes, "_update_tick_and_label_positions", lambda axes: placed.append(axes) or place(axes))
+    stars.state.slices = (1, 0, 0)
+    exposures.state.slices = (0, 0, 5)
+    for viewer, text in ((stars, r"0h00m\d\ds 0°\d\d' \(world\)"), (exposures, r"5 20 \(world, overlay 1\) · .*")):
+        for _ in range(2):
+            assert re.fullmatch(text, viewer.axes.format_coord(5, 20))
+    assert placed == [viewer.axes for viewer in viewers]
 
 
 def test_sessions_keep_each_viewers_axes(app, qtbot, monkeypatch, tmp_path):
@@ -1993,6 +2208,8 @@ def test_g_grids_a_profile_and_does_nothing_on_an_image(app, monkeypatch):
     assert [key for key in handled if key != "shift"] == []
 
 
+# glue averages the band over the NaN fill too, which numpy warns about
+@pytest.mark.filterwarnings("ignore:Mean of empty slice:RuntimeWarning")
 def test_band_shows_the_mean_about_the_wavelength_slider(app, monkeypatch):
     wcs = WCS(naxis=4)
     wcs.wcs.ctype[0] = "WAVE"
@@ -2014,9 +2231,15 @@ def test_band_shows_the_mean_about_the_wavelength_slider(app, monkeypatch):
         return state.layers[0].get_sliced_data(), np.nanmean(flux[scan, :, :, lo:hi], axis=2).T
 
     picked.append("5")
+    redrawn = []
+    state.add_global_callback(lambda **changed: redrawn.extend(changed))  # as each layer's image is drawn again
     viewer.toolbar.actions["solar:band"].trigger()
     assert viewer.toolbar.tools["solar:band"].checked
+    assert redrawn == ["slices"]  # at once, not at the next move of a slider
     np.testing.assert_allclose(*shown())
+    viewer.axes.figure.canvas.draw()
+    text = viewer.toolbar.tools["solar:cursor_readout"].describe(1, 2)  # the map's value, not its center wavelength's
+    assert text.startswith(f"{np.nanmean(flux[1, 1, 2, 5:10]):.6g} (band) | ")
     # it follows the slider, as A and S and a drag move it, cut at the end of the axis, and stays on a scan move
     sliders = viewer.options_widget().slice_helper._sliders
     for move in (
@@ -2034,6 +2257,63 @@ def test_band_shows_the_mean_about_the_wavelength_slider(app, monkeypatch):
     assert state.slices == (0, 0, 0, 1)
     press(viewer, Qt.Key_S)
     assert state.slices == (0, 0, 0, 2)
+
+
+@pytest.mark.filterwarnings("ignore:Mean of empty slice:RuntimeWarning")
+def test_the_cursor_reads_the_top_layer_as_the_map_shows_it(app):
+    time = np.datetime64("2021-09-05T00:18:33.640", "ns") + np.arange(5) * np.timedelta64(1, "s")
+    flux = np.tile(np.array([1e8, 1, -1e8, 1, 1], np.float32), (3, 4, 1))  # whose float32 mean is 0.4, not 0.6
+    cube, cut = Data(label="cube", flux=flux), Data(label="cut", high=np.full((3, 3), 7.0))
+    cut.add_component(np.full((3, 3), time[0]), "when")
+    cube.add_component(np.tile(time, (3, 4, 1)), "Time")
+    cube.add_component(np.full((3, 4, 5), np.datetime64("2025-01-01", "s")), "Start")
+    cube.add_component(np.where(np.arange(4)[:, None] == 3, np.nan, np.full(flux.shape, 102.0)), "above")
+    app.data_collection.extend([cube, cut])
+    app.data_collection.add_link([LinkSame(*ids) for ids in zip(cube.pixel_component_ids, cut.pixel_component_ids)])
+    viewer = app.new_data_viewer(ImageViewer, data=cube)
+    state, canvas = viewer.state, viewer.axes.figure.canvas
+    state.x_att, state.y_att = cube.pixel_component_ids[:2]
+    canvas.draw()
+
+    def read(y=1):
+        text = viewer.toolbar.tools["solar:cursor_readout"].describe(1, y)
+        return text.split(" | ")[0], text.split(" | ")[-1]
+
+    [layer] = state.layers
+    for function in (tools._band_mean, *COLLAPSE_FUNCS):  # each of the Profile viewer's Collapse
+        state.slices = (0, 0, AggregateSlice(slice(0, 5), 2, function))
+        band = " (band)" if function is tools._band_mean else ""
+        assert read() == (f"{layer.get_sliced_data()[1, 1]:.6g}{band}", "flux")
+    state.slices = (0, 0, AggregateSlice(slice(0, 5), 2, np.nanmean))
+    viewer.add_data(cube)
+    [_, above] = state.layers
+    above.attribute = cube.id["above"]
+    assert (read(), read(3)) == (("102", "above"), ("0.6", "flux"))  # which shows where the top one is missing
+    above.alpha = 0  # transparent
+    assert read() == ("0.6", "flux")
+    above.visible = False
+    assert read() == ("0.6", "flux")
+    state.slices = (0, 0, 1)
+    viewer.add_data(cut)
+    canvas.draw()
+    assert read() == ("7", "cut (high)")
+    state.layers[2].zorder = 0  # beneath the cube
+    assert read() == ("1", "flux")
+
+    def show_times(layer, cid):  # a number of ns or of s to glue
+        layer.attribute = cid
+        with delay_callback(layer, "v_min", "v_max"):
+            layer.v_min, layer.v_max = 0, 1  # its own, which are times, fail glue's draw
+
+    show_times(next(each for each in state.layers if each.layer is cut), cut.id["when"])
+    layer.visible = False
+    canvas.draw()
+    assert (read(), read(3)) == (("2021-09-05T00:18:33.640", "cut (when)"), ("nan", "cut (when)"))  # and off it
+    layer.visible = True
+    state.slices = (0, 0, AggregateSlice(slice(0, 5), 2, np.nanmean))
+    for name, value in (("Time", "2021-09-05T00:18:35.640"), ("Start", "2025-01-01T00:00:00.000")):
+        show_times(layer, cube.id[name])
+        assert read() == (value, name)
 
 
 def test_the_key_table_lists_every_key_of_glue_solars_viewers_and_tools(request):
@@ -2389,6 +2669,39 @@ def test_profiles_label_the_main_iris_lines(app, irispy_test_files):
     assert button.isChecked()
 
 
+def test_a_profile_shows_a_layer_whose_attribute_has_another_unit_than_the_others(app, irispy_test_files):
+    path = min(str(p) for p in irispy_test_files if "3860258481_raster" in p.name)
+    [mg] = raster_data([path], ["Mg II k 2796"])
+    app.data_collection.append(mg)
+    viewer = app.new_data_viewer(ProfileViewer, data=mg)
+    viewer.state.x_att, viewer.state.function = mg.world_component_ids[-1], "mean"
+    app.data_collection.new_subset_group("point", SliceSubsetState(mg, [slice(2, 3), slice(20, 21)]))
+    [cid, rate] = mg.main_components[0], mg.id["Mg II k 2796 DN / s"]
+    point = viewer.layers[1]
+    label = viewer.state.y_axislabel
+    assert label == f"Data values [{mg.get_component(cid).units}]"
+    for shown, given in ((rate, "Data values"), (cid, label)):  # glue converted DN / s to DN, and kept the spectrum
+        point.state.attribute = shown
+        np.testing.assert_allclose(point.plot_artist.get_ydata(), mg[shown][2, 20], rtol=1e-6)
+        assert (point.plot_artist.get_visible(), viewer.state.y_axislabel) == (True, given)
+
+
+def test_a_profile_keeps_the_y_unit_picked_where_every_layer_converts_to_it(app):
+    # a region added reset it, and drew the same flux in each dataset's own unit, 1000 times apart
+    one, other = Data(label="one", flux=np.full((3, 4), 5e3)), Data(label="other", flux=np.full((3, 4), 5))
+    one.get_component("flux").units, other.get_component("flux").units = "erg / (s cm2)", "W / m2"
+    app.data_collection.extend([one, other])
+    app.data_collection.add_link([LinkSame(*ids) for ids in zip(one.pixel_component_ids, other.pixel_component_ids)])
+    viewer = app.new_data_viewer(ProfileViewer, data=one)
+    viewer.add_data(other)
+    viewer.state.function, viewer.state.y_display_unit = "mean", "W / m2"
+    app.data_collection.new_subset_group("region", SliceSubsetState(one, [slice(1, 2)]))
+    assert viewer.state.y_display_unit == "W / m2"
+    assert len(viewer.layers) == 4
+    for layer in viewer.layers:
+        np.testing.assert_allclose(layer.plot_artist.get_ydata(), 5)
+
+
 def test_profiles_give_the_doppler_velocity_from_the_rest_wavelength(
     app, qtbot, monkeypatch, tmp_path, irispy_test_files
 ):
@@ -2434,7 +2747,8 @@ def test_profiles_give_the_doppler_velocity_from_the_rest_wavelength(
     assert state.x_axislabel == "Velocity from 2796.2 Å [km / s]"  # as the top axis was
     assert [state.x_min, state.x_max] == pytest.approx(velocities([2795, 2798], 2796.2))
     assert viewer.layers[0].state.profile[0] == pytest.approx(velocities(describe.wavelengths(mg)[0], 2796.2))
-    set_rest("")  # back to Mg II k, still in km / s
+    set_rest("")  # back to Mg II k, still in km / s and about the same wavelengths
+    assert [state.x_min, state.x_max] == pytest.approx(velocities([2795, 2798], 2796.352))
     assert state.x_display_unit == "km / s"
     assert state.x_axislabel == "Velocity from 2796.352 Å [km / s]"
     assert viewer.layers[0].state.profile[0] == pytest.approx(velocities(describe.wavelengths(mg)[0], 2796.352))
@@ -2643,6 +2957,11 @@ def test_profiles_save_as_drawn_to_ecsv(app, monkeypatch, tmp_path, irispy_test_
     assert suggested[-1] == "cube_6563_scans maximum profiles.ecsv"
 
 
+def reported(tools):
+    """The lines of the report on ``tools``, a Fit tab, without the error of each value."""
+    return re.sub(r" ± [^ ,\n]+", "", tools.text_log.toPlainText()).splitlines()
+
+
 def iris_fitter(*leaves):
     """The IRIS fitter of the components ``leaves``, astropy models."""
     return GaussianConstantFitter(components=[_component(leaf) for leaf in leaves])
@@ -2671,12 +2990,16 @@ def test_profile_fit_tab_fits_a_gaussian_on_a_constant(app, qtbot, monkeypatch, 
         tools.ui.button_fit.click()
         tools.wait_for_fit()
         qtbot.waitUntil(lambda: "km / s" in tools.text_log.toPlainText())
-        return tools.text_log.toPlainText().splitlines()
+        return reported(tools)
 
     # the fill left out, its center and its velocity from the rest wavelength, O I 1355.59767, or one set
-    assert fit()[-1] == "center_1 = 1355.620000, +4.94 km / s from 1355.59767 Å"
+    assert fit()[-3:] == [
+        "center_1 = 1355.620000, +4.94 km / s from 1355.59767 Å",
+        f"fwhm_velocity_1 = {0.04 * np.sqrt(8 * np.log(2)) / 1355.59767 * 299792.458:.2f} km / s",
+        f"integrated_intensity_1 = {40 * 0.04 * np.sqrt(2 * np.pi):.5g} Å",  # its values have no unit
+    ]
     data.meta["rest_wavelength"] = 1355.65
-    assert fit()[-1] == "center_1 = 1355.620000, -6.63 km / s from 1355.65 Å"
+    assert fit()[-3] == "center_1 = 1355.620000, -6.63 km / s from 1355.65 Å"
     del data.meta["rest_wavelength"]
     viewer.state.layers[0].visible = False  # no layer to fit: nothing reported, not a traceback
     tools.ui.text_log.clear()
@@ -2690,8 +3013,9 @@ def test_profile_fit_tab_fits_a_gaussian_on_a_constant(app, qtbot, monkeypatch, 
     model, _ = GaussianConstantFitter().build_and_fit(x, 50 - y)
     assert model.parameters == pytest.approx([47, -40, 1355.62, 0.04])  # absorption
     fitter = GaussianConstantFitter()
-    fitter.components[1][1]["stddev"]["limits"] = (None, 0.1)  # an upper bound alone, as Settings sets it
-    assert fitter.build_and_fit(x, y)[0].bounds["stddev_1"] == (models.Gaussian1D.stddev.bounds[0], 0.1)  # positive
+    for lower in (None, -1):  # an upper bound alone, as Settings sets it, or with a lower one below 0
+        fitter.components[1][1]["stddev"]["limits"] = (lower, 0.1)
+        assert fitter.build_and_fit(x, y)[0].bounds["stddev_1"] == (0, 0.1)  # positive
 
     # a Lorentzian on a linear background, composed in Settings, reaches the next fit
     def compose(dialog):
@@ -2703,7 +3027,7 @@ def test_profile_fit_tab_fits_a_gaussian_on_a_constant(app, qtbot, monkeypatch, 
     fit_settings(monkeypatch, tools, compose)
     lines = fit()
     assert [line.split(" ")[0] for line in lines[3:8]] == ["amplitude_1", "fwhm_1", "intercept_0", "slope_0", "x_0_1"]
-    assert float(lines[-1].split()[2].strip(",")) == pytest.approx(1355.62, abs=1e-3)  # a Lorentzian's
+    assert float(lines[-3].split()[2].strip(",")) == pytest.approx(1355.62, abs=1e-3)  # a Lorentzian's
     x = 1355 + 0.025 * np.arange(49)
     y = 3 + 0.5 * (x - 1355) + 40 / (1 + ((x - 1355.62) / 0.03) ** 2)
     fitter = iris_fitter(models.Linear1D(), models.Lorentz1D())
@@ -2719,6 +3043,23 @@ def test_profile_fit_tab_fits_a_gaussian_on_a_constant(app, qtbot, monkeypatch, 
     app.save_session(str(tmp_path / "fit.glu"))
     restored = restore(qtbot, monkeypatch, tmp_path / "fit.glu", show=True)
     assert [type(viewer) for viewer in restored.viewers[0]] == [ProfileViewer]
+
+
+def test_a_fit_that_does_not_converge_says_so_and_why():
+    x = 1355 + 0.025 * np.arange(49)
+    y = 3 + 40 * np.exp(-0.5 * ((x - 1355.62) / 0.04) ** 2)
+    start = models.Const1D(3) + models.Gaussian1D(30, 1355.6, 0.05)
+    for iterations, said in (
+        (100, r"Converged in \d+ iterations"),
+        (1, "Not converged: The maximum number of function evaluations is exceeded."),
+    ):
+        fitter = TRFLSQFitter()
+        with warnings.catch_warnings():  # astropy's own, which no one sees in glue
+            warnings.simplefilter("ignore", AstropyUserWarning)
+            model = fitter(start, x, y, maxiter=iterations)
+        [line, blank, amplitude, *_] = GaussianConstantFitter().summarize((model, fitter), x, y).splitlines()
+        assert re.fullmatch(said, line)
+        assert (blank, amplitude.split()[0]) == ("", "amplitude_0")
 
 
 def test_profile_viewers_keep_their_own_fitter_settings(app, qtbot, monkeypatch):
@@ -2740,7 +3081,7 @@ def test_profile_viewers_keep_their_own_fitter_settings(app, qtbot, monkeypatch)
         tools.ui.button_fit.click()
         tools.wait_for_fit()
         qtbot.waitUntil(lambda: bool(tools.text_log.toPlainText()))
-        return tools.text_log.toPlainText().splitlines()
+        return reported(tools)
 
     def bound(dialog):
         _, _, lower, upper, *_ = dialog.rows["mean_1"]
@@ -2749,9 +3090,9 @@ def test_profile_viewers_keep_their_own_fitter_settings(app, qtbot, monkeypatch)
 
     first.fit_function = GaussianConstantFitter
     fit_settings(monkeypatch, first, bound)
-    assert float(fit(first)[-1].split()[2].strip(",")) == pytest.approx(1355.63, abs=1e-5)
+    assert float(fit(first)[-3].split()[2].strip(",")) == pytest.approx(1355.63, abs=1e-5)
     second.fit_function = GaussianConstantFitter
-    assert fit(second)[-1].startswith("center_1 = 1355.620000,")  # the other viewer's bound left out
+    assert fit(second)[-3].startswith("center_1 = 1355.620000,")  # the other viewer's bound left out
     second.fit_function = PolynomialFitter
     fit_settings(monkeypatch, second, lambda dialog: dialog.widgets["degree"].setValue(1))
     assert len(fit(second)[2:]) == 2  # a line's coefficients, not those of glue's default degree, 3
@@ -2793,7 +3134,7 @@ def test_the_iris_fit_leaves_saturated_samples_out(app, qtbot, monkeypatch):
         tools.ui.button_fit.click()
         tools.wait_for_fit()
         qtbot.waitUntil(lambda: "center_" in tools.text_log.toPlainText())
-        return tools.text_log.toPlainText().splitlines()
+        return reported(tools)
 
     monkeypatch.setattr(TRFLSQFitter, "__call__", recorded)
     saturated = line >= 16182
@@ -2806,10 +3147,10 @@ def test_the_iris_fit_leaves_saturated_samples_out(app, qtbot, monkeypatch):
     assert report()[-1] == f"{saturated.sum()} saturated samples left out"
     assert tools._iris_fits[data].amplitude_1.value == pytest.approx(4 * 16182, rel=1e-6)
     point.subset_state = PixelSubsetState(data, [slice(2, 3), slice(0, 1), slice(None)])
-    assert report()[-1].startswith("center_1 = 1355.600000")
+    assert report()[-2].startswith("center_1 = 1355.600000")
     np.testing.assert_allclose(seen[-1], x)
     viewer.state.layers[0].visible, viewer.state.layers[1].visible = True, False  # the window's
-    *_, center, note = report()
+    *_, center, _, note = report()
     assert center.startswith("center_1 = 1355.600000")
     assert note == f"{saturated.sum()} wavelengths include saturated pixels"
     np.testing.assert_allclose(seen[-1], x)
@@ -2850,7 +3191,7 @@ def _fit_two_lines(qtbot, monkeypatch, data, x_range):
         tools.ui.button_fit.click()
         tools.wait_for_fit()
         qtbot.waitUntil(lambda: "center_" in tools.text_log.toPlainText())
-        lines = [line.split(" = ") for line in tools.text_log.toPlainText().splitlines() if " = " in line]
+        lines = [line.split(" = ") for line in reported(tools) if " = " in line]
         reports.append({name.strip(): value for name, value in lines})  # glue pads the names
     fit_settings(monkeypatch, tools, lambda dialog: opened.append(dialog.rows["stddev_2"][4].currentText()))
     return *reports, opened, tools
@@ -2878,7 +3219,7 @@ def test_the_mg_ii_preset_fits_both_emission_peaks(qtbot, monkeypatch):
     tools.ui.button_fit.click()
     tools.wait_for_fit()
     qtbot.waitUntil(lambda: "center_2" in tools.text_log.toPlainText())
-    lines = [line.split(" = ") for line in tools.text_log.toPlainText().splitlines() if " = " in line]
+    lines = [line.split(" = ") for line in reported(tools) if " = " in line]
     report = {name.strip(): value.split(",")[0] for name, value in lines}
     assert [float(report[name]) for name in ("center_1", "center_2")] == pytest.approx([2796.275, 2796.575], abs=0.05)
 
@@ -2951,7 +3292,7 @@ def test_the_iris_fit_settings_compose_a_model(app, monkeypatch):
     """
     The IRIS fitter's Settings: components added and removed, a start, Fixed, one-sided bounds and ties of a
     line to one above it reach the model and show on reopening; a removed line's ties are dropped, Cancel keeps the
-    settings, and a field that is not a number or no component is refused.
+    settings, and a field that is not a number, a lower bound not below the upper one or no component is refused.
     """
     data = Data(label="spectrum", flux=np.ones(5))
     app.data_collection.append(data)
@@ -3027,6 +3368,19 @@ def test_the_iris_fit_settings_compose_a_model(app, monkeypatch):
         with pytest.raises(ValueError, match="could not convert string to float: 'three'"):
             dialog.accept()
         dialog.rows["amplitude_0"][0].setText("")
+        _, _, lower, upper, *_ = dialog.rows["mean_1"]
+        for low, high in ((1403.2, 1402.4), (1403.2, 1403.2)):  # scipy named no parameter, at the fit
+            lower.setText(str(low))
+            upper.setText(str(high))
+            with pytest.raises(ValueError, match=f"The lower bound of mean_1, {low}, is not below its upper .* {high}."):
+                dialog.accept()
+        lower.setText("")
+        dialog.rows["stddev_1"][3].setText("-1")  # a width is positive
+        with pytest.raises(ValueError, match="The lower bound of stddev_1, 0, is not below its upper bound, -1."):
+            dialog.accept()
+        dialog.rows["stddev_1"][0].setText("-0.1")
+        with pytest.raises(ValueError, match="The width stddev_1, -0.1, is not above 0."):
+            dialog.accept()
         for _ in range(4):
             click(dialog.table, "Remove")
         with pytest.raises(ValueError, match="Add a component to fit."):

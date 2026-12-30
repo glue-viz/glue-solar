@@ -21,6 +21,7 @@ from glue.core.data_factories import load_data
 from glue.core.exceptions import IncompatibleAttribute
 from glue.core.roi import RectangularROI
 from glue.core.subset import RoiSubsetState, SliceSubsetState
+from glue.plugins.wcs_autolinking.wcs_autolinking import IncompatibleWCS, WCSLink
 from glue.viewers.image.pixel_selection_subset_state import PixelSubsetState
 from glue.viewers.image.state import ImageLayerState
 from glue_qt.app import GlueApplication
@@ -33,6 +34,7 @@ from qtpy.QtWidgets import QInputDialog, QListWidget, QMessageBox
 import astropy.wcs.wcsapi.fitswcs
 from astropy.io import fits
 from astropy.stats import mad_std
+from astropy.utils.exceptions import AstropyUserWarning
 from astropy.wcs import WCS
 
 import glue_solar
@@ -211,6 +213,48 @@ def test_time_and_wavelengths_are_the_table_s_at_every_pixel(tmp_path):
     # the pointing of each scan, at the field's corners
     corners = data[lon][:, 0][:, [0, -1]][:, :, [0, -1]], data[lat][:, 0][:, [0, -1]][:, :, [0, -1]]
     np.testing.assert_allclose(corners, np.moveaxis(coord[:, 0, :, :, :2], -1, 0), atol=1e-9)
+
+
+def test_a_file_that_is_no_whole_cube_says_so(tmp_path):
+    # glue's error box says 'wrong load method?', and its details said "Keyword 'NAXIS4' not found."
+    text, image, cube, damaged = (tmp_path / f"{name}.fits" for name in ("text", "image", "cube", "damaged"))
+    text.write_text("no cube")
+    fits.PrimaryHDU(np.zeros((4, 5))).writeto(image)
+    write_sst_cube(cube)
+    write_sst_cube(damaged)
+    with fits.open(damaged, mode="update") as hdulist:
+        del hdulist[0].header["PS1_0"]  # the name of its coordinates' table
+    with pytest.raises(EOFError, match="damaged.fits is cut short or damaged: download it again"):
+        sst_data(damaged)
+    cube.write_bytes(cube.read_bytes()[:11520])  # within its values: 'Extension ('WCS-TAB', 1) not found.'
+    for path, said in ((text, "is not a FITS file"), (image, "is not an SST CRISP or CHROMIS cube")):
+        with pytest.raises((OSError, ValueError), match=f"{path.name} {said}"):
+            sst_data(path)
+    truncated = pytest.warns(AstropyUserWarning, match="File may have been truncated")
+    with truncated, pytest.raises(EOFError, match="cube.fits is cut short or damaged: download it again"):
+        sst_data(cube)
+
+
+def test_the_table_of_the_coordinates_has_the_name_the_header_gives(tmp_path):
+    write_sst_cube(tmp_path / "cube.fits")
+    with fits.open(tmp_path / "cube.fits") as hdulist:
+        hdulist["WCS-TAB"].name = "COORDINATES"
+        for axis in (1, 2, 3, 5):
+            hdulist[0].header[f"PS{axis}_0"] = "COORDINATES"
+        hdulist.writeto(tmp_path / "renamed.fits")
+    cube, renamed = (sst_data(tmp_path / name) for name in ("cube.fits", "renamed.fits"))
+    for cid, other in zip(cube.world_component_ids, renamed.world_component_ids):
+        np.testing.assert_array_equal(cube[cid], renamed[other])
+
+
+def test_a_cube_s_values_are_mapped_read_only(tmp_path):
+    # macOS kept each page read of a map of private copies, 1.4 GB after a pass of a 13 GB cube's scans
+    write_sst_cube(tmp_path / "cube.fits")
+    data = sst_data(tmp_path / "cube.fits")
+    values = data.get_component(data.main_components[0]).data
+    while not isinstance(values, mmap.mmap):
+        values = values.base
+    assert memoryview(values).readonly
 
 
 def test_the_cavity_error_is_each_tuning_s_map(tmp_path):
@@ -509,12 +553,27 @@ def test_a_table_of_more_points_than_the_field_s_corners_takes_wcslib_s_inverse(
 
 def test_glue_s_autolinker_leaves_the_table_s_celestial_axes_whole(tmp_path):
     # glue's autolinker took the celestial axes of a cube and a map, which wcslib cut out of the cube's table and
-    # crashed (SIGSEGV); with the cube first, glue's slicing of the two still fails, with a ValueError
+    # crashed (SIGSEGV)
     write_sst_cube(tmp_path / "cube.fits")
     cube = sst_data(tmp_path / "cube.fits")
     assert not cube.coords.has_celestial
     header = {"CTYPE1": "HPLN-TAN", "CTYPE2": "HPLT-TAN", "CUNIT1": "arcsec", "CUNIT2": "arcsec", "CRVAL1": -55}
     find_possible_links(DataCollection([Data(x=np.zeros((4, 5)), coords=WCS(header)), cube]))
+
+
+def test_glue_suggests_links_whatever_the_order_the_cubes_and_maps_are_opened_in(tmp_path):
+    # a cube before a map raised ValueError out of glue's autolinker, and one with Stokes before one without IndexError,
+    # and it suggested no link of any pair
+    write_sst_cube(tmp_path / "stokes.fits", shape=(3, 4, 5, 12, 16))
+    write_sst_cube(tmp_path / "cube.fits")
+    stokes, cube = (sst_data(tmp_path / name) for name in ("stokes.fits", "cube.fits"))
+    header = {"CTYPE1": "HPLN-TAN", "CTYPE2": "HPLT-TAN", "CUNIT1": "arcsec", "CUNIT2": "arcsec", "CRVAL1": -55}
+    maps = [Data(x=np.zeros((4, 5)), coords=WCS(header)) for _ in range(2)]
+    for first, second in ((stokes, cube), (stokes, maps[0]), (cube, maps[0])):
+        with pytest.raises(IncompatibleWCS):
+            WCSLink(first, second)
+    [links] = find_possible_links(DataCollection([stokes, cube, *maps])).values()
+    assert [(link.data1, link.data2) for link in links] == [tuple(maps)]
 
 
 def test_a_session_and_the_last_session_restore_a_cube_and_its_viewer(qtbot, monkeypatch, tmp_path):
@@ -1027,9 +1086,13 @@ def test_what_moves_on_an_sst_cube(sst_app, qtbot, tmp_path):
         "wavelength": (None, 3, None, 9, 10),
     }
     check_sst_panels(viewers, values, group)
-    # after Clear point the panels stay, but for the time
+    # after Clear point the panels stay, but for the scan
     assert event(lambda: menu_action(viewers["map"], "Clear point").trigger()) == {"point": None}
-    assert event(lambda: slide(viewers["map"], 0, 2)) == {"map": (2, 3, 3, None, None)}
+    assert event(lambda: slide(viewers["map"], 0, 2)) == {
+        "map": (2, 3, 3, None, None),
+        "wing": (2, 3, 3, None, None),
+        "slit": (2, 3, None, None, 10),
+    }
     assert leads() in viewers["map"].toolbar.tools["solar:frame_time"].label.text()
 
 
@@ -1150,6 +1213,15 @@ def shown_scan(viewers):
 def show_tab(app, qtbot, index):
     app.tab_widget.setCurrentIndex(index)
     qtbot.wait(20)
+
+
+def test_the_spectra_of_a_narrow_window_show_their_wavelengths_in_full(sst_app, tmp_path):
+    waves = np.linspace(630.21, 630.27, 5)  # nm, as Fe I 6302's
+    cube, _ = stokes_cube(tmp_path / "cube.fits", waves=waves)
+    axes = quicklook(sst_app, [cube])["spectra"][0].axes
+    axes.figure.canvas.draw()
+    assert axes.xaxis.get_offset_text().get_text() == ""  # as '+6.302e2', over the axis's title
+    assert all(label.get_text().startswith("630.") for label in axes.get_xticklabels())
 
 
 def test_two_sst_quicklooks_keep_one_time(sst_app, qtbot, tmp_path):

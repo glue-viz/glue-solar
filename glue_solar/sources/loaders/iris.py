@@ -42,8 +42,11 @@ from qtpy.QtCore import QEvent, QSettings, Qt, QTimer, Signal
 
 import astropy.units as u
 from astropy.io import fits
+from astropy.utils.exceptions import AstropyUserWarning
 from astropy.wcs import WCS, WCSHDO_P17, WCSHDO_all
 from astropy.wcs.wcsapi.wrappers import BaseWCSWrapper, SlicedLowLevelWCS
+
+from sunpy.coordinates import get_earth
 
 from ..maps import _Style
 from .lazy import LazyData, RawComponent, RawStack, allow_open_files, fill_mask, iris_mask
@@ -496,15 +499,22 @@ def per_second(flux, exposure):
     return flux / np.where(exposure > 0, exposure, np.nan).astype(np.float32)
 
 
-def _add_exposure(data, exposure):
+# A rebinned dataset's mean exposure time, in each pixel, of the samples present in its bin
+SAMPLED_EXPOSURE = "Exposure time of the samples"
+
+
+def _add_exposure(data, exposure, sampled=None):
     """
-    Add ``Exposure time``, ``exposure`` in seconds over the leading axes, and ``<label> DN / s``, the data over it as a
-    glue derived component, unless they are not in DN, as a Hinode/SOT magnetogram.
+    Add ``Exposure time``, ``exposure`` in seconds over the leading axes, and ``<label> DN / s``, the data over it, or
+    over ``sampled``, if given, each pixel's own, added as `SAMPLED_EXPOSURE`, as a glue derived component, unless they
+    are not in DN, as a Hinode/SOT magnetogram.
     """
     seconds = data.add_component(_BroadcastComponent(_per_frame(exposure, data.shape), units="s"), "Exposure time")
     flux = data.main_components[0]
     if not data.get_component(flux).units.startswith("DN"):
         return
+    if sampled is not None:
+        seconds = data.add_component(Component(sampled, units="s"), SAMPLED_EXPOSURE)
     rate = ComponentLink([flux, seconds], ComponentID(f"{flux.label} DN / s", parent=data), using=per_second)
     data.add_component_link(rate).units = "DN / s"
 
@@ -627,6 +637,8 @@ def _raw_windows(path, windows=None):
     """
     with fits.open(path, memmap=True, do_not_scale_image_data=True, decompress_in_memory=True) as hdulist:
         header, raw = hdulist[0].header, {}
+        if len(hdulist) < header["NWIN"] + 3:  # each window, then two tables of the exposures
+            raise EOFError(f"{path} is cut short: download it again")
         for i in range(1, header["NWIN"] + 1):
             if windows is None or header[f"TDESC{i}"] in windows:
                 raw[header[f"TDESC{i}"]] = hdulist[i].data, _raw_scaling(hdulist[i].header)
@@ -775,6 +787,38 @@ def iris_data(path):
     if _primary_header(path).get("INSTRUME") != "SPEC":
         return image_data(path)
     return raster_data([path])
+
+
+def mosaic_data(path):
+    """
+    Load a full-disk mosaic of an IRIS window, from many pointings of a day, as one `~glue.core.data.Data` of its main
+    HDU, wavelength by y by x, int16 data lazily (`LAZY`), at that header's coordinates, whose axes, 'Solar X' and
+    'Solar Y', it names as FITS does. Its other HDUs, a reference profile and each pixel's time and Level 2 row, are
+    left out.
+    """
+    header = _primary_header(path)
+    scaling = _raw_scaling(header)
+    with fits.open(path, memmap=bool(scaling), do_not_scale_image_data=bool(scaling)) as hdulist:
+        try:
+            values = hdulist[0].data
+        except (TypeError, ValueError) as error:  # 'buffer is too small for requested array', mapped, or 'cannot reshape'
+            raise EOFError(f"{path} is cut short: download it again") from error
+    header.update(CTYPE1="HPLN-TAN", CTYPE2="HPLT-TAN", CTYPE3="WAVE")
+    header["DATE-OBS"] = header["DATE_OBS"]
+    earth = get_earth(header["DATE_OBS"])  # its observer, as irispy's of IRIS data
+    header.update(HGLN_OBS=0.0, HGLT_OBS=earth.lat.deg, DSUN_OBS=earth.radius.to_value(u.m))
+    data = _dataset(
+        WCS(header, fix=False),
+        dict(header.items()),
+        header.get("BUNIT", ""),
+        values,
+        strip_pooch(Path(path).name).split(".")[0],
+        name="Intensity",
+        color="#5A4FCF",
+        cmap=f"irissji{'NUV' if header['CRVAL3'] > 2000 else 'FUV'}",
+        scaling=scaling,
+    )
+    return _logged([data], path, mosaic_data)[0]
 
 
 def raster_data(files, windows=None, stack=False):
@@ -940,16 +984,39 @@ class _ScanAt:
         return cls(rec["scans"])
 
 
+# How far apart, in AU, the observers of two datasets linked by their longitude and latitude may be: a place on the Sun
+# is then up to 19" off, and L1's spacecraft, such as SOHO, 0.01 AU from the Earth, stay linked with those near it
+_NEAR = 0.02
+
+
+def _observer(data):
+    """The place of its observer from the Earth's at its time, in AU, Stonyhurst axes: 0, 0, 0 if it names none."""
+    with warnings.catch_warnings(action="ignore", category=AstropyUserWarning):  # of a spectral cube that names none
+        classes = data.coords.world_axis_object_classes
+    for _, _, kwargs, *_ in classes.values():
+        observer = getattr(kwargs.get("frame"), "observer", None)
+        if getattr(observer, "obstime", None) is not None:
+            return (observer.cartesian - get_earth(observer.obstime).cartesian).xyz.to_value(u.AU)
+    return np.zeros(3)
+
+
+def one_observer(a, b):
+    """Whether datasets ``a`` and ``b`` are seen from one place, to `_NEAR`."""
+    return np.linalg.norm(_observer(a) - _observer(b)) <= _NEAR
+
+
 def link_hpc(data_collection, others=()):
     """
     The links, for the caller to add, of the helioprojective longitude and latitude of every IRIS dataset and of
     those of ``others`` to the first IRIS dataset's, else, with no IRIS data, to the first of ``others``, by
     physical type, in arcsec (`LinkSame`) or converted (`LinkSameWithUnits`), and of each stack's scan and each SST
     cube's time to the frames of the others, and of each SST cube's time to the other SST cubes' scans, skipping pairs
-    linked already; see the loading guide's Linking. The plain WCS of each other dataset linked goes behind
-    ``WCS_LOCK`` in place; each SST cube's ``meta['IRIS observation']`` names the IRIS observation timed nearest it, if
-    linked. A DKIST dataset's time and the IRIS data's are linked at the nearest frames, and a DKIST raster's step and
-    slit pixel to the IRIS data's longitude and latitude.
+    linked already; see the loading guide's Linking. A dataset of ``others`` whose observer is farther than `_NEAR` from
+    the first's, such as STEREO or Solar Orbiter from the Earth, links to the first of ``others`` `_near` it instead, if
+    any. The plain WCS of each other dataset linked goes behind ``WCS_LOCK`` in place; each SST cube's
+    ``meta['IRIS observation']`` names the IRIS observation timed nearest it, if linked. A DKIST dataset's time and the
+    IRIS data's are linked at the nearest frames, and a DKIST raster's step and slit pixel to the IRIS data's longitude
+    and latitude.
     """
     from glue_solar import describe  # which imports this module
     from glue_solar.sources.dkist import (  # which imports this module
@@ -971,23 +1038,26 @@ def link_hpc(data_collection, others=()):
     keys = {describe.observation_key(data) for data in iris if describe.role(data) in ("raster", "sji")} - {None}
     iris |= {data for data in read if describe.observation_key(data) in keys}
     anchors, links, cubes, placed = {}, [], set(), set(iris)
-    # IRIS datasets first, AIA cutouts and SOT cubes last of them, so that the first is the one every dataset links to,
-    # whatever the load order
+    # IRIS datasets first, AIA cutouts and SOT cubes last of them, so that the first is the one every dataset seen from
+    # near the Earth links to, whatever the load order
     for data in sorted(data_collection, key=lambda data: (data not in iris, describe.role(data) == "aia")):
         asked = data in iris or data in others
         # glue's world components are in numpy order, the reverse of the WCS world axes
         physical_types = getattr(data.coords, "world_axis_physical_types", None) or ()
         for physical_type, cid in zip(physical_types[::-1], data.world_component_ids):
             if physical_type and physical_type.startswith("custom:pos.helioprojective."):
-                # the first IRIS dataset, sorted first, else the first dataset asked for
-                anchor = anchors.setdefault(physical_type, cid) if asked else anchors.get(physical_type, cid)
-                pair = frozenset((anchor, cid))
-                if not (asked or pair in linked):
+                # the first IRIS dataset, sorted first, and the first dataset asked for seen from each other place
+                firsts = anchors.setdefault(physical_type, [])
+                if asked:
+                    anchor = next((first for first in firsts if data in iris or one_observer(data, first.parent)), None)
+                    if anchor is None:  # placed and locked too
+                        firsts.append(cid)
+                    elif frozenset((anchor, cid)) not in linked:
+                        # LinkSame only between two datasets in arcsec, such as IRIS pairs, not a sunpy map's degrees
+                        same = isinstance(data.coords, _GlueWCS) and isinstance(anchor.parent.coords, _GlueWCS)
+                        links.append((LinkSame if same else LinkSameWithUnits)(anchor, cid))
+                elif not any(frozenset((first, cid)) in linked for first in firsts):
                     continue
-                if anchor is not cid and pair not in linked:  # an asked anchor is placed and locked too
-                    # LinkSame only between two datasets in arcsec, such as IRIS pairs, not a sunpy map's degrees
-                    same = isinstance(data.coords, _GlueWCS) and isinstance(anchor.parent.coords, _GlueWCS)
-                    links.append((LinkSame if same else LinkSameWithUnits)(anchor, cid))
                 placed.add(data)
                 if describe.role(data) == "sst":
                     cubes.add(data)
@@ -1004,14 +1074,14 @@ def link_hpc(data_collection, others=()):
     # shortcut: a link per stack and other dataset, not a star: 104 for 8 stacks and 13 slit-jaw images add 0.03 s to
     # glue's link rediscovery at each change; fewer if that grows
     for stack, scan in scans.items():
-        if stack.find_component_id("Time") is None:  # a stack's maps, such as its line moments
+        if not describe.timed(stack):  # a stack's maps, such as its line moments, whose pixels are linked to its own
             continue
         times = describe.times(stack, stack.shape[1] // 2)
         # each scan pixel's Scan: its index (_RasterWCS), but its source scan once regridded on time (_Regridded)
         values = stack[scan, (slice(None),) + (0,) * (stack.ndim - 1)]
         for data in datasets:
             frame = data.pixel_component_ids[0]
-            if data in scans or frozenset((scan, frame)) in linked or data.find_component_id("Time") is None:
+            if data in scans or frozenset((scan, frame)) in linked or not describe.timed(data):
                 continue
             when = describe.times(data, 0)
             # none for a frame with no time
@@ -1031,7 +1101,7 @@ def link_hpc(data_collection, others=()):
                 links.append(ComponentLink([other.pixel_component_ids[0]], seconds, using=_ScanAt(when)))
         for data in datasets:
             frame = data.pixel_component_ids[0]
-            if data.find_component_id("Time") is None:
+            if not describe.timed(data):
                 continue
             when = describe.times(data, data.shape[1] // 2 if data.ndim == 4 else 0)  # a stack's at its middle step
             key = describe.observation_key(data)
@@ -1070,7 +1140,7 @@ def link_hpc(data_collection, others=()):
         # a raster's step and slit pixel at IRIS data's places, which glue cannot invert from fewer world values than
         # the raster's (`_SlitAt`): a scanning raster's at the first IRIS dataset's, a sit-and-stare's at each's frames
         # too (below); and at its pixels the longitude or latitude glue gives none of its axes (`_SlitPlace`)
-        hpc = [anchors[kind] for kind in _HPC if kind in anchors]
+        hpc = [first for kind in _HPC for first in anchors.get(kind, ()) if one_observer(dataset, first.parent)]
         raster = None
         if len(axes) == 1 and datasets and len(hpc) == 2 and wcs.world_n_dim > wcs.pixel_n_dim:
             raster = _slit(dataset, axes[0])
@@ -1092,7 +1162,7 @@ def link_hpc(data_collection, others=()):
                     links.append(ComponentLink([frames, slit], to, using=_SlitPlace(starts, pixels, k)))
         for data in datasets:
             frame = data.pixel_component_ids[0]
-            if data.find_component_id("Time") is None:
+            if not describe.timed(data):
                 continue
             when = describe.times(data, data.shape[1] // 2 if data.ndim == 4 else 0)  # a stack's at its middle step
             if np.isnat(when).all():
@@ -1161,9 +1231,9 @@ def _linked_to_iris(data_collection, removed=None):
     """
     The datasets of ``data_collection`` other than IRIS data, AIA cutouts and SOT cubes among them, whose
     helioprojective longitude or latitude a link pairs with the first IRIS dataset's, as `link_hpc` links them on
-    request; not one linked by hand, in glue's Link Data dialog, to another IRIS dataset. With no IRIS data, those a
-    link pairs with another such dataset's. ``removed`` is the dataset glue has just taken out of the collection
-    and whose links it is yet to drop, counted as its first.
+    request; not one linked by hand, in glue's Link Data dialog, to another IRIS dataset. With no IRIS data, or seen
+    from elsewhere (`_near`), those a link pairs with another such dataset's. ``removed`` is the dataset glue has just
+    taken out of the collection and whose links it is yet to drop, counted as its first.
     """
     from glue_solar import describe  # which imports this module
 
@@ -1181,7 +1251,7 @@ def _linked_to_iris(data_collection, removed=None):
         ends = {link.get_to_id(), *link.get_from_ids()}
         found = {others[cid] for cid in ends & others.keys()}
         # two datasets', not one's own coordinate link of its longitude and latitude
-        if ends & anchors or (not anchors and len(found) > 1):
+        if ends & anchors or len(found) > 1 and not any(one_observer(a.parent, data) for a in anchors for data in found):
             linked |= found
     return linked
 
@@ -1280,7 +1350,9 @@ def _load(load, observations, picks, stack, shown, stop, report):
         except Exception as error:  # noqa: BLE001 - third-party reader errors must stay inside the dialog
             named = getattr(error, "_iris_file", f"{len(obs.rasters)} raster files")  # else they failed together
             failing = named if kind == "raster" else getattr(obs, kind)[name].name
-            return load, [], f"Loading {name} from {failing} failed: {error}"
+            refused = kind == "raster" and stack and isinstance(error, ValueError) and not hasattr(error, "_iris_file")
+            untick = " Untick 'Stack sequential raster scans' to load each scan by itself." if refused else ""
+            return load, [], f"Loading {name} from {failing} failed: {error}{untick}"
         loaded.append((obs, kind, name, datasets))
     for data in shown(loaded) if shown else ():
         component = data.get_component(data.main_components[0])
@@ -1309,10 +1381,14 @@ def _extract(load, archives, stop, report):
 def _scan(load, directory, recursive, start, end, stop, report):
     """
     `scan_directory` from ``start`` to ``end`` on glue-qt's worker thread until ``stop`` is set, ``report(load,
-    percent)`` before each file; returns ``(load, observations, skipped)``, ``skipped`` the raster files not Level 2.
+    percent)`` before each file; returns ``(load, observations, skipped, unreadable)``, ``skipped`` the raster files not
+    Level 2 and ``unreadable`` the Level 2 files whose header cannot be read.
     """
-    skipped = []
-    return load, scan_directory(directory, recursive, skipped, stop, partial(report, load), start, end), skipped
+    skipped, unreadable = [], []
+    found = scan_directory(
+        directory, recursive, skipped, stop, partial(report, load), start, end, unreadable=unreadable
+    )
+    return load, found, skipped, unreadable
 
 
 # glue-qt's workers that are still running: Python would delete one that nothing holds, which aborts the process
@@ -1495,7 +1571,7 @@ class QtIRISImporter(QtWidgets.QDialog):
         self.places.setCurrentIndex(index)
 
     def _scanned(self, note, result):
-        load, observations, skipped = result
+        load, observations, skipped, unreadable = result
         if load != self._load:
             return
         self._busy(False)
@@ -1503,8 +1579,12 @@ class QtIRISImporter(QtWidgets.QDialog):
         self.populate()
         if self.progress.value() < 100:  # Stop broke the scan off before it read every file
             note = f"Scan stopped at {self.progress.value()}% of the files: observations may be missing or incomplete"
-        elif skipped and not note:
-            note = f"Skipped {len(skipped)} raster file(s) that are not Level 2"
+        elif not note:
+            note = f"Skipped {len(skipped)} raster file(s) that are not Level 2" if skipped else ""
+            if unreadable:
+                names = ", ".join(strip_pooch(path.name) for path in unreadable[:3])
+                more = f" and {len(unreadable) - 3} more" if len(unreadable) > 3 else ""
+                note = f"Cannot read {names}{more}: empty, cut short or not FITS. {note}".strip()
         self.status.setText(note or "")
 
     def populate(self):
@@ -1523,8 +1603,11 @@ class QtIRISImporter(QtWidgets.QDialog):
                     str(obs.nfiles),
                 ],
             )
+            numbers = {int(n) for path in obs.rasters for n in re.findall(r"_r(\d{5})", path.name)}
+            gaps = [str(n) for n in range(min(numbers, default=0), max(numbers, default=0)) if n not in numbers]
+            gap = f", no scan {', '.join(gaps[:5])}{'…' if len(gaps) > 5 else ''}" if gaps else ""
             entries = [(band, (i, "sji", band)) for band in sorted(obs.sji)]
-            entries += [(f"{w} — {len(obs.rasters)} raster file(s)", (i, "raster", w)) for w in obs.windows]
+            entries += [(f"{w} — {len(obs.rasters)} raster file(s){gap}", (i, "raster", w)) for w in obs.windows]
             entries += [(f"AIA {band}", (i, "sdo", band)) for band in sorted(obs.sdo)]
             entries += [(f"SOT {band}", (i, "sot", band)) for band in sorted(obs.sot)]
             entries += [(f"SST {obs.obsid} {name}", (i, "sst", name)) for name in sorted(obs.sst)]
