@@ -234,7 +234,7 @@ def test_adding_an_analysis(qtbot, registries, sns):
         values = np.fmax.reduce(data[cid], axis=-1)  # NaN where every sample is missing
         maps = analysis.dataset(data, f"{data.label} peak")
         maps.add_component(Component(values, units=data.get_component(cid).units), "peak")
-        return maps
+        return analysis.with_times(maps, data)
 
     @layer_action(
         "IRIS: peak map",

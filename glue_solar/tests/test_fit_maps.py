@@ -314,7 +314,7 @@ def test_the_profile_fit_of_a_window_maps_every_spectrum_into_one_linked_dataset
     maps_first = ["velocity_1", "fwhm_1", "fwhm_velocity_1", "integrated_intensity_1"]
     labels = [cid.label for cid in maps.main_components]
     assert labels[:9] == [label + end for label in maps_first for end in ("", " error")] + ["quality"]
-    assert labels[9:] == [label + end for label in fitted.param_names for end in ("", " error")]
+    assert labels[9:] == [*(label + end for label in fitted.param_names for end in ("", " error")), "Time"]
     units = {cid.label: maps.get_component(cid).units for cid in maps.main_components}
     assert [units[label] for label in (*maps_first, "quality")] == [
         "km / s",
@@ -457,7 +457,7 @@ def test_a_fit_in_km_s_maps_as_the_same_fit_in_angstrom(app, qtbot, scan_path, c
     for name in angstrom["model"].param_names:
         np.testing.assert_allclose(getattr(km_s["model"], name).value, getattr(angstrom["model"], name).value, 1e-6)
     assert [cid.label for cid in maps[1].main_components] == [cid.label for cid in maps[0].main_components]
-    for cid in maps[0].main_components:
+    for cid in maps[0].main_components[:-1]:  # all but Time
         np.testing.assert_allclose(maps[1][cid.label], maps[0][cid], rtol=1e-6, atol=1e-9, err_msg=cid.label)
 
 

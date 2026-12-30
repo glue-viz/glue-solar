@@ -146,7 +146,7 @@ def _si_iv_bursts(data, crop, threshold, velocity_range, median_factor):
     )
     maps.add_component(Component(np.reshape(labels, data.shape[:-1])), "label")
     events = vstack(tables, metadata_conflicts="silent")  # their thresholds are the map's
-    return [maps, _table(events, f"{data.label} burst events", dict(maps.meta), maps)]
+    return [analysis.with_times(maps, data), _table(events, f"{data.label} burst events", dict(maps.meta), maps)]
 
 
 def si_iv_bursts(data, threshold=None, velocity_range=VELOCITY_RANGE, median_factor=MEDIAN_FACTOR):
@@ -156,11 +156,12 @@ def si_iv_bursts(data, threshold=None, velocity_range=VELOCITY_RANGE, median_fac
     steps and slit pixels, and a table of them; a stack's scan by scan, its labels numbered on from the previous
     scan's. How a burst is found is in :ref:`UV bursts <glue_solar_users_guide_iris_bursts>`.
 
-    The map, ``<label> bursts``, has ``label``, 0 outside bursts and 1 to N for the N bursts, and ``meta`` with the
-    observation's ``OBSID`` and ``STARTOBS``, ``bursts_threshold``, irispy's in DN / s per wavelength bin,
-    ``bursts_velocity_range`` and ``bursts_median_factor``. The table, ``<label> burst events``, has irispy's columns a
-    row a burst: ``label``, ``raster``, the scan, ``npix``, and the ``step``, ``y``, ``time``, ``coordinate.Tx``,
-    ``coordinate.Ty`` and ``intensity`` of its brightest pixel; and the map's ``meta``.
+    The map, ``<label> bursts``, has ``label``, 0 outside bursts and 1 to N for the N bursts, ``Time``, that of each
+    raster step, and ``meta`` with the observation's ``OBSID`` and ``STARTOBS``, ``bursts_threshold``, irispy's in
+    DN / s per wavelength bin, ``bursts_velocity_range`` and ``bursts_median_factor``. The table,
+    ``<label> burst events``, has irispy's columns a row a burst: ``label``, ``raster``, the scan, ``npix``, and the
+    ``step``, ``y``, ``time``, ``coordinate.Tx``, ``coordinate.Ty`` and ``intensity`` of its brightest pixel; and the
+    map's ``meta``.
 
     Parameters
     ----------

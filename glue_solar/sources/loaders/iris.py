@@ -1074,14 +1074,14 @@ def link_hpc(data_collection, others=()):
     # shortcut: a link per stack and other dataset, not a star: 104 for 8 stacks and 13 slit-jaw images add 0.03 s to
     # glue's link rediscovery at each change; fewer if that grows
     for stack, scan in scans.items():
-        if stack.find_component_id("Time") is None:  # a stack's maps, such as its line moments
+        if not describe.timed(stack):  # a stack's maps, such as its line moments, whose pixels are linked to its own
             continue
         times = describe.times(stack, stack.shape[1] // 2)
         # each scan pixel's Scan: its index (_RasterWCS), but its source scan once regridded on time (_Regridded)
         values = stack[scan, (slice(None),) + (0,) * (stack.ndim - 1)]
         for data in datasets:
             frame = data.pixel_component_ids[0]
-            if data in scans or frozenset((scan, frame)) in linked or data.find_component_id("Time") is None:
+            if data in scans or frozenset((scan, frame)) in linked or not describe.timed(data):
                 continue
             when = describe.times(data, 0)
             # none for a frame with no time
@@ -1101,7 +1101,7 @@ def link_hpc(data_collection, others=()):
                 links.append(ComponentLink([other.pixel_component_ids[0]], seconds, using=_ScanAt(when)))
         for data in datasets:
             frame = data.pixel_component_ids[0]
-            if data.find_component_id("Time") is None:
+            if not describe.timed(data):
                 continue
             when = describe.times(data, data.shape[1] // 2 if data.ndim == 4 else 0)  # a stack's at its middle step
             key = describe.observation_key(data)
@@ -1162,7 +1162,7 @@ def link_hpc(data_collection, others=()):
                     links.append(ComponentLink([frames, slit], to, using=_SlitPlace(starts, pixels, k)))
         for data in datasets:
             frame = data.pixel_component_ids[0]
-            if data.find_component_id("Time") is None:
+            if not describe.timed(data):
                 continue
             when = describe.times(data, data.shape[1] // 2 if data.ndim == 4 else 0)  # a stack's at its middle step
             if np.isnat(when).all():

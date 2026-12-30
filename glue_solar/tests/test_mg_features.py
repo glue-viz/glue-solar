@@ -52,7 +52,7 @@ def assert_irispys(maps, raster, velocities=(-40, 40), lines=KH, cube=None):
         cube = dn_per_second_cube(raster, DN_UNIT["NUV"])
     direct = calculate_mg_features(cube, velocity_range=velocities * u.km / u.s, lines=lines)
     names = [key.replace("_saturated", " saturated") for key in direct]
-    assert [cid.label for cid in maps.main_components] == names
+    assert [cid.label for cid in maps.main_components] == [*names, "Time"]
     for name, cube in zip(names, direct.values()):
         np.testing.assert_array_equal(maps[name], cube.data)
         assert maps.get_component(name).units == str(cube.unit)

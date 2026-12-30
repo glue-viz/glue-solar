@@ -46,7 +46,8 @@ def assert_irispys(maps, raster, rest, wavelengths=(1, 1), velocities=(30, 55), 
         dv=step * u.km / u.s,
         return_profiles=False,
     )
-    assert [cid.label for cid in maps.main_components] == list(direct) == ["red_blue_asymmetry", "quality"]
+    assert list(direct) == ["red_blue_asymmetry", "quality"]
+    assert [cid.label for cid in maps.main_components] == [*direct, "Time"]
     for name, cube in direct.items():
         np.testing.assert_array_equal(maps[name], cube.data)
     assert maps["quality"].dtype == np.uint8

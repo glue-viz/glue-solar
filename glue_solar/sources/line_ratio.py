@@ -73,10 +73,13 @@ def line_ratio(numerator, denominator, quantity, ratio, name=QUANTITIES[0]):
     Raises
     ------
     ValueError
-        For components on different grids or in different units, or a ``ratio`` irispy cannot map from.
+        For components on different grids or in different units, a ``ratio`` irispy cannot map from, or a ``name`` of the
+        dataset's other components.
     """
     from irispy.utils.density import density_diagnostic
 
+    if name.lower() in ("ratio", "time"):  # a FITS file's extensions have them in capitals
+        raise ValueError(f"{name} names another component of the map: give the quantity another name.")
     # a table's blank cells, which astropy reads as masked with 0 beneath
     quantity, ratio = (x.astype(float).filled(np.nan) if np.ma.isMaskedArray(x) else x for x in (quantity, ratio))
     ratio = u.Quantity(ratio, u.one, dtype=float).value
@@ -189,6 +192,8 @@ def _map(numerator, denominator, name, mapped):
     result.meta.update(ratio_numerator=names[0], ratio_denominator=names[1])
     result.add_component(Component(observed), "ratio")
     result.add_component(Component(quantity.value, units=str(quantity.unit)), name)
+    if (time := top.find_component_id("Time")) is not None:  # an analysis's, last as there
+        result.add_component(top[time], "Time")
     return result
 
 
@@ -201,6 +206,11 @@ def _has_fiasco():
     return True
 
 
+def _numbers(datasets):
+    """The numerical components of ``datasets``, all but a map's ``Time``."""
+    return [cid for data in datasets for cid in data.main_components if data.get_kind(cid) == "numerical"]
+
+
 def _ask(datasets):
     """
     The `line_ratio` of the numerator and denominator picked among the components of ``datasets``, on the theoretical
@@ -208,7 +218,7 @@ def _ask(datasets):
     temperature; or None for Cancel.
     """
     dialog, form = analysis.form("Line ratio diagnostic")
-    cids = [cid for data in datasets for cid in data.main_components]
+    cids = _numbers(datasets)
     intensities = [index for index, cid in enumerate(cids) if cid.label == "intensity"]
     boxes = []
     for side, index in zip(("numerator", "denominator"), intensities if len(intensities) > 1 else (0, 1)):
@@ -284,7 +294,7 @@ def _maps(layers):
         for layer in layers
         if isinstance(layer, Data) and (layer.ndim == 2 or (layer.ndim == 3 and describe.role(layer) is None))
     ]
-    if sum(len(data.main_components) for data in datasets) < 2:
+    if len(_numbers(datasets)) < 2:
         raise ValueError("Select two maps on the same grid, such as the line moments of two lines.")
     return datasets
 

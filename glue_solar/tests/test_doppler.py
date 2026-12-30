@@ -63,7 +63,7 @@ def assert_numpys(maps, raster, rest, velocities=VELOCITIES, normalized=False):
     names = [f"red - blue {v:g} km / s" for v in velocities]
     if normalized:
         names += [f"(red - blue) / (red + blue) {v:g} km / s" for v in velocities]
-    assert [cid.label for cid in maps.main_components] == names
+    assert [cid.label for cid in maps.main_components] == [*names, "Time"]
     for k, v in enumerate(velocities):
         np.testing.assert_allclose(maps[names[k]], red[k] - blue[k], rtol=1e-12, atol=1e-12)
         if normalized:
@@ -85,7 +85,7 @@ def test_the_action_adds_one_linked_dataset_in_a_viewer_with_the_quicklooks_poin
     assert opened[0]["rest"] == "1402.77"  # the main line
     assert maps.label == f"{raster.label} Doppler image 1402.77"
     assert maps.shape == raster.shape[:2]
-    assert {maps.get_component(cid).units for cid in maps.main_components} == {"DN_IRIS_FUV / s"}
+    assert {maps.get_component(cid).units for cid in maps.main_components[:-1]} == {"DN_IRIS_FUV / s"}  # all but Time
     assert maps.meta == {
         "OBSID": raster.meta["OBSID"],
         "STARTOBS": raster.meta["STARTOBS"],
@@ -151,7 +151,7 @@ def test_a_symmetric_line_gives_zero_a_redshift_a_positive_map_and_a_saturated_s
         line = 1000 * np.exp(-0.5 * ((wavelengths - center) / 0.3) ** 2) + 50
         raster.update_components({cid: np.broadcast_to(line, raster.shape).astype(np.float32)})
         maps = doppler_image(raster, rest, normalized=True)
-        for name in maps.main_components:
+        for name in maps.main_components[:-1]:  # all but Time
             if shift:
                 assert (maps[name] > 0).all()
             else:
@@ -161,7 +161,7 @@ def test_a_symmetric_line_gives_zero_a_redshift_a_positive_map_and_a_saturated_s
     values[0, 0, k], values[0, 1, k + 1], values[0, 2, 0] = 16182, 16182, 16182  # both wings, the red, neither
     raster.update_components({cid: values})
     maps = doppler_image(raster, rest)
-    for name in maps.main_components:
+    for name in maps.main_components[:-1]:  # all but Time
         assert np.flatnonzero(np.isnan(maps[name])).tolist() == [0, 1]  # step 0, slit pixels 0 and 1
 
 

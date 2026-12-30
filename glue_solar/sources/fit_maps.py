@@ -236,7 +236,7 @@ def _fit_maps(data, model, crop, unit, per_second, rest, progress):
         if any(error is not None for error in errors):  # irispy gives none to a slab of missing spectra only
             errors = [np.full(np.shape(v), np.nan) if e is None else e for v, e in zip(values, errors, strict=True)]
             fit.add_component(Component(np.concatenate(errors).reshape(data.shape[:-1]), units=units), f"{name} error")
-    return fit
+    return analysis.with_times(fit, data)
 
 
 def _shown(dialog, progress):

@@ -102,6 +102,7 @@ def test_the_action_adds_irispys_map_of_two_moments_maps_as_one_linked_dataset_i
     assert [(cid.label, result.get_component(cid).units) for cid in result.main_components] == [
         ("ratio", ""),
         ("log n_e", ""),
+        ("Time", ""),
     ]
     [[viewer]] = app.viewers  # glue's Image viewer of its first map
     assert viewer.state.layers[0].attribute is result.main_components[0]
@@ -188,16 +189,18 @@ def test_refusals_and_errors_show_why(app, monkeypatch, tmp_path, irispy_test_fi
     plain = Data(label="plain", intensity=np.ones(shape))
     shifted = Data(label="shifted", intensity=np.ones(shape), coords=WCS(naxis=2))
     counts = Data(label="counts", intensity=np.ones(shape), coords=maps.coords)
+    timed = Data(label="timed", intensity=np.ones(shape), Time=np.full(shape, np.datetime64("2014-03-29", "ns")))
     partner = Data(label="partner", coords=maps.coords)
     partner.add_component(Component(np.ones(shape), units="DN_IRIS_FUV / s"), "intensity")
     collection = app.data_collection
-    collection.extend([raster, maps, small, plain, shifted, counts, partner])
+    collection.extend([raster, maps, small, plain, shifted, counts, timed, partner])
     shown = []
     monkeypatch.setenv("GLUE_TESTING", "False")  # glue raises the error instead while testing
     monkeypatch.setattr(QtWidgets.QMessageBox, "exec_", lambda box: shown.append(box.text()))
     opened = answer(monkeypatch, table)
-    app._layer_widget.ui.layerTree.set_selected_layers([raster])
-    refused(app._layer_widget._actions[ACTION])
+    for data in (raster, timed):  # one map and its times
+        app._layer_widget.ui.layerTree.set_selected_layers([data])
+        refused(app._layer_widget._actions[ACTION])
     assert opened == []  # refused before asking
     for other in (small, plain, shifted, counts):
         run(app, [maps, other])
@@ -207,11 +210,11 @@ def test_refusals_and_errors_show_why(app, monkeypatch, tmp_path, irispy_test_fi
     for path in (tmp_path / "none.txt", one_column, curl):
         answer(monkeypatch, str(path))
         run(app, [maps, partner])
-    assert all(text.startswith("Could not apply the settings\n") for text in shown[1:])
+    assert all(text.startswith("Could not apply the settings\n") for text in shown[2:])
     with pytest.raises(FileNotFoundError) as error:  # the system's own words, with the path as Python writes it
         (tmp_path / "none.txt").read_bytes()
     assert [text.split("\n", 1)[1] for text in shown] == [
-        "Select two maps on the same grid, such as the line moments of two lines.",
+        *["Select two maps on the same grid, such as the line moments of two lines."] * 2,
         f"{maps.label} and small are not on the same grid.",
         f"{maps.label} and plain are not on the same grid.",
         f"{maps.label} and shifted are not on the same grid.",
@@ -224,8 +227,13 @@ def test_refusals_and_errors_show_why(app, monkeypatch, tmp_path, irispy_test_fi
     for typed, quantity, accept in (("", None, True), (table, " ", True), (table, None, False)):
         answer(monkeypatch, typed, quantity=quantity, accept=accept)
         run(app, [maps, partner])
-    assert shown[8:] == ["Could not apply the settings\nPick a ratio table and name its quantity."] * 2
-    assert len(collection) == 7
+    assert shown[9:] == ["Could not apply the settings\nPick a ratio table and name its quantity."] * 2
+    for name in ("time", "Ratio"):  # the map had two of them, and its FITS file no times
+        answer(monkeypatch, table, quantity=name)
+        run(app, [maps, partner])
+        said = f"{name} names another component of the map: give the quantity another name."
+        assert shown[-1] == f"Could not apply the settings\n{said}"
+    assert len(collection) == 8
 
 
 def test_maps_a_little_apart_or_in_other_units_are_not_on_the_same_grid():
@@ -355,6 +363,7 @@ def test_the_o_iv_preset_adds_irispys_density_diagnostic_of_two_moments_maps(
     assert [(cid.label, result.get_component(cid).units) for cid in result.main_components] == [
         ("ratio", ""),
         ("log n_e", ""),
+        ("Time", ""),
     ]
     [[viewer]] = app.viewers  # glue's Image viewer of its first map
     assert viewer.state.layers[0].attribute is result.main_components[0]

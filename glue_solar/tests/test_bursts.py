@@ -160,6 +160,8 @@ def assert_each_scans(labels, table, paths, **parameters):
         # by at most 0.12% in 10 hours
         assert labels.meta["bursts_threshold"] == pytest.approx(alone.meta["bursts_threshold"], rel=2e-3, abs=0)
         np.testing.assert_array_equal(labels["label"][k], np.where(alone["label"] > 0, alone["label"] + count, 0))
+        for maps, at in ((labels, k), (alone, ...)):
+            np.testing.assert_array_equal(maps["Time"][at], scan["Time"][..., 0])
         rows, shifted = table["raster"] == k, {"label": events["label"] + count, "raster": np.full(events.size, k)}
         for cid in events.main_components:
             expected = shifted.get(cid.label, events[cid])

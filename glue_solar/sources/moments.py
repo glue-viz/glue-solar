@@ -101,7 +101,7 @@ def _moments(data, center, velocity_range, continuum, crop, unit, errors=False):
         if unit.is_equivalent(u.AA):  # irispy's centroid and width are in nm
             values, unit = unit.to(u.AA, values), u.AA
         moments.add_component(Component(values, units=str(unit)), name)
-    return moments
+    return analysis.with_times(moments, data)
 
 
 def line_moments(data, center, velocity_range=VELOCITY_RANGE, continuum=None, errors=False):
@@ -115,10 +115,10 @@ def line_moments(data, center, velocity_range=VELOCITY_RANGE, continuum=None, er
     the window's mask marks saturated, at the Level 2 ceiling, 16182 DN, masked. Its components are irispy's:
     ``intensity`` in that unit, ``centroid`` and ``width`` in Angstrom, and ``velocity`` and ``velocity_width`` in
     km / s, relative to ``center``; all are NaN where every sample within the velocity range is missing, no background
-    could be fitted, or a sample there is saturated. ``meta`` holds the observation's ``OBSID`` and
-    ``STARTOBS``, ``moments_center`` and ``moments_velocity_range``, with a continuum ``moments_continuum`` and
-    ``moments_continuum_degree``, the degree of the background, and with saturated pixels ``moments_saturated``, how
-    many.
+    could be fitted, or a sample there is saturated. ``Time``, last, is that of each raster step. ``meta`` holds the
+    observation's ``OBSID`` and ``STARTOBS``, ``moments_center`` and ``moments_velocity_range``, with a continuum
+    ``moments_continuum`` and ``moments_continuum_degree``, the degree of the background, and with saturated pixels
+    ``moments_saturated``, how many.
 
     With ``errors``, each map ``<name>`` has ``<name> error``, irispy's standard deviation of it, in its unit,
     propagated to first order from that of each sample its reader gives with ``uncertainty=True``: the photon and read

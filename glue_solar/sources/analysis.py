@@ -173,6 +173,18 @@ def dataset(data, label):
     return maps
 
 
+def with_times(maps, data):
+    """
+    ``maps``, a finished `dataset` of ``data``, with the ``Time`` of each step, if ``data`` has times, by whatever name
+    the user gave them, last: glue shows a dataset's first.
+    """
+    time = next((cid for cid in data.main_components if data.get_kind(cid) == "datetime"), None)
+    if time is not None:
+        times = data.get_component(time)
+        maps.add_component(type(times)(times.data[..., 0]), "Time")  # one a step, broadcast as those of ``data``
+    return maps
+
+
 def accepted(dialog, form, read=None):
     """
     Add OK and Cancel to ``form``, run ``dialog`` and say whether OK was pressed; or with ``read``, return what it gives

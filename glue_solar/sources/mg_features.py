@@ -112,7 +112,7 @@ def _mg_features(data, velocities, lines, crop, shift, unit, rest=None):
     saturated = {line: int(features[f"{line} saturated"].sum()) for line in lines}
     if any(saturated.values()):  # for the status bar and scripts, as line moments'
         features.meta["mg_features_saturated"] = {line: count for line, count in saturated.items() if count}
-    return features
+    return analysis.with_times(features, data)
 
 
 def mg_features(data, velocities=VELOCITIES, lines=LINES):
@@ -128,9 +128,10 @@ def mg_features(data, velocities=VELOCITIES, lines=LINES):
     a sample it searches for the line is missing or saturated, as the window's mask marks the Level 2 ceiling, 16182
     DN, where ``k saturated`` (``h saturated``), irispy's ``k_saturated`` (``h_saturated``), is 1, else 0. With a rest
     wavelength set for ``data`` with 'Set rest wavelength…', k's velocities are from it, and h's from irispy's h as far
-    off. ``meta`` holds the observation's ``OBSID`` and ``STARTOBS``, ``mg_features_velocities`` and
-    ``mg_features_lines``, those measured, with a rest wavelength set ``mg_features_rest_wavelength``, and with
-    saturated pixels ``mg_features_saturated``, how many of each line's, over every scan.
+    off. ``Time``, last, is that of each raster step. ``meta`` holds the observation's ``OBSID`` and ``STARTOBS``,
+    ``mg_features_velocities`` and ``mg_features_lines``, those measured, with a rest wavelength set
+    ``mg_features_rest_wavelength``, and with saturated pixels ``mg_features_saturated``, how many of each line's, over
+    every scan.
 
     Parameters
     ----------

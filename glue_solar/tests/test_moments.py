@@ -102,7 +102,9 @@ def test_the_action_adds_one_linked_dataset_in_a_viewer(
         ("width", "Angstrom"),
         ("velocity", "km / s"),
         ("velocity_width", "km / s"),
+        ("Time", ""),
     ]
+    np.testing.assert_array_equal(maps["Time"], raster["Time"][..., 0])  # each step's, for the viewers and exports
     assert maps.meta == {
         "OBSID": raster.meta["OBSID"],
         "STARTOBS": raster.meta["STARTOBS"],
@@ -124,6 +126,18 @@ def test_the_action_adds_one_linked_dataset_in_a_viewer(
     assert fill.sum() == 24
     np.testing.assert_array_equal(np.isnan(maps["intensity"]), fill)
     assert np.isnan(maps["velocity"][fill]).all()
+
+
+def test_a_raster_whose_time_was_renamed_or_removed_gives_its_maps(scan_path):
+    # they were computed, then lost to 'ComponentID not found or not unique: Time'
+    [raster] = raster_data([scan_path], ["Si IV 1403"])
+    time = raster.id["Time"]
+    time.label = "Step UTC"
+    maps = line_moments(raster, 1402.77)
+    np.testing.assert_array_equal(maps["Time"], raster[time][..., 0])
+    raster.remove_component(time)
+    timeless = line_moments(raster, 1402.77)
+    assert [cid.label for cid in timeless.main_components] == [cid.label for cid in maps.main_components[:-1]]
 
 
 def test_the_typed_velocity_range_and_cancel(app, qtbot, monkeypatch, scan_path):
@@ -221,7 +235,9 @@ def test_the_maps_ticked_are_their_functions_at_their_defaults(app, qtbot, monke
     assert len(collection) == 4
 
 
-def test_a_stack_gives_each_scans_maps_at_its_coordinates(app, qtbot, monkeypatch, stack_paths):
+def test_a_stack_gives_each_scans_maps_at_its_coordinates(
+    app, qtbot, monkeypatch, tmp_path, stack_paths, irispy_test_files
+):
     """
     A lazy stack of 3860258481's three scans, in slabs of 3 steps, gives one dataset whose maps and coordinates at
     each scan are those of the scan loaded alone.
@@ -245,6 +261,13 @@ def test_a_stack_gives_each_scans_maps_at_its_coordinates(app, qtbot, monkeypatc
             np.testing.assert_array_equal(maps[cid.label][k], alone[cid])
         for cid in alone.world_component_ids:
             np.testing.assert_allclose(maps[cid.label][k], alone[cid], rtol=0, atol=1e-9)
+        np.testing.assert_array_equal(maps["Time"][k], scan["Time"][..., 0])
+    # a slit-jaw frame gives the stack its scan, and the maps theirs through its pixels, by no link of their own
+    sji = image_data(int16_copy(find_irispy_test_file(irispy_test_files, SJI), tmp_path / SJI, [0]))
+    collection.append(sji)
+    keep_hpc_linked(collection)
+    given = [link.get_to_id() for link in collection.links if link.get_from_ids() == [sji.pixel_component_ids[0]]]
+    assert given == [stack.id["Scan"]]
 
 
 def test_a_stacks_saturated_pixels_are_counted_over_its_scans(app, qtbot, monkeypatch, stack_paths):
@@ -519,7 +542,8 @@ def test_ticked_error_maps_are_irispys_from_its_readers_uncertainty(app, qtbot, 
     direct.pop("saturated")
     fill = np.asarray(missing(raster, *ends(1402.77)))
     assert [cid.label for cid in maps.main_components] == [
-        label for name in direct for label in (name, f"{name} error")
+        *(label for name in direct for label in (name, f"{name} error")),
+        "Time",
     ]
     # which samples a pixel with no line keeps, less a background, is roundoff (see above): not compared
     line = (direct["intensity"].data > 1e-9) | fill
@@ -565,7 +589,7 @@ def test_lazy_data_give_the_moments_of_data_in_memory(monkeypatch, scan_path, co
     # bit for bit, but on macOS, where irispy's fit of the continuum ends in other digits with the slab's size: to 1e-12
     # there, the velocity to as much of the wavelength it is the difference of
     rtol = 1e-12 if sys.platform == "darwin" else 0
-    for cid in lazy.main_components:
+    for cid in lazy.main_components[:-1]:  # all but Time
         atol = rtol * constants.c.to_value(u.km / u.s) if cid.label == "velocity" else 0
         np.testing.assert_allclose(slabs[cid.label], lazy[cid], rtol=rtol, atol=atol)
 
@@ -582,7 +606,7 @@ def test_the_dn_per_second_of_a_window_that_has_it(scan_path):
     assert seconds[3] == 0
     assert (np.delete(seconds, 3, 0) > 0).all()
     assert not np.isnan(dn["intensity"][3]).all()
-    for cid in maps.main_components:
+    for cid in maps.main_components[:-1]:  # all but Time
         assert np.isnan(maps[cid][3]).all()
         expected = dn[cid.label] / (seconds if cid.label == "intensity" else 1)
         np.testing.assert_allclose(np.delete(maps[cid], 3, 0), np.delete(expected, 3, 0), rtol=1e-6, atol=1e-5)
@@ -604,7 +628,7 @@ def test_minus_infinity_is_missing(monkeypatch, scan_path):
     values[np.isneginf(values)] = np.nan
     raster.update_components({cid: values})
     missing = line_moments(raster, 1402.77)
-    for cid in maps.main_components:
+    for cid in maps.main_components[:-1]:  # all but Time
         assert np.isnan(maps[cid][3, 10])
         assert np.isfinite(maps[cid][2, 10])
         np.testing.assert_array_equal(maps[cid], missing[cid.label])
@@ -636,7 +660,7 @@ def test_saturated_pixels_within_the_velocity_range_are_nan_and_counted(app, qtb
     message = f"{raster.label} moments 1402.77: 8 pixels saturated within the velocity range are NaN"
     maps = run(app, qtbot, raster, message)
     assert maps.meta["moments_saturated"] == 8
-    for cid in maps.main_components:
+    for cid in maps.main_components[:-1]:  # all but Time
         assert np.isnan(maps[cid][:, 10]).all()
     assert np.isfinite(maps["intensity"][:, 20]).all()
 
@@ -663,7 +687,7 @@ def assert_irispys(maps, raster, center, velocities, unit):
     )
     direct.pop("saturated")
     fill = missing(raster, *ends(center, *velocities))
-    assert [cid.label for cid in maps.main_components] == list(direct)
+    assert [cid.label for cid in maps.main_components] == [*direct, "Time"]
     for name, moment in direct.items():
         expected = np.where(fill | moment.mask, np.nan, moment.data)
         if moment.unit.is_equivalent(u.AA):
@@ -821,14 +845,12 @@ def test_moment_and_sliced_maps_export_with_their_coordinates_and_time(qtbot, mo
                 if cid.label != "Time":
                     np.testing.assert_array_equal(hdus[cid.label].data, data[cid])
                     assert hdus[cid.label].header["BUNIT"] == data.get_component(cid).units
+            time = hdus["TIME"]
+            times = np.datetime64(time.header["DATEREF"]) + np.round(time.data * 1e9).astype("timedelta64[ns]")
+            np.testing.assert_array_equal(times, raster["Time"][..., 20])
             if data is maps:
-                assert "TIME" not in hdus
                 keys = ("OBSID", "STARTOBS")
                 assert [hdus[0].header[key] for key in keys] == [str(raster.meta[key]) for key in keys]
-            else:
-                time = hdus["TIME"]
-                times = np.datetime64(time.header["DATEREF"]) + np.round(time.data * 1e9).astype("timedelta64[ns]")
-                np.testing.assert_array_equal(times, data["Time"])
 
 
 def test_exporting_other_data_than_a_map_shows_why(qtbot, monkeypatch, tmp_path, scan_path):
