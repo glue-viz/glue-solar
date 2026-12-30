@@ -1480,7 +1480,9 @@ class QuicklookImageViewer(ImageViewer):
     def set_focus(self, state):  # glue-qt's call once it has turned the last active viewer's mouse mode off
         super().set_focus(state)
         if state and self.toolbar.active_tool is None:
-            self.toolbar.active_tool = "image:point_selection"
+            button = self.toolbar.widgetForAction(self.toolbar.actions["image:point_selection"])
+            if not (QApplication.mouseButtons() and button.underMouse()):  # a press on it that toggles it on itself
+                self.toolbar.active_tool = "image:point_selection"
 
     def apply_subset_state(self, subset_state, override_mode=None):
         session = self.session

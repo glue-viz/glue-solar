@@ -4812,6 +4812,30 @@ def test_what_a_slit_jaw_click_moves_on_a_sit_and_stare(bare_app, qtbot, irispy_
     }
 
 
+def test_pixel_pressed_in_another_panel_is_on(bare_app, qtbot, irispy_test_files):
+    # the press activates the panel, which turned Pixel on before the same press's click turned it off
+    bare_app.resize(1800, 1100)  # its button in sight
+    bare_app.show()
+    qtbot.waitUntil(bare_app.isActiveWindow)
+    viewers = quicklook(bare_app, sit_and_stare(irispy_test_files))
+    raster_map, [sji_viewer] = viewers["map"], viewers["sji"]
+
+    def press_pixel(viewer):
+        button = viewer.toolbar.widgetForAction(viewer.toolbar.actions["image:point_selection"])
+        spot = button.mapTo(bare_app, button.rect().center())
+        QTest.mouseMove(bare_app.windowHandle(), spot)
+        QTest.mouseClick(bare_app.windowHandle(), Qt.LeftButton, Qt.NoModifier, spot)
+
+    for viewer in (sji_viewer, raster_map):
+        assert viewer.toolbar.active_tool is None
+        press_pixel(viewer)
+        qtbot.wait(20)
+        assert viewer.parent().mdiArea().activeSubWindow() is viewer.parent()
+        assert getattr(viewer.toolbar.active_tool, "tool_id", None) == "image:point_selection"
+    press_pixel(raster_map)  # the active panel's, off as any tool
+    assert raster_map.toolbar.active_tool is None
+
+
 def test_the_first_click_on_any_panel_moves_the_point(bare_app, qtbot, irispy_test_files):
     # glue-qt turns a viewer's mouse mode off as another window becomes active, and a click with none empties the edit
     # subset: each panel takes the Pixel tool as its window becomes active, so a click there moves the point
