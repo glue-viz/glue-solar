@@ -55,8 +55,9 @@ def line_ratio(numerator, denominator, quantity, ratio, name=QUANTITIES[0]):
     as one dataset on that grid.
 
     Its components are ``ratio``, NaN where the denominator is 0, and ``name``, interpolated linearly in ``quantity``,
-    NaN where the ratio is missing or outside the theoretical one. ``meta`` holds the numerator's ``OBSID`` and
-    ``STARTOBS``, and ``ratio_numerator`` and ``ratio_denominator``, each ``<dataset label>: <component label>``.
+    NaN where the ratio is missing or outside the theoretical one, and the numerator's ``Time``, if any. ``meta`` holds
+    the numerator's ``OBSID`` and ``STARTOBS``, ``ratio_numerator`` and ``ratio_denominator``, each
+    ``<dataset label>: <component label>``, and ``ratio_curve``, the points of the theoretical ratio as text.
 
     Parameters
     ----------
@@ -92,7 +93,7 @@ def line_ratio(numerator, denominator, quantity, ratio, name=QUANTITIES[0]):
 
     def mapped(over, under):
         result = density_diagnostic(over, under, quantity, ratio)
-        return result["ratio"].value, result["density"]
+        return result["ratio"].value, result["density"], (u.Quantity(quantity).value[known], at)
 
     return _map(numerator, denominator, name, mapped)
 
@@ -161,8 +162,10 @@ def o_iv_density(numerator, denominator, log_densities=LOG_DENSITIES, log_temper
     grid = _o_iv_grid(log_densities, log_temperature)
 
     def mapped(over, under):
-        result = density_diagnostic(over, under, *_o_iv_curve(*grid))
-        return result["ratio"].value, u.Quantity(np.log10(result["density"].to_value(u.cm**-3)))
+        densities, ratio = _o_iv_curve(*grid)
+        result = density_diagnostic(over, under, densities, ratio)
+        log_n_e, points = (np.log10(x.to_value(u.cm**-3)) for x in (result["density"], densities))
+        return result["ratio"].value, u.Quantity(log_n_e), (points, ratio)
 
     result = _map(numerator, denominator, QUANTITIES[0], mapped)
     result.meta.update(ratio_preset=O_IV, ratio_log_n_e=tuple(log_densities), ratio_log_t=log_temperature)
@@ -183,13 +186,17 @@ def _names(numerator, denominator):
 
 def _map(numerator, denominator, name, mapped):
     """
-    The dataset of `line_ratio`, with ``mapped(numerator values, denominator values)`` giving its ratio and ``name``.
+    The dataset of `line_ratio`, with ``mapped(numerator values, denominator values)`` giving its ratio, ``name`` and the
+    curve's points, the quantity and the theoretical ratio at each.
     """
     names, top, bottom = _names(numerator, denominator), numerator.parent, denominator.parent
-    observed, quantity = mapped(top[numerator], bottom[denominator])
+    observed, quantity, points = mapped(top[numerator], bottom[denominator])
+    points = "; ".join(f"{at:.9g} {ratio:.9g}" for at, ratio in zip(*points))
     result = Data(label=f"{top.label} / {bottom.label} {name}", coords=top.coords)
     result.meta = {key: top.meta[key] for key in ("OBSID", "STARTOBS") if key in top.meta}
-    result.meta.update(ratio_numerator=names[0], ratio_denominator=names[1])
+    result.meta.update(
+        ratio_numerator=names[0], ratio_denominator=names[1], ratio_curve=f"{name} and the ratio at it: {points}"
+    )
     result.add_component(Component(observed), "ratio")
     result.add_component(Component(quantity.value, units=str(quantity.unit)), name)
     if (time := top.find_component_id("Time")) is not None:  # an analysis's, last as there

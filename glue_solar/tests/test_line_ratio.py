@@ -79,6 +79,11 @@ def direct(numerator, denominator, quantity=LOG_NE, curve=CURVE):
     return found["ratio"].value, found["density"].value
 
 
+def points(quantity, ratio):
+    """A curve's record in ``meta``, its points as text."""
+    return "log n_e and the ratio at it: " + "; ".join(f"{x:.9g} {y:.9g}" for x, y in zip(quantity, ratio))
+
+
 def test_the_action_adds_irispys_map_of_two_moments_maps_as_one_linked_dataset_in_a_viewer(
     app, monkeypatch, irispy_test_files, table
 ):
@@ -97,6 +102,7 @@ def test_the_action_adds_irispys_map_of_two_moments_maps_as_one_linked_dataset_i
         "STARTOBS": raster.meta["STARTOBS"],
         "ratio_numerator": names[0],
         "ratio_denominator": names[1],
+        "ratio_curve": points(LOG_NE, CURVE),
         "ratio_table": table,
     }
     assert [(cid.label, result.get_component(cid).units) for cid in result.main_components] == [
@@ -356,6 +362,7 @@ def test_the_o_iv_preset_adds_irispys_density_diagnostic_of_two_moments_maps(
         "STARTOBS": raster.meta["STARTOBS"],
         "ratio_numerator": names[0],
         "ratio_denominator": names[1],
+        "ratio_curve": points(np.log10(DENSITIES), o_iv_ratio(DENSITIES)),
         "ratio_preset": O_IV,
         "ratio_log_n_e": (8, 13),
         "ratio_log_t": 5.15,
@@ -391,7 +398,8 @@ def test_the_o_iv_preset_adds_irispys_density_diagnostic_of_two_moments_maps(
     assert app.statusBar().currentMessage() == "Mapping the O IV density…"
     qtbot.waitUntil(lambda: len(collection) == 5 and not iris._RUNNING)
     typed = collection[-1]
-    assert typed.meta == {**result.meta, "ratio_log_n_e": (9, 12), "ratio_log_t": 5.4}
+    curve = points(np.linspace(9, 12, 31), o_iv_ratio(np.logspace(9, 12, 31), 5.4))
+    assert typed.meta == {**result.meta, "ratio_curve": curve, "ratio_log_n_e": (9, 12), "ratio_log_t": 5.4}
     [_, (_, densities, _)] = fiasco.calls
     np.testing.assert_array_equal(densities, np.logspace(9, 12, 31) * u.cm**-3)
     direct = density_diagnostic(over, under, densities, o_iv_ratio(densities.value, 5.4))

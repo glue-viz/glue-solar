@@ -6,6 +6,7 @@ dialog starts at.
 """
 
 import sys
+import warnings
 from unittest.mock import Mock
 
 import irispy.utils.moments
@@ -24,7 +25,7 @@ from qtpy import QtWidgets
 import astropy.units as u
 from astropy import constants
 from astropy.io import fits
-from astropy.wcs import WCS
+from astropy.wcs import WCS, FITSFixedWarning
 from astropy.wcs.wcsapi import HighLevelWCSWrapper
 from astropy.wcs.wcsapi.wrappers import SlicedLowLevelWCS
 
@@ -811,9 +812,9 @@ def test_subtracting_the_mean_spectrum_refuses_other_data_and_a_second_run(
     assert not [cid for cid in other.components if "mean" in cid.label]
 
 
-def export(monkeypatch, path, data):
-    """Export ``data`` to ``path`` as glue-qt's export dialog does, with the IRIS FITS exporter picked."""
-    monkeypatch.setattr(dialog.compat, "getsavefilename", lambda **_: (str(path), f"{EXPORT} (*.fits *.fit)"))
+def export(monkeypatch, path, data, exporter=EXPORT):
+    """Export ``data`` to ``path`` as glue-qt's export dialog does, with the ``exporter`` picked."""
+    monkeypatch.setattr(dialog.compat, "getsavefilename", lambda **_: (str(path), f"{exporter} (*.fits *.fit)"))
     dialog.export_data(data)
 
 
@@ -828,16 +829,19 @@ def test_moment_and_sliced_maps_export_with_their_coordinates_and_time(qtbot, mo
         Time=raster["Time"][..., 20],
     )
     sliced.coords.pointing_offset = raster.coords.pointing_offset
+    maps.meta["ratio_table"] = "été/" + "1.5e-05 " * 20  # no ASCII, and longer than a card
     for data in (maps, sliced):
         export(monkeypatch, tmp_path / f"{data.label}.fits", data)
         with fits.open(tmp_path / f"{data.label}.fits") as hdus:
             # every pixel's longitude and latitude, as glue gives them
             y, x = np.indices(data.shape)
             world = dict(zip(data.coords.world_axis_physical_types, data.coords.pixel_to_world_values(x, y)))
-            wcs = WCS(hdus[0].header, fobj=hdus)
-            lon, lat = np.multiply(wcs.pixel_to_world_values(x, y), 3600)
-            np.testing.assert_allclose((lon + 648000) % 1296000 - 648000, world[_HPC[0]], rtol=0, atol=1e-9)
-            np.testing.assert_allclose(lat, world[_HPC[1]], rtol=0, atol=1e-9)
+            for hdu in (hdus["TIME"], hdus[0]):
+                with warnings.catch_warnings(action="ignore", category=FITSFixedWarning):  # MJDREF from TIME's DATEREF
+                    wcs = WCS(hdu.header, fobj=hdus)
+                lon, lat = np.multiply(wcs.pixel_to_world_values(x, y), 3600)
+                np.testing.assert_allclose((lon + 648000) % 1296000 - 648000, world[_HPC[0]], rtol=0, atol=1e-9)
+                np.testing.assert_allclose(lat, world[_HPC[1]], rtol=0, atol=1e-9)
             got, want = wcs.pixel_to_world(0, 0).frame, HighLevelWCSWrapper(data.coords).pixel_to_world(0, 0).frame
             assert got.obstime == want.obstime
             assert want.observer.separation_3d(got.observer) < 1 * u.m
@@ -850,7 +854,36 @@ def test_moment_and_sliced_maps_export_with_their_coordinates_and_time(qtbot, mo
             np.testing.assert_array_equal(times, raster["Time"][..., 20])
             if data is maps:
                 keys = ("OBSID", "STARTOBS")
-                assert [hdus[0].header[key] for key in keys] == [str(raster.meta[key]) for key in keys]
+                for header in (hdus["VELOCITY"].header, time.header):
+                    assert [header[key] for key in keys] == [str(raster.meta[key]) for key in keys]
+                    assert " ".join(header["HISTORY"]).split(" ") == [
+                        *["moments_center", "=", "1402.77"],
+                        *["moments_velocity_range", "=", "(-107.0,", "107.0)"],
+                        *["ratio_table", "=", "\\xe9t\\xe9/1.5e-05", *["1.5e-05"] * 19],
+                    ]
+            else:
+                assert "HISTORY" not in hdus[0].header
+
+
+def test_a_stacks_maps_export_by_glues_type_with_their_times_and_settings(qtbot, monkeypatch, tmp_path, stack_paths):
+    [stack] = raster_data(stack_paths, ["Si IV 1403"], stack=True)
+    maps = line_moments(stack, 1402.77)
+    path, exporter = tmp_path / "exported.fits", "FITS (1 component/HDU)"
+    export(monkeypatch, path, maps, exporter)
+    with fits.open(path) as hdus:
+        assert [hdu.name for hdu in hdus] == [cid.label.upper() for cid in maps.main_components]
+        times = np.datetime64(hdus["TIME"].header["DATEREF"]) + np.round(hdus["TIME"].data * 1e9).astype("timedelta64[ns]")
+        np.testing.assert_array_equal(times, stack["Time"][..., 0])
+        for hdu in hdus:
+            assert hdu.header["OBSID"] == stack.meta["OBSID"]
+            assert "moments_center = 1402.77" in hdu.header["HISTORY"]
+    # other data as glue writes them
+    other = Data(label="other", x=np.zeros((2, 2)), Time=np.full((2, 2), np.datetime64("2014-03-29", "ns")))
+    other.meta.update(OBSID="1", fit_method="least squares")
+    export(monkeypatch, path, other, exporter)
+    with fits.open(path) as hdus:
+        assert [hdu.name for hdu in hdus] == ["X"]
+        assert not {"OBSID", "HISTORY"} & set(hdus[0].header)
 
 
 def test_exporting_other_data_than_a_map_shows_why(qtbot, monkeypatch, tmp_path, scan_path):

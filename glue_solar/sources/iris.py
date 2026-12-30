@@ -320,7 +320,7 @@ def export_iris_fits(filename, data, components=None):
     WCS: every pixel's longitude and latitude as glue gives them, in degrees, in a ``WCS-TABLE`` extension, and the
     frame's observer and time. A ``Time`` component is a ``TIME`` image of the same pixels, every pixel of a subset
     too, in seconds since its ``DATEREF``, UTC, NaN where missing; ``OBSID`` and ``STARTOBS`` go in every component's
-    header. glue shows why for other data.
+    header, and the settings of the analysis that made it as ``HISTORY`` cards. glue shows why for other data.
     """
     maps = data.data if isinstance(data, Subset) else data
     coords = maps.coords
@@ -334,21 +334,12 @@ def export_iris_fits(filename, data, components=None):
     world, axes = coords.pixel_to_world_values(x, y), [types.index(kind) for kind in _HPC]  # longitude, latitude
     lonlat = np.stack([u.Unit(coords.world_axis_units[i]).to(u.deg, world[i]) for i in axes], -1)
     table = fits.BinTableHDU(np.array([(lonlat,)], dtype=[("COORDS", float, lonlat.shape)]), name="WCS-TABLE")
-    header = fits.Header({key: str(maps.meta[key]) for key in ("OBSID", "STARTOBS") if key in maps.meta})
     frame = HighLevelWCSWrapper(coords).pixel_to_world(0, 0).frame
-    header.update(celestial_frame_to_wcs(frame, projection="TAB").to_header())
+    header = celestial_frame_to_wcs(frame, projection="TAB").to_header()
     for i in (1, 2):  # world axis i is element i of COORDS, whose axis i pixel axis i indexes directly
         header.update({f"CUNIT{i}": "deg", f"CRPIX{i}": 1, f"CRVAL{i}": 1, f"CDELT{i}": 1})
         header.update({f"PS{i}_0": table.name, f"PS{i}_1": "COORDS", f"PV{i}_3": i})
-    extensions = [table]
-    time = maps.find_component_id("Time")
-    if time is not None and maps.get_kind(time) == "datetime" and (components is None or time in components):
-        times = maps[time]
-        start = np.nanmin(times)
-        seconds = fits.ImageHDU((times - start) / np.timedelta64(1, "s"), name="TIME")
-        seconds.header.update(BUNIT="s", TIMESYS="UTC", DATEREF=np.datetime_as_string(start))
-        extensions.insert(0, seconds)
-    export_fits(filename, data, components, header, extensions)
+    export_fits(filename, data, components, header, [table])
 
 
 @data_exporter("ECSV (with Time)", extension=["ecsv"])

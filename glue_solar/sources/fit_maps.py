@@ -172,6 +172,24 @@ def _last_fit(data, model):
     return model, crop, analysis.unit(data, per_second), per_second, rest
 
 
+def _model_text(model):
+    """``model``, a sum, as astropy prints each of its terms, and its fixed, tied and bounded parameters."""
+    from glue_solar.fitters import _leaves
+
+    parts = [" + ".join(map(repr, _leaves(model)))]
+    for name in model.param_names:
+        parameter = getattr(model, name)
+        if parameter.fixed:
+            parts.append(f"{name} fixed")
+        elif parameter.tied:
+            other, factor, offset = parameter.tied.args  # `glue_solar.fitters._tie`'s
+            parts.append(f"{name} = {other} * {factor:.9g} + {offset:.9g}")
+        else:
+            bounds = zip((">=", "<="), parameter.bounds)
+            parts += [f"{name} {side} {bound:.9g}" for side, bound in bounds if bound is not None]
+    return "; ".join(parts)
+
+
 def _fit_maps(data, model, crop, unit, per_second, rest, progress):
     """
     ``model`` fitted from irispy's ``starts_from_model`` to every spectrum of ``data`` at ``crop``, in ``unit``, with a
@@ -227,7 +245,11 @@ def _fit_maps(data, model, crop, unit, per_second, rest, progress):
     if progress.canceled:
         return None
     fit = analysis.dataset(data, f"{data.label} fit {rest}")
-    fit.meta.update(fit_rest_wavelength=rest, fit_range=(float(wavelengths[0]), float(wavelengths[-1])))
+    fit.meta.update(
+        fit_rest_wavelength=rest,
+        fit_range=(float(wavelengths[0]), float(wavelengths[-1])),
+        fit_model=_model_text(model),
+    )
     # each line's maps first, as glue shows a dataset's first, then irispy's quality, then the parameters
     for name in sorted(maps, key=lambda name: name in model.param_names):
         values, errors, units = zip(*maps[name], strict=True)

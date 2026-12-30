@@ -100,7 +100,8 @@ right-click menu, then the file type:
   moments, a line ratio, a red-blue asymmetry or the Mg II features. Each attribute is an image named
   after it, with its unit in ``BUNIT``. The coordinates, pointing shift included, are a FITS-TAB WCS,
   and a ``Time`` attribute is the ``TIME`` image, in s since its ``DATEREF``. A stack's maps, of
-  (scan, step, slit), export with glue's "FITS (1 component/HDU)", without their coordinates.
+  (scan, step, slit), export with glue's "FITS (1 component/HDU)", with their ``TIME`` image but
+  without their coordinates.
 - **"ECSV (with Time)"**, for 1-D data such as the light curves at the point: a column per
   attribute, with its unit, and times in UTC.
 
@@ -108,9 +109,11 @@ A subset's FITS file holds NaN, or the header's ``BLANK``, outside it, and a ``S
 it. An attribute of unsigned 8-bit integers, such as ``<window> mask``, or 64-bit ones is written whole:
 the ``SUBSET`` image says where the subset is.
 
-Both hold the observation's ``OBSID`` and ``STARTOBS``. Raster windows and slit-jaw images export
-with glue's own types, without their IRIS coordinates. astropy reads the files back; for positions in
-the helioprojective frame, import sunpy too::
+These files hold the observation's ``OBSID`` and ``STARTOBS``, and an analysis's FITS file the settings
+in the map's ``meta`` as ``HISTORY`` cards of every image: they say how the map was made, a line fit's
+model and a line ratio's curve included, and are not read back. Raster windows and slit-jaw images
+export with glue's own types, without their IRIS coordinates. astropy reads the files back; for
+positions in the helioprojective frame, import sunpy too::
 
     import sunpy.coordinates  # noqa: F401
     from astropy.io import fits

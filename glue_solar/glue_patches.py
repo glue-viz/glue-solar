@@ -10,6 +10,7 @@ import builtins
 import inspect
 import os
 import re
+import textwrap
 import warnings
 from contextlib import nullcontext
 from functools import cache, partial, wraps
@@ -216,6 +217,10 @@ class _Sections:
         return np.asarray(self.data[self.cid, key])
 
 
+# How the ``meta`` keys of each analysis's settings start (`glue_solar.sources.analysis`), which `export_fits` writes
+SETTINGS = ("bursts_", "doppler_", "fit_", "mg_features_", "moments_", "ratio_", "red_blue_")
+
+
 def export_fits(filename, data, components=None, data_header=None, extensions=()):
     """
     glue-core's "FITS (1 component/HDU)" exporter, writing each component a section at a time, as astropy writes dask
@@ -225,13 +230,24 @@ def export_fits(filename, data, components=None, data_header=None, extensions=()
     inside it, says where each holds (#96).
     Also for `glue_solar.sources.iris.export_iris_fits`, with ``data_header`` for the WCS header and ``extensions``
     appended.
+
+    Its data's and an analysis's, such as a stack's maps, ``OBSID``, ``STARTOBS`` and settings go in every image's
+    header, the settings as ``HISTORY`` cards, and their ``Time`` in a ``TIME`` image, of a subset's every pixel too.
     """
     mask = None
     if isinstance(data, Subset):
         mask = data.to_mask()
         data = data.data
+    ours = data_header is not None or hasattr(data.coords, "follows")  # `_GlueWCS`: others' meta may start so too
+    settings = [f"{key} = {value}" for key, value in data.meta.items() if ours and str(key).startswith(SETTINGS)]
+    solar = data_header is not None or bool(settings)
     if data_header is None:
         data_header = data.coords.to_header() if isinstance(data.coords, WCS) else fits.Header()
+    if solar:
+        data_header.update({key: str(data.meta[key]) for key in ("OBSID", "STARTOBS") if key in data.meta})
+    for text in settings:  # ASCII, all a FITS header takes, in lines of a card's length, parted between numbers
+        for line in textwrap.wrap(text.encode("ascii", "backslashreplace").decode(), 72, break_on_hyphens=False):
+            data_header.add_history(line)
     hdus = fits.HDUList()
     for cid in data.main_components + data.derived_components:
         if (components is not None and cid not in components) or data.get_kind(cid) != "numerical":
@@ -262,6 +278,14 @@ def export_fits(filename, data, components=None, data_header=None, extensions=()
         hdus.append(fits.ImageHDU(values, name=cid.label, header=header))
     if mask is not None:
         hdus.append(fits.ImageHDU(mask.astype(np.uint8), name="SUBSET", header=data_header.copy()))
+    time = data.find_component_id("Time") if solar else None
+    if time is not None and data.get_kind(time) == "datetime" and (components is None or time in components):
+        sections, start = _Sections(data, time), np.nanmin(data[time])
+        times = da.from_array(sections, name=False, meta=np.empty((0,) * data.ndim, sections.dtype))
+        header = data_header.copy()
+        header.remove("MJDREF", ignore_missing=True)  # the coordinates', which would overrule DATEREF
+        header.update(BUNIT="s", TIMESYS="UTC", DATEREF=np.datetime_as_string(start))
+        hdus.append(fits.ImageHDU((times - start) / np.timedelta64(1, "s"), name="TIME", header=header))
     for hdu in extensions:
         hdus.append(hdu)
     with dask.config.set(scheduler="synchronous"):  # glue's reads on this thread, one section in memory at a time

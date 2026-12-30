@@ -328,6 +328,7 @@ def test_the_profile_fit_of_a_window_maps_every_spectrum_into_one_linked_dataset
         "STARTOBS": raster.meta["STARTOBS"],
         "fit_rest_wavelength": 1402.77,
         "fit_range": (wavelengths[0].value, wavelengths[-1].value),
+        "fit_model": fit_maps._model_text(fit_maps._last_fit(raster, fitted)[0]),
     }
     assert np.isnan(maps["velocity_1"][missing]).all()
     assert (maps["quality"][missing] == 1).all()  # irispy's no fit
@@ -500,6 +501,10 @@ def test_c_ii_built_in_settings_fits_one_spectrum_then_the_window(app, qtbot, mo
     )
     maps = run(app, qtbot, tools)
     [call] = calls
+    terms, *limits = maps.meta["fit_model"].split("; ")  # a record of it
+    assert [term.split("(")[0] for term in terms.split(" + ")] == ["<Gaussian1D"] * 3 + ["<Polynomial1D"]
+    assert "mean=1334." in terms
+    assert {"mean_1 = mean_0 * 1 + 1.1305", "mean_2 = mean_0 * 1 + 1.1756", "amplitude_1 >= 0"} <= {*limits}
     assert {name for name, tie in call["model"].tied.items() if tie} == {"mean_1", "mean_2"}
     assert {f"velocity_{line}" for line in (0, 1, 2)} <= {cid.label for cid in maps.main_components}
     fits = np.isfinite(maps["mean_0"])
