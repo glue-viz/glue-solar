@@ -7,6 +7,7 @@ import re
 import shutil
 from functools import partial
 from threading import Lock
+from types import SimpleNamespace
 from uuid import uuid4
 
 import numpy as np
@@ -18,7 +19,7 @@ from glue.core.component import DaskComponent
 from glue.core.coordinates import Coordinates
 from glue.core.data import BaseCartesianData
 from glue.core.edit_subset_mode import ReplaceMode
-from glue.core.fixed_resolution_buffer import invalidate_cache, translate_pixel
+from glue.core.fixed_resolution_buffer import ARRAY_CACHE, invalidate_cache, translate_pixel
 from glue.core.hub import HubListener
 from glue.core.link_manager import is_convertible_to_single_pixel_cid
 from glue.core.message import (
@@ -52,7 +53,7 @@ from glue.viewers.image.composite_array import CompositeArray
 from glue.viewers.image.layer_artist import ImageLayerArtist
 from glue.viewers.image.pixel_selection_mode import PixelSelectionTool
 from glue.viewers.image.pixel_selection_subset_state import PixelSubsetState
-from glue.viewers.image.state import AggregateSlice
+from glue.viewers.image.state import AggregateSlice, ImageLayerState
 from glue.viewers.matplotlib.mpl_axes import update_appearance_from_settings
 from glue.viewers.matplotlib.toolbar_mode import PathMode, ToolbarModeBase
 from glue_qt.utils.decorators import messagebox_on_error
@@ -555,6 +556,27 @@ def _pointing(meta, frame):
     )
 
 
+def _layer_value(layer, x, y):
+    """
+    The value at ``x, y`` of the displayed axes of ``layer``, an Image viewer's `ImageLayerState`, sampled and collapsed
+    as glue does its image, or NaN: of another dataset than the reference data at the nearest pixel of the image last
+    drawn, as the links of each tile of a DKIST mosaic take 60 ms.
+    """
+    state = layer.viewer_state
+    if layer.layer is state.reference_data:
+        # without the ``uuid``, under which glue would drop the buffer it keeps of the image for this one
+        layer = SimpleNamespace(viewer_state=state, layer=layer.layer, attribute=layer.attribute, uuid=None)
+        return ImageLayerState.get_sliced_data(layer, bounds=[(y, y, 1), (x, x, 1)]).item()
+    if layer.uuid not in ARRAY_CACHE:  # under an opaque layer, so not drawn
+        return np.nan
+    drawn = ARRAY_CACHE[layer.uuid]["hash"][1]
+    bounds = [drawn[state.y_att.axis], drawn[state.x_att.axis]]
+    index = [round((at - low) / (high - low) * (size - 1)) for at, (low, high, size) in zip((y, x), bounds)]
+    if any(not 0 <= i < size for i, (*_, size) in zip(index, bounds)):  # zoomed out since
+        return np.nan
+    return layer.get_sliced_data(bounds=bounds)[tuple(index)]
+
+
 @viewer_tool
 class CursorReadoutTool(Tool):
     """
@@ -612,19 +634,29 @@ class CursorReadoutTool(Tool):
         self.viewer.set_status(text)
 
     def describe(self, x, y):
-        """The status text for pixel position ``x, y`` of the displayed axes."""
+        """
+        The status text for pixel position ``x, y`` of the displayed axes, with the value of the topmost layer that has
+        one there, as missing ones are transparent.
+        """
         state = self.viewer.state
         text = self.viewer.axes.format_coord(x, y)
-        data, view = state.reference_data, _hovered(state, x, y)
-        layer = next((ls for ls in state.layers if ls.layer is data and ls.visible), None)
-        if layer is None or view is None:
+        # in glue's draw order, the topmost last
+        images = [a for a in self.viewer.layers if isinstance(a, ImageLayerArtist) and a.enabled]
+        images = [a for a in images if a.state.visible and a.state.alpha]
+        value, attribute = np.nan, None
+        while images and np.isnan(value):
+            image = images.pop()
+            data, attribute, value = image.layer, image.state.attribute, _layer_value(image.state, x, y)
+        if attribute is None or np.isnan(value) and _hovered(state, x, y) is None:
             return text
-        bands = {i: s for i, s in enumerate(state.slices) if isinstance(s, AggregateSlice) and i not in _shown(state)}
-        value = data[layer.attribute, tuple(bands[i].slice if i in bands else at for i, at in enumerate(view))]
-        for i in sorted(bands, reverse=True):  # as the image shows it; ``get_sliced_data`` would drop its cached buffer
-            value = bands[i].function(value, axis=-1)
+        if data.get_kind(attribute) == "datetime" and not np.isnan(value):
+            # which glue samples as a number of its unit, of ns to 256 ns
+            value = np.int64(value).astype(data[attribute, (0,) * data.ndim].dtype)
+            value = np.datetime_as_string(value + np.timedelta64(500, "us"), "ms")
+        band = any(getattr(s, "function", None) is _band_mean for s in state.slices)
         # a narrow panel's frame time cuts off the end: the value first, and the attribute, which seldom changes, last
-        return f"{_value_text(value)}{' (band)' if bands else ''} | {text} | {layer.attribute.label}"
+        name = attribute.label if data is state.reference_data else image.label
+        return f"{_value_text(value)}{' (band)' if band else ''} | {text} | {name}"
 
 
 @viewer_tool

@@ -3179,7 +3179,12 @@ def _world_text(value):
 
 
 def _value_text(value):
-    """A data value as the readouts give it: to 6 significant figures, or as it is for a datetime or a string."""
+    """
+    A data value as the readouts give it: to 6 significant figures, or as it is for a datetime or a string. ``value`` is
+    an array of it alone, read by a one-element slice of each axis: at a pixel's indices glue fills the shape of the whole
+    cube with an arithmetic attribute's number.
+    """
+    value = np.ravel(value)[0]
     try:
         return f"{float(value):.6g}"
     except (TypeError, ValueError):
@@ -3313,7 +3318,7 @@ class _PointWindow(QTableWidget):
             " ".join(position),
             "" if time is None else _time_text(data[time, pixel]),
             "" if exposure is None else _seconds_text(data[exposure, pixel]),
-            "" if layer is None else _value_text(data[layer.attribute, pixel]),
+            "" if layer is None else _value_text(data[layer.attribute, tuple(slice(i, i + 1) for i in pixel)]),
             sync,
         ]
 

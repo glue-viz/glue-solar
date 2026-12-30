@@ -105,8 +105,8 @@ Image viewer
    * - View → "Cursor readout"
      - Show the value under the mouse in the status bar, then the position, time and exposure time, with
        the Doppler velocity on a window with a rest wavelength. The frame time covers the end of it in a
-       narrow viewer: widen the viewer, or turn "Frame time" off. Over a wavelength band the value is
-       the band's, as the map shows it, marked "(band)".
+       narrow viewer: widen the viewer, or turn "Frame time" off. The value is as the map shows it: that
+       of the topmost layer with one there, and over a wavelength band the band's, marked "(band)".
      - W
    * - The spectrum icon
      - Open a Profile viewer of the image's data.

@@ -49,7 +49,7 @@ from glue_qt.viewers.histogram import HistogramViewer
 from glue_qt.viewers.image import ImageViewer
 from glue_qt.viewers.image.profile_viewer_tool import ProfileViewerTool
 from glue_qt.viewers.profile import ProfileViewer
-from glue_qt.viewers.profile.profile_tools import ProfileTools
+from glue_qt.viewers.profile.profile_tools import COLLAPSE_FUNCS, ProfileTools
 from glue_qt.viewers.scatter import ScatterViewer
 from glue_qt.viewers.table import TableViewer
 from irispy.io import read_sji
@@ -2257,6 +2257,63 @@ def test_band_shows_the_mean_about_the_wavelength_slider(app, monkeypatch):
     assert state.slices == (0, 0, 0, 1)
     press(viewer, Qt.Key_S)
     assert state.slices == (0, 0, 0, 2)
+
+
+@pytest.mark.filterwarnings("ignore:Mean of empty slice:RuntimeWarning")
+def test_the_cursor_reads_the_top_layer_as_the_map_shows_it(app):
+    time = np.datetime64("2021-09-05T00:18:33.640", "ns") + np.arange(5) * np.timedelta64(1, "s")
+    flux = np.tile(np.array([1e8, 1, -1e8, 1, 1], np.float32), (3, 4, 1))  # whose float32 mean is 0.4, not 0.6
+    cube, cut = Data(label="cube", flux=flux), Data(label="cut", high=np.full((3, 3), 7.0))
+    cut.add_component(np.full((3, 3), time[0]), "when")
+    cube.add_component(np.tile(time, (3, 4, 1)), "Time")
+    cube.add_component(np.full((3, 4, 5), np.datetime64("2025-01-01", "s")), "Start")
+    cube.add_component(np.where(np.arange(4)[:, None] == 3, np.nan, np.full(flux.shape, 102.0)), "above")
+    app.data_collection.extend([cube, cut])
+    app.data_collection.add_link([LinkSame(*ids) for ids in zip(cube.pixel_component_ids, cut.pixel_component_ids)])
+    viewer = app.new_data_viewer(ImageViewer, data=cube)
+    state, canvas = viewer.state, viewer.axes.figure.canvas
+    state.x_att, state.y_att = cube.pixel_component_ids[:2]
+    canvas.draw()
+
+    def read(y=1):
+        text = viewer.toolbar.tools["solar:cursor_readout"].describe(1, y)
+        return text.split(" | ")[0], text.split(" | ")[-1]
+
+    [layer] = state.layers
+    for function in (tools._band_mean, *COLLAPSE_FUNCS):  # each of the Profile viewer's Collapse
+        state.slices = (0, 0, AggregateSlice(slice(0, 5), 2, function))
+        band = " (band)" if function is tools._band_mean else ""
+        assert read() == (f"{layer.get_sliced_data()[1, 1]:.6g}{band}", "flux")
+    state.slices = (0, 0, AggregateSlice(slice(0, 5), 2, np.nanmean))
+    viewer.add_data(cube)
+    [_, above] = state.layers
+    above.attribute = cube.id["above"]
+    assert (read(), read(3)) == (("102", "above"), ("0.6", "flux"))  # which shows where the top one is missing
+    above.alpha = 0  # transparent
+    assert read() == ("0.6", "flux")
+    above.visible = False
+    assert read() == ("0.6", "flux")
+    state.slices = (0, 0, 1)
+    viewer.add_data(cut)
+    canvas.draw()
+    assert read() == ("7", "cut (high)")
+    state.layers[2].zorder = 0  # beneath the cube
+    assert read() == ("1", "flux")
+
+    def show_times(layer, cid):  # a number of ns or of s to glue
+        layer.attribute = cid
+        with delay_callback(layer, "v_min", "v_max"):
+            layer.v_min, layer.v_max = 0, 1  # its own, which are times, fail glue's draw
+
+    show_times(next(each for each in state.layers if each.layer is cut), cut.id["when"])
+    layer.visible = False
+    canvas.draw()
+    assert (read(), read(3)) == (("2021-09-05T00:18:33.640", "cut (when)"), ("nan", "cut (when)"))  # and off it
+    layer.visible = True
+    state.slices = (0, 0, AggregateSlice(slice(0, 5), 2, np.nanmean))
+    for name, value in (("Time", "2021-09-05T00:18:35.640"), ("Start", "2025-01-01T00:00:00.000")):
+        show_times(layer, cube.id[name])
+        assert read() == (value, name)
 
 
 def test_the_key_table_lists_every_key_of_glue_solars_viewers_and_tools(request):

@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 from echo import delay_callback
 from glue.config import data_exporter, settings
-from glue.core import Data, DataCollection
+from glue.core import ComponentID, Data, DataCollection
 from glue.core.component import DateTimeComponent
 from glue.core.edit_subset_mode import OrMode
 from glue.core.exceptions import IncompatibleAttribute
@@ -21,6 +21,7 @@ from glue.core.hub import HubListener
 from glue.core.link_helpers import LinkSame
 from glue.core.link_manager import LinkManager
 from glue.core.message import NumericalDataChangedMessage, SettingsChangeMessage, SubsetUpdateMessage
+from glue.core.parse import ParsedCommand, ParsedComponentLink
 from glue.core.roi import PolygonalROI, RectangularROI, XRangeROI, YRangeROI
 from glue.core.subset import RangeSubsetState, RoiSubsetState, SubsetState, roi_to_subset_state
 from glue.viewers.image.pixel_selection_subset_state import PixelSubsetState
@@ -5594,6 +5595,21 @@ def test_the_point_window_reads_the_raster_at_the_point(bare_app, qtbot, scans, 
     menu_action(viewers["map"], "Clear point").trigger()
     settle(qtbot, window)
     assert rows(window) == [unpointed(data, leads(3)), no_match]
+
+
+def test_an_arithmetic_attribute_reads_as_one_number(bare_app, qtbot, scans):
+    # glue's Arithmetic attributes dialog makes such links
+    data = scans[0]
+    viewers = quicklook(bare_app, [data])
+    window, pixel = point_window(bare_app), (3, 30, expected_start(data)[-1])
+    twice = ComponentID("twice", parent=data)
+    data.add_component_link(ParsedComponentLink(twice, ParsedCommand("{x} * 2", {"x": data.main_components[0]})))
+    viewers["map"].state.layers[0].attribute = twice
+    select_point(viewers["map"], *pixel[:2])
+    settle(qtbot, window)
+    value = f"{2 * data[data.main_components[0], pixel]:.6g}"
+    assert rows(window)[0][5] == value
+    assert viewers["map"].toolbar.tools["solar:cursor_readout"].describe(*pixel[:2]).startswith(f"{value} | ")
 
 
 def test_the_point_window_places_the_point_on_each_slit_jaw_image(bare_app, qtbot, monkeypatch, irispy_test_files):
