@@ -2503,18 +2503,36 @@ def _range(state):
 
 def _refit(viewer):
     """
-    `_fit` the panel again while it shows the last fit's range or Home's, not one panned, zoomed or typed since.
+    `_fit` the panel again while it shows the last fit's range or Home's, not one panned, zoomed or typed since, and
+    once each layer has its profile.
     """
+    # still computing, or emptied by glue as a layer was added; glue hides the line of one it fails to compute
+    empty = [
+        artist
+        for artist in viewer.layers
+        if artist.state.visible and artist.plot_artist.get_visible() and artist.state._profile_cache is None
+    ]
+    for artist in empty:
+        artist._worker.work_queue.put(False)  # the fit would compute it on this thread, freezing glue for a stack
+    if empty:
+        return  # `_Refit` comes back as each ends
     fitted = getattr(viewer, "_solar_fitted", ())
     # close, as x to another unit and back rounds it; mid-way through a unit change, glue's x not yet converted, none
     if not _off(viewer) and any(np.allclose(_range(viewer.state), each, rtol=1e-9, atol=0) for each in fitted):
+        failed = [each.state for each in viewer.layers if each.state.visible and each.state._profile_cache is None]
+        none = [], []  # as glue's of all NaN, for the fit not to try it again on this thread
+        for state in failed:
+            state._profile_cache = none
         _fit(viewer)
+        for state in failed:
+            if state._profile_cache is none:  # not one that its worker computed meanwhile
+                state.reset_cache()
 
 
 class _Refit(HubListener):
     """
     `_refit` a spectrum or curve panel as its subset ``subset`` moves with the point, once glue has computed the
-    subset's profile, on the main thread or a worker.
+    profiles of it and of the panel's other layers, on the main thread or a worker.
     """
 
     def __init__(self, viewer, subset):
@@ -2528,7 +2546,7 @@ class _Refit(HubListener):
         return message.subset is self.subset and message.attribute == "subset_state"
 
     def _of_layer(self, message):
-        return message.sender in self.viewer.layers and message.sender.state.layer is self.subset
+        return message.sender in self.viewer.layers
 
     def _moved(self, message):
         QTimer.singleShot(0, self._limits)  # after glue's own viewers have taken the move

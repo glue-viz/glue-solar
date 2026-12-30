@@ -4,6 +4,7 @@ import re
 import shutil
 import threading
 import time
+import traceback
 import weakref
 from collections import Counter
 from types import SimpleNamespace
@@ -54,6 +55,7 @@ from glue_solar.quicklook import (
     QuicklookImageViewer,
     _curve,
     _PointCurves,
+    _refit,
     _RegionNote,
     _viewers,
     coordinator,
@@ -787,6 +789,69 @@ def test_quicklook_fits_a_spectrum_computed_on_a_thread(bare_app, qtbot, monkeyp
     qtbot.waitUntil(lambda: point.profile is not None and spectrum.y_max != 1, timeout=10000)
     _, values = point.profile
     assert (spectrum.y_min, spectrum.y_max) == (np.nanmin(values), np.nanmax(values))
+
+
+def test_a_point_moved_as_a_region_s_spectrum_is_computed_leaves_it_to_its_thread(
+    bare_app, qtbot, monkeypatch, irispy_test_files
+):
+    # the fit of the point's new spectrum read the regions' too, computing them again with the window frozen
+    monkeypatch.setattr(Data, "size", property(lambda self: 10**8))
+    rasters = raster_data([find_irispy_test_file(irispy_test_files, SNS.format("raster_t000_r00000"))], ["Si IV 1403"])
+    viewers = quicklook(bare_app, rasters)
+    spectrum, collection = viewers["spectrum"].state, bare_app.data_collection
+    qtbot.waitUntil(lambda: spectrum.y_max != 1)
+    computed, release, broken, compute = [], threading.Event(), [], Data.compute_statistic
+
+    def slow(self, *args, subset_state=None, **kwargs):
+        if any(subset_state is group.subset_state for group in collection.subset_groups[1:]):
+            # by the fit: glue itself computes one on this thread that it emptied just as its worker ended
+            computed.append(any(frame.name == "_refit" for frame in traceback.extract_stack()))
+            computed[-1] or release.wait(20)
+            if broken:
+                raise OSError("file gone")
+        return compute(self, *args, subset_state=subset_state, **kwargs)
+
+    monkeypatch.setattr(Data, "compute_statistic", slow)
+    viewers["map"].apply_roi(RectangularROI(1.5, 3.5, 5.5, 9.5))
+    qtbot.waitUntil(lambda: computed == [False])
+    [point] = [layer for layer in spectrum.layers if layer.layer.label == "Point"]
+    before = point.profile[1]
+    select_point(viewers["map"], 100, 3)
+    qtbot.waitUntil(lambda: point._profile_cache is not None and not np.array_equal(point.profile[1], before))
+    qtbot.wait(200)  # its worker's end, which fits the panel
+    assert computed == [False]
+    release.set()
+
+    def fitted(count):
+        """Whether the panel's range is that of the ``count`` spectra it shows."""
+        profiles = [layer._profile_cache for layer in spectrum.layers if layer.visible]
+        if len(profiles) != count or any(profile is None for profile in profiles):
+            return False
+        return spectrum.y_max == max(np.nanmax(values) for _, values in profiles)
+
+    qtbot.waitUntil(lambda: fitted(2))
+    # glue empties the spectra there as it adds another region's
+    viewers["map"].apply_roi(RectangularROI(20.5, 30.5, 5.5, 9.5))
+    qtbot.waitUntil(lambda: fitted(3))
+    select_point(viewers["map"], 40, 12)
+    qtbot.waitUntil(lambda: fitted(3) and spectrum.y_max != before.max())
+    assert True not in computed
+    # one that cannot be computed is not asked for over and over, nor by the fit, and the point's still fits
+    broken.append(True)
+    viewers["map"].apply_roi(RectangularROI(40.5, 50.5, 5.5, 9.5))
+    qtbot.wait(500)
+    asked = computed.count(False)
+    qtbot.wait(500)
+    assert computed.count(False) == asked
+    select_point(viewers["map"], 100, 3)
+    qtbot.waitUntil(lambda: point._profile_cache is not None and spectrum.y_max == np.nanmax(point.profile[1]))
+    assert True not in computed
+    # nor is one that its worker computes during the fit dropped
+    [failed, *_] = [layer for layer in spectrum.layers if layer.visible and layer._profile_cache is None]
+    reset_limits, found = spectrum.reset_limits, point.profile
+    monkeypatch.setattr(spectrum, "reset_limits", lambda: (reset_limits(), setattr(failed, "_profile_cache", found)))
+    _refit(viewers["spectrum"])
+    assert failed._profile_cache is found
 
 
 def cube_on(app, data):
