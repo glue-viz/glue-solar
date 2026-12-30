@@ -46,13 +46,14 @@ from glue_solar.tools import _exposure_label
 GAP = 100  # the first exposure of the sit-and-stare raster after the 10 left out
 
 
-def known_times(n, step, gap):
+def known_times(n, step, gap, late=0.3):
     """
     Seconds after STARTOBS of ``n`` exposures or frames every ``step`` s, with 10 left out before number ``gap``, one
-    early and one late by 0.45 steps, and the last 0.3 steps late, so that it fills the last two pixels.
+    early and one late by 0.45 steps, and the last ``late`` steps late: by 0.3 it fills the last two pixels, by less
+    than 0.25 the last alone.
     """
     seconds = step * (np.arange(n) + 10 * (np.arange(n) >= gap))
-    seconds[[gap // 5, gap // 3, -1]] += np.array([0.45, -0.45, 0.3]) * step
+    seconds[[gap // 5, gap // 3, -1]] += np.array([0.45, -0.45, late]) * step
     return seconds
 
 
@@ -73,11 +74,11 @@ def sit_and_stare(tmp_path, irispy_test_files):
 def expected_regrid(times):
     """
     The median step between ``times`` (s), and the index of the time nearest each multiple of it after the first time
-    up to the last (the earlier of two as near), or -1 where none is within 0.75 steps: by brute force.
+    up to 0.75 steps past the last (the earlier of two as near), or -1 where none is within 0.75 steps: by brute force.
     """
     seconds = (times - times[0]) / np.timedelta64(1, "s")
     step = np.median(np.diff(seconds))
-    distance = np.abs(np.arange(np.ceil(seconds[-1] / step) + 1)[:, None] * step - seconds)
+    distance = np.abs(np.arange(np.floor(seconds[-1] / step + 0.75) + 1)[:, None] * step - seconds)
     return step, np.where(distance.min(axis=1) <= 0.75 * step, distance.argmin(axis=1), -1)
 
 
@@ -130,7 +131,7 @@ def check_regrid(source, regridded):
 def test_a_sit_and_stare_regrids_at_its_median_exposure_step(monkeypatch, tmp_path, irispy_test_files):
     raster = sit_and_stare(tmp_path, irispy_test_files)
     regridded = regrid_on_time(raster)
-    # ceil(span / step) + 1 pixels, NaN where the 10 exposures were left out, and only there
+    # NaN where the 10 exposures were left out, and only there
     gaps = list(check_regrid(raster, regridded))
     assert gaps == list(range(GAP, GAP + 10))
     # its planes stay in the file: views of the source's, but in the gaps
@@ -150,22 +151,22 @@ def test_a_sit_and_stare_regrids_at_its_median_exposure_step(monkeypatch, tmp_pa
     np.testing.assert_array_equal(eager[eager.main_components[0]], regridded[regridded.main_components[0]])
 
 
-def test_a_slit_jaw_image_regrids_on_its_frame_times(tmp_path, irispy_test_files):
+@pytest.mark.parametrize(("late", "frames"), [(0.3, 73), (0.1, 72)])  # 0.1 added a frame past the last, all NaN
+def test_a_slit_jaw_image_regrids_on_its_frame_times(tmp_path, irispy_test_files, late, frames):
     path = with_times(int16_copy(find_irispy_test_file(irispy_test_files, SJI), tmp_path / SJI, [0]),
-                      known_times(62, 10.0, 30))
+                      known_times(62, 10.0, 30, late))
     sji = image_data(path)
     regridded = regrid_on_time(sji)
     assert list(check_regrid(sji, regridded)) == list(range(30, 40))
-    assert regridded.shape[0] == 73
+    assert regridded.shape[0] == frames
     assert set(_SJI_POINTING) <= set(sji.meta)
     # a regular time axis: steps after frame 0's time, as the slit-jaw image's own coordinates give it, up to its
-    # last frame's, which the last pixel, past it, takes
+    # last frame's, which a last pixel past it takes
     time = list(sji.coords.world_axis_physical_types).index("time")
     start, end = (sji.coords.pixel_to_world_values(0, 0, frame)[time] for frame in (0, sji.shape[0] - 1))
     pixels = np.arange(regridded.shape[0])
     times = regridded.coords.pixel_to_world_values(0, 0, pixels)[time]
-    np.testing.assert_allclose(times[:-1], start + pixels[:-1] * regridded.meta["time_step"], atol=1e-6)
-    assert start + pixels[-1] * regridded.meta["time_step"] > end == times[-1]
+    np.testing.assert_allclose(times, np.minimum(start + pixels * regridded.meta["time_step"], end), atol=1e-6)
 
 
 @pytest.mark.remote_data

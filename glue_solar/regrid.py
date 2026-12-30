@@ -107,12 +107,12 @@ def regrid_on_time(data):
     A sit-and-stare raster, slit-jaw image, aligned AIA cutout or stack of raster scans resampled along its exposures,
     frames or scans at the median step between their times.
 
-    Pixel ``i`` along that axis is ``i`` steps after the first time, up to the first pixel at or past the last, and
-    holds the exposure, frame or scan nearest its time (the earlier of two as near) within 0.75 steps, else NaN, as
-    do its ``Time`` (NaT then) and ``Exposure time``; a scan is timed by its middle raster step. The other axes are
-    those of ``data``, and so are the pointing offset, which it follows, and the coordinates, along this axis those at
-    each pixel's time (at the last time for a last pixel past it), so that a slit-jaw image's time coordinate is
-    regular. ``meta['time_step']`` is the step in seconds. Data stored as int16 are read from their file as they are
+    Pixel ``i`` along that axis is ``i`` steps after the first time, up to 0.75 steps past the last, and holds the
+    exposure, frame or scan nearest its time (the earlier of two as near) within 0.75 steps, else NaN, as do its
+    ``Time`` (NaT then) and ``Exposure time``; a scan is timed by its middle raster step. The other axes are those of
+    ``data``, and so are the pointing offset, which it follows, and the coordinates, along this axis those at each
+    pixel's time (at the last time for a last pixel past it), so that a slit-jaw image's time coordinate is regular.
+    ``meta['time_step']`` is the step in seconds. Data stored as int16 are read from their file as they are
     viewed, as ``data`` is.
 
     Raises
@@ -129,7 +129,7 @@ def regrid_on_time(data):
         raise ValueError(f"{data.label} needs two different times to be regridded on time.")
     valid = ~np.isnat(times)
     start = times[valid].min()
-    grid = start + np.arange(int(np.ceil((times[valid].max() - start) / step)) + 1) * step
+    grid = start + np.arange(int((times[valid].max() - start) / step + REACH) + 1) * step
     index, offset = describe.nearest(grid, times)
     index[np.abs(offset) > REACH * step] = -1
     # the source's pixel position at each pixel's time, and its last for a last pixel past its last time
