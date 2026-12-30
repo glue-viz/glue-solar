@@ -186,20 +186,22 @@ def _hovered(state, x, y):
     )
 
 
-def _world_position(axes, x, y, keep=None, data=None):
+def _world_position(axes, x, y, keep, data):
     """
-    WCSAxes' world readout at ``x, y``, longitude then latitude first on every viewer, where it takes the dataset's
-    order, those in arcsec by name and to 0.01", and Å to 0.001 Å, where it gives its ticks' precision; ``keep``, a
-    coordinate of ``axes``, leaves the other angles out, and ``data`` adds the Doppler velocity from its rest wavelength
-    (#264).
+    WCSAxes' world readout at ``x, y`` of ``data``, longitude then latitude first on every viewer, where it takes the
+    dataset's order, those in arcsec by name and to 0.01", and a wavelength to 0.001 Å, where it gives its ticks' unit
+    and precision; without the time that `FrameTimeTool` gives in UTC, and with the Doppler velocity from the rest
+    wavelength (#264). ``keep``, a coordinate of ``axes``, leaves the other angles out.
     """
     world = axes.coords[0].transform.transform(np.array([[x, y]]))[0]
-    wavelength = axes.coords["em.wl"] if data is not None and "em.wl" in axes.coords else None  # by physical type
+    wavelength, time = (axes.coords[kind] if kind in axes.coords else None for kind in ("em.wl", "time"))
     texts, velocity = [], ""
     for coord in sorted(axes.coords, key=lambda coord: ("longitude", "latitude", "scalar").index(coord.coord_type)):
         if coord.coord_index is None:  # not on these axes
             continue
         if coord.coord_type in ("longitude", "latitude") and keep not in (None, coord):
+            continue
+        if coord is time and _time_component(data) is not None:
             continue
         value = world[coord.coord_index] * coord.coord_unit
         if coord is wavelength and (rest := rest_wavelength(data)) is not None:  # looked up only where it shows
@@ -208,7 +210,7 @@ def _world_position(axes, x, y, keep=None, data=None):
             angle = Angle(value) if coord.coord_wrap is None else Angle(value).wrap_at(coord.coord_wrap)
             name = {"longitude": "lon ", "latitude": "lat "}.get(coord.coord_type, "")
             texts.append(name + _world_text(angle))
-        elif coord.get_format_unit() == u.AA:
+        elif coord is wavelength or coord.get_format_unit() == u.AA:
             texts.append(_world_text(value))
         else:
             texts.append(coord.format_coord(world[coord.coord_index], format="ascii"))

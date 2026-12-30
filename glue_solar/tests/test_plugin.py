@@ -686,8 +686,8 @@ def test_readout_gives_arcsec_only_where_wcsaxes_shows_arcsec(app):
         assert viewer.axes.format_coord(x, 60) == (
             f'lon {position.Tx.arcsec:.2f}" lat {position.Ty.arcsec:.2f}" (world)'
         )
-    # a right ascension, a Carrington longitude and a wavelength in meters keep WCSAxes' own text
-    for ctype in (("RA---TAN", "DEC--TAN"), ("CRLN-CEA", "CRLT-CEA"), ("WAVE", "LINEAR")):
+    # a right ascension and a Carrington longitude keep WCSAxes' own text
+    for ctype in (("RA---TAN", "DEC--TAN"), ("CRLN-CEA", "CRLT-CEA")):
         wcs = WCS(naxis=2)
         wcs.wcs.ctype, wcs.wcs.crval = ctype, (150, 2)
         image = Data(label=ctype[0], flux=np.zeros((10, 10)), coords=wcs)
@@ -695,6 +695,21 @@ def test_readout_gives_arcsec_only_where_wcsaxes_shows_arcsec(app):
         viewer = app.new_data_viewer(ImageViewer, data=image)
         viewer.figure.canvas.draw()
         assert viewer.axes.format_coord(3, 4) == viewer.axes._display_world_coords(3, 4)  # WCSAxes' readout
+
+
+def test_readout_gives_every_wavelength_in_angstrom_and_the_time_once(app, tmp_path):
+    cube, _ = spectral_cube(tmp_path / "cube.fits", (3, 1, 5, 6, 7))  # which astropy gives in meters, without UTC times
+    write_sst_cube(tmp_path / "sst.fits")  # in nm
+    sst = sst_data(tmp_path / "sst.fits")
+    shown = {cube: ["6562.600 Å 10 (world)"], sst: ["6562.700 Å (world)", "2021-09-05T00:21:00.250 UTC"]}
+    for data, texts in shown.items():
+        app.data_collection.append(data)
+        viewer = app.new_data_viewer(ImageViewer, data=data)
+        wavelength, time = data.ndim - 3, 0
+        viewer.state.x_att, viewer.state.y_att = data.pixel_component_ids[wavelength], data.pixel_component_ids[time]
+        viewer.figure.canvas.draw()
+        parts = viewer.axes.format_coord(1, 1).split(" · ")
+        assert [part for part in parts if "km / s" not in part] == texts
 
 
 def test_cursor_readout_shows_position_and_value(app, irispy_test_files):
