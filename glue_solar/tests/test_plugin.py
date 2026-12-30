@@ -553,9 +553,10 @@ def test_a_file_of_two_image_hdus_opens_as_a_sunpy_map_each(tmp_path):
 
     center = SkyCoord(0 * u.arcsec, 0 * u.arcsec, obstime="2020-01-01", observer="earth", frame=frames.Helioprojective)
     hdus = []
-    for hdu, wavelength in ((fits.PrimaryHDU, 171), (fits.ImageHDU, 193)):
+    for hdu, wavelength, unit in ((fits.PrimaryHDU, 171, "G"), (fits.ImageHDU, 193, 0)):  # a number, as some files'
         header = sunpy.map.make_fitswcs_header((4, 5), center, scale=[1, 1] * u.arcsec / u.pix,
                                                wavelength=wavelength * u.AA)
+        header["bunit"] = unit
         hdus.append(hdu(np.full((4, 5), float(wavelength)), fits.Header(header)))
     fits.HDUList(hdus).writeto(tmp_path / "maps.fits")
     maps = load_data(str(tmp_path / "maps.fits"), factory=read_sunpy_map)  # as the file type "sunpy Map" opens it
@@ -564,6 +565,7 @@ def test_a_file_of_two_image_hdus_opens_as_a_sunpy_map_each(tmp_path):
         "sunpy-map- 193.0 Angstrom 2020-01-01 00:00:00",
     ]
     assert [data[data.main_components[0]][0, 0] for data in maps] == [171, 193]
+    assert [data.get_component(data.main_components[0]).units for data in maps] == ["G", ""]  # the map's own, if any
 
 
 def test_open_real_sji_through_load_data(irispy_test_files):
