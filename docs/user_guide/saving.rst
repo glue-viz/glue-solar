@@ -63,7 +63,8 @@ MP4 or PNG.
 Each frame is what "Save plot to file" saves at that index, and the other viewers follow, as when the
 slider plays. Every frame has the same color limits, the whole cube's with "Per-frame limits" on.
 glue stays usable while the viewer saves, grayed. "Cancel", closing the viewer or resizing it keeps
-the frames saved so far.
+the frames saved so far, as does quitting glue, even if you then press "Cancel" to
+keep glue open.
 
 .. _glue_solar_users_guide_iris_save_profiles:
 

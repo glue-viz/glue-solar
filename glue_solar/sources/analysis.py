@@ -2,7 +2,7 @@
 What every analysis action shares: the check that data is an IRIS raster window (`check`), the wavelength pixels of a
 range and the unit of its values (`window`, `unit`), the reader of its values a slab at a time (`read`, `slab_rows`,
 `slabs`) and irispy's cube of them (`cube`), the dataset its maps go in (`dataset`), its dialog (`form`, `accepted`),
-and the worker that computes it in the background, adds its result and opens its maps (`start`, `view`).
+and the worker that computes it in the background, adds its result and opens its maps (`start`, `wait`, `view`).
 """
 
 import gc
@@ -16,7 +16,7 @@ from glue.core.util import disambiguate
 from glue_qt.utils.decorators import messagebox_on_error
 from glue_qt.utils.threading import Worker
 from glue_qt.viewers.image import ImageViewer
-from qtpy import QtWidgets
+from qtpy import QtCore, QtWidgets
 
 import astropy.units as u
 from astropy.nddata import StdDevUncertainty
@@ -311,3 +311,10 @@ def start(data_collection, text, title, function, *args, said=None, add=None, vi
     # one slot, the last: one queued after the discard could run once the worker is collected, its slots freed (segfault)
     worker.finished.connect(finished)
     worker.start()
+
+
+def wait(function):
+    """Turn the event loop, but for the user's input, until every run of ``function`` (`start`) ended and was handled."""
+    flags = QtCore.QEventLoop.WaitForMoreEvents | QtCore.QEventLoop.ExcludeUserInputEvents
+    while any(worker.func is function for worker in _RUNNING):
+        QtWidgets.QApplication.processEvents(flags)

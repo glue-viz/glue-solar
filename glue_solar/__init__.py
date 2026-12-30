@@ -167,11 +167,12 @@ def _session_changed(self, name):
 
 def _close_event(self, event):
     """
-    glue-qt's ``GlueApplication.closeEvent``, keeping the session first, while its viewers are open, on quit only: the
-    window another session replaces (Open Session, Reset Session, 'Restore last session') has glue-qt's
-    ``_new_application``, and keeping it would swap sessions at each restore. Glue stays open where the user cancels in
-    the box that says the session is not kept.
+    glue-qt's ``GlueApplication.closeEvent``, writing a movie being saved in full first, and keeping the session, while
+    its viewers are open, on quit only: the window another session replaces (Open Session, Reset Session, 'Restore last
+    session') has glue-qt's ``_new_application``, and keeping it would swap sessions at each restore. Glue stays open
+    where the user cancels in the box that says the session is not kept.
     """
+    tools.finish_saving(self)
     if not hasattr(self, "_new_application"):
         try:
             if _save_last_session(self):

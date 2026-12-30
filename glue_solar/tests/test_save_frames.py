@@ -1,6 +1,7 @@
 """'Save frames or movie…' on an Image viewer: each frame the image at its index, and how a save ends."""
 
 import subprocess
+import time
 
 import numpy as np
 import pytest
@@ -11,12 +12,15 @@ from matplotlib.image import imread
 from PIL import Image
 from qtpy import QtWidgets
 from qtpy.QtCore import QTimer
+from qtpy.QtGui import QCloseEvent
 
+import glue_solar
 from glue_solar.conftest import find_irispy_test_file
 from glue_solar.sources.loaders.iris import image_data
 from glue_solar.tests.helpers import resized
 from glue_solar.tests.test_lazy import SJI
 from glue_solar.tests.test_quicklook import refusals, saved, type_in_dialog
+from glue_solar.tools import _SAVING
 
 
 @pytest.fixture
@@ -110,3 +114,23 @@ def test_a_movie_that_cannot_be_finished_says_why(viewer, qtbot, monkeypatch, tm
     save(monkeypatch, viewer, tmp_path / "sji.gif", "0 1")
     qtbot.waitUntil(saved)
     assert shown == ["Could not save the frames or movie\nNo space left on device"]
+
+
+@pytest.mark.parametrize("drawn", [True, False])
+def test_glue_quits_once_the_movie_is_written(viewer, qtbot, monkeypatch, tmp_path, drawn):
+    finish = animation.PillowWriter.finish
+
+    def slowly(writer):  # on glue-qt's Worker, as a long GIF
+        time.sleep(0.3)
+        finish(writer)
+
+    monkeypatch.setattr(animation.PillowWriter, "finish", slowly)
+    save(monkeypatch, viewer, tmp_path / "sji.gif")
+    if drawn:
+        qtbot.addWidget(other := type(viewer.session.application)())
+        glue_solar._close_event(other, QCloseEvent())  # which ends no save of another window's
+        qtbot.waitUntil(lambda: not _SAVING)
+    glue_solar._close_event(viewer.session.application, QCloseEvent())  # as File → Quit does, but for deleting it
+    assert saved()
+    with Image.open(tmp_path / "sji.gif") as gif:
+        assert gif.n_frames == (5 if drawn else 1)  # the frames drawn by then

@@ -2229,9 +2229,25 @@ def _ask_range(viewer, title, slider, *rows):
 # What `SaveSequenceTool` writes, by file name suffix; MP4 only where matplotlib finds ffmpeg
 _SEQUENCE_FILTERS = {".png": "PNG frames (*.png)", ".mp4": "MP4 movie (*.mp4)", ".gif": "GIF movie (*.gif)"}
 _MOVIE_FPS = 10
-_SAVING = set()  # the viewers whose frames `SaveSequenceTool` is drawing: one at a time
+_SAVING = {}  # the viewer whose frames `SaveSequenceTool` is drawing, one at a time: what ends it
 # The lengths a scale bar takes, in arcsec
 _SCALE_BARS = (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000)
+
+
+def _write_movie(writer):
+    """Write ``writer``'s movie, its frames grabbed; on any thread."""
+    writer.finish()
+
+
+def finish_saving(app):
+    """
+    End a run of `SaveSequenceTool` in ``app``, a glue window that closes, keeping its frames, and return once its movie
+    is written.
+    """
+    for viewer, end in list(_SAVING.items()):
+        if viewer.session.application is app:
+            end()
+    analysis.wait(_write_movie)
 
 
 def _place_scale_bar(viewer, line, label):
@@ -2350,15 +2366,13 @@ class SaveSequenceTool(Tool):
         def end():  # once: after the last frame, Cancel, an error, the viewer's close or a resize
             nonlocal ended
             ended = True
-            _SAVING.discard(viewer)
+            del _SAVING[viewer]
             viewer.window_closed.disconnect(end)  # which holds the writer, a GIF's frames too
             canvas.resize_begin.disconnect(end)
             timer.stop()
             if writer is not None:
-                text = f"Saving {os.path.basename(writer.outfile)}…"
-                analysis.start(
-                    viewer._data, text, "Could not save the frames or movie", writer.finish, add=lambda _: None
-                )
+                text, title = f"Saving {os.path.basename(writer.outfile)}…", "Could not save the frames or movie"
+                analysis.start(viewer._data, text, title, _write_movie, writer)
             progress.deleteLater()
             for widget in held:
                 widget.setEnabled(True)
@@ -2403,7 +2417,7 @@ class SaveSequenceTool(Tool):
                 if not ended and not timer.isActive():  # the timer dies with the dialog once ended
                     end()
 
-        _SAVING.add(viewer)
+        _SAVING[viewer] = end
         viewer.window_closed.connect(end)
         # and a resize from outside the grayed sub-window (glue's Gather Windows, or the main window's with it
         # maximized), before the canvas takes its size: the frames, a movie's, keep one size and view
