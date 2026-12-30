@@ -7,6 +7,7 @@ the repository's ``plan`` branch, names its switch and the upstream change that 
 """
 
 import builtins
+import gc
 import inspect
 import json
 import os
@@ -22,6 +23,7 @@ import dask
 import dask.array as da
 import glue.utils.matplotlib
 import numpy as np
+from echo import keep_in_sync
 from echo.qt import connect
 from echo.qt.connect import UserDataWrapper
 from glue.config import data_exporter
@@ -36,6 +38,7 @@ from glue.core.edit_subset_mode import EditSubsetMode
 from glue.core.exceptions import IncompatibleAttribute
 from glue.core.link_helpers import LinkSame, LinkSameWithUnits, MultiLink
 from glue.core.link_manager import pixel_cid_to_pixel_cid_matrix
+from glue.core.registry import Registry
 from glue.core.state import GlueSerializeError, GlueSerializer, GlueUnSerializer, loader, saver
 from glue.core.subset import SliceSubsetState, SubsetState
 from glue.dialogs.link_editor.state import LinkEditorState
@@ -45,6 +48,7 @@ from glue.plugins.tools.path_slicer.path_sliced_data_links import PathRelativeLi
 from glue.plugins.wcs_autolinking.wcs_autolinking import IncompatibleWCS, WCSLink
 from glue.utils import defer_draw, format_minimal
 from glue.viewers.common.state import LayerState
+from glue.viewers.common.viewer import Viewer
 from glue.viewers.histogram import state as histogram_state
 from glue.viewers.histogram import viewer as histogram_viewer
 from glue.viewers.image.composite_array import CompositeArray
@@ -66,12 +70,14 @@ from glue_qt.config import LayerActionRegistry
 from glue_qt.config import layer_action as glue_layer_action
 from glue_qt.core.data_collection_model import DataCollectionModel
 from glue_qt.core.fitters import FitSettingsWidget
+from glue_qt.core.layer_artist_model import LayerArtistModel
 from glue_qt.utils import colors, set_cursor_cm
 from glue_qt.viewers.common.base_widget import BaseQtViewerWidget
 from glue_qt.viewers.common.data_slice_widget import SliceWidget
 from glue_qt.viewers.common.slice_widget import MultiSliceWidgetHelper
 from glue_qt.viewers.common.toolbar import BasicToolbar
 from glue_qt.viewers.image import ImageViewer
+from glue_qt.viewers.matplotlib import toolbar as matplotlib_toolbar
 from glue_qt.viewers.matplotlib.widget import MplCanvas
 from glue_qt.viewers.profile import ProfileViewer, profile_tools
 from glue_qt.viewers.profile.profile_tools import ProfileTools
@@ -1268,6 +1274,100 @@ def stop_playing(viewer, axis=None):
 
 
 ImageViewer.closeEvent = close_event
+
+
+def _collect():
+    gc.collect()
+    gc.collect()  # what the first pass ran a finalizer of, as the subsets', and all that leads to, waits for this one
+
+
+# Frees closed viewers and removed data, all reference cycles, once Qt has deleted its part: Python's own collection
+# comes a whole load later, or in a thread that loads, where no Qt object may be deleted
+COLLECT = QtCore.QTimer(singleShot=True, interval=500)
+COLLECT.timeout.connect(_collect)
+
+
+def _disconnect(layer):
+    """Stop the data of a ``layer`` taken from its viewer from updating its options, which Qt deletes with the viewer."""
+    for value in (*vars(layer).values(), *vars(layer.state).values()):
+        if isinstance(value, keep_in_sync):
+            value.disable_syncing()
+    layer.state.clear_callbacks()
+
+
+_original_remove_row = LayerArtistModel.removeRow
+
+
+def remove_row(self, row, parent=None):
+    """glue-qt's ``LayerArtistModel.removeRow``, by which each layer goes that leaves a viewer still open."""
+    layer = self.artists[row]
+    removed = _original_remove_row(self, row)
+    _disconnect(layer)
+    return removed
+
+
+LayerArtistModel.removeRow = remove_row
+
+
+def _drop_steps(stack, dead):
+    """Drop each Undo and Redo step of glue's command ``stack`` that is ``dead``."""
+    for steps in (stack._command_stack, stack._undo_stack):
+        steps[:] = [step for step in steps if not dead(step)]
+    stack.notify("undo")  # glue-qt's Undo and Redo entries follow
+
+
+_original_cleanup = Viewer.cleanup
+
+
+def cleanup(self):
+    """
+    glue-core's ``Viewer.cleanup`` as a viewer closes, letting go of the viewer, and so of its data once removed: glue-qt
+    0.4.2 leaves its layer list and options with the main window, and echo keeps the values and callbacks of a state
+    as long as the state, so for good those that lead back to it, as its layers do.
+    """
+    for layer in self.layers:
+        _disconnect(layer)
+    _original_cleanup(self)
+    self.session.hub.unsubscribe_all(self._view.layer_list)  # or a message finds it deleted
+    self._view.deleteLater()
+    self.options.deleteLater()
+    self.state.clear_callbacks()
+    self.state.layers = []
+    if hasattr(self, "figure"):  # matplotlib 3.11's icons keep their toolbar, and its canvas, until Qt deletes them
+        self.figure.canvas.manager.window.deleteLater()
+    _drop_steps(self.session.command_stack, lambda step: getattr(step, "viewer", None) is self)  # a layer's added to it
+    COLLECT.start()
+
+
+Viewer.cleanup = cleanup
+
+
+def unregister(self, obj, group=None):
+    """
+    glue-core's ``Registry.unregister``, forgetting a group with its last label: glue-core 1.28 makes a new, empty one as
+    it frees the subsets of a removed dataset, their group, and so keeps the dataset for good.
+    """
+    group = group or type(obj)
+    labels = self._registry.get(group, {})
+    labels.pop(obj, None)
+    if not labels:
+        self._registry.pop(group, None)
+
+
+type(Registry()).unregister = unregister
+
+
+def cleanup_mpl_nav(viewer):
+    """
+    glue-qt's ``_cleanup_mpl_nav``, deleting the viewer's hidden matplotlib toolbar: glue-qt 0.4.2 only takes it from
+    the viewer, and matplotlib 3.11's icons then keep it, and its canvas, for good.
+    """
+    if getattr(viewer, "_mpl_nav", None) is not None:
+        viewer._mpl_nav.deleteLater()
+        viewer._mpl_nav = None
+
+
+matplotlib_toolbar._cleanup_mpl_nav = cleanup_mpl_nav
 
 
 _original_viewer_event = BaseQtViewerWidget.event

@@ -3,6 +3,7 @@
 import inspect
 import re
 import sys
+import weakref
 
 import numpy as np
 import pytest
@@ -13,8 +14,12 @@ from glue.core.subset import RoiSubsetState
 from glue.viewers.image.frb_artist import FRBArtist
 from glue_qt.app.application import GlueLogger
 from glue_qt.utils.threading import Worker
+from glue_qt.viewers.histogram import HistogramViewer
 from glue_qt.viewers.image import ImageViewer
-from qtpy import QtWidgets
+from glue_qt.viewers.profile import ProfileViewer
+from glue_qt.viewers.scatter import ScatterViewer
+from glue_qt.viewers.table import TableViewer
+from qtpy import QtWidgets, sip
 from qtpy.QtCore import QThread
 
 import astropy.units as u
@@ -121,3 +126,49 @@ def test_an_image_has_a_sample_a_pixel_of_the_screen_and_of_a_saved_file_unless_
     viewer.state.layers[-2].visible = False
     viewer.figure.canvas.draw()
     assert samples()[0] == tuple(size * 200)
+
+
+@pytest.mark.parametrize("kind", [HistogramViewer, ImageViewer, ProfileViewer, ScatterViewer, TableViewer])
+def test_a_closed_viewer_is_freed_with_its_removed_data(app, qtbot, kind):
+    data = Data(x=np.arange(4.0) if kind is TableViewer else np.arange(16.0).reshape(4, 4))
+    app.data_collection.append(data)
+    viewer = app.new_data_viewer(kind, data=data)
+    qtbot.wait(20)
+    freed = [weakref.ref(item) for item in (data, viewer, viewer.state, viewer._view, viewer.options)]
+    freed += [weakref.ref(viewer.figure.canvas)] if hasattr(viewer, "figure") else []
+    viewer.close(warn=False)
+    qtbot.wait(20)
+    data.style.color = "#ff0000"  # reaches none of the options Qt deleted
+    data.id["x"].label = "renamed"
+    app.data_collection.remove(data)
+    del data, viewer
+    qtbot.waitUntil(lambda: not any(ref() for ref in freed))  # with no collection but glue-solar's own
+
+
+def test_undo_lets_a_closed_viewer_go(app, qtbot):
+    shown, dragged = (Data(x=np.arange(16.0).reshape(4, 4), label=label) for label in ("shown", "dragged"))
+    app.data_collection.extend([shown, dragged])
+    viewer = app.new_data_viewer(ImageViewer, data=shown)
+    viewer.request_add_layer(dragged)
+    freed = [weakref.ref(item) for item in (shown, viewer)]
+    glue_patches.COLLECT.stop()  # of the viewers of the test before
+    viewer.close(warn=False)
+    assert not app._actions["undo"].isEnabled()
+    assert glue_patches.COLLECT.isActive()  # Python may collect too, whenever
+    del shown, viewer
+    qtbot.waitUntil(lambda: freed[1]() is None)
+    app.data_collection.remove(freed[0]())
+    qtbot.waitUntil(lambda: freed[0]() is None)
+
+
+def test_a_layer_taken_off_before_its_viewer_closes_follows_its_data_no_more(app, qtbot):
+    # its options stay with the viewer until Qt deletes both
+    shown, taken = (Data(x=np.arange(16.0).reshape(4, 4), label=label) for label in ("shown", "taken"))
+    app.data_collection.extend([shown, taken])
+    viewer = app.new_data_viewer(ScatterViewer, data=shown)
+    viewer.add_data(taken)
+    viewer.remove_layer(taken)
+    viewer.close(warn=False)
+    qtbot.waitUntil(lambda: sip.isdeleted(viewer.options))
+    for data in (shown, taken):
+        data.style.color, data.style.alpha = "#ff0000", 0.3
