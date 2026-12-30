@@ -32,7 +32,7 @@ Restoring the last session
 
 As glue quits with data loaded, glue-solar keeps the session, with absolute paths to the files, in
 ``~/.glue/glue-solar-last-session.glu``. "Restore last session" in the "Plugins" menu opens it
-as File → Open Session does.
+as File → Open Session does. Reading the files again can take seconds, while glue's status bar says so.
 
 A session is not kept, and the one kept before stays, where:
 

@@ -26,6 +26,8 @@ Opening a quicklook
 - In glue's Terminal, call ``glue_solar.quicklook.quicklook(application, datasets)``, with
   ``window="Si IV 1403"`` to choose the window.
 
+A large one takes seconds to open: glue's status bar says so, and clicks wait until it is open.
+
 The quicklook shows Mg II k 2796 when it is loaded, else the first window; "Quicklook…" on a raster
 window shows that window, of the scan or stack you chose. An observation with only
 AIA or SOT cubes has no quicklook: its first cube opens in an Image viewer.

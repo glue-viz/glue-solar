@@ -2762,7 +2762,8 @@ def test_axis_labels_on_their_coordinates_draw_as_glues(app, qtbot, tmp_path, ir
             with pytest.MonkeyPatch.context() as patch:
                 patch.setattr(ImageViewer, "update_x_axislabel", updates[0])
                 patch.setattr(ImageViewer, "update_y_axislabel", updates[1])
-                sessions.append(GlueApplication.restore_session(str(tmp_path / "labels.glu")))
+                # not shown, as the first would draw once more as the second opens, for a rounding error's difference
+                sessions.append(GlueApplication.restore_session(str(tmp_path / "labels.glu"), show=False))
             qtbot.addWidget(sessions[-1])
         glues, ours = (session.viewers[0][0] for session in sessions)  # swapped and styled
         assert drawn_labels(ours) == drawn_labels(glues)

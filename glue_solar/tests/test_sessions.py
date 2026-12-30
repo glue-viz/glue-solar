@@ -12,6 +12,7 @@ import os
 import shutil
 import threading
 import weakref
+from contextlib import nullcontext
 
 import dask.array as da
 import glue.config
@@ -33,9 +34,9 @@ from glue_qt.viewers.image import ImageViewer
 from glue_qt.viewers.profile import ProfileViewer
 from matplotlib import colormaps
 from qtpy import compat
-from qtpy.QtCore import Qt
+from qtpy.QtCore import QEvent, QObject, Qt
 from qtpy.QtGui import QFontInfo
-from qtpy.QtWidgets import QDialog, QFileDialog, QInputDialog, QMessageBox
+from qtpy.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog, QMessageBox
 
 import astropy.units as u
 from astropy.io import fits
@@ -1296,6 +1297,54 @@ def test_the_last_session_with_a_path_diagram_restores_twice_alike(qtbot, monkey
         app = app._new_application
         assert [data.label for data in app.data_collection] == ["cube", "path"]
     qtbot.addWidget(app)
+
+
+@pytest.mark.parametrize("fails", [False, True])
+@pytest.mark.parametrize("entry", ["quicklook", "open", "last"])
+def test_glue_says_what_it_opens_before_it_is_held_and_no_longer_once_open(
+    qtbot, monkeypatch, tmp_path, sns, entry, fails
+):
+    # its window froze for seconds, and said nothing
+    monkeypatch.setattr(glue.config, "CFG_DIR", str(tmp_path))
+    glue_solar.setup()
+    app = GlueApplication()  # not given to qtbot, as above
+    sessions = [str(tmp_path / name) for name in ("mine.glu", "glue-solar-last-session.glu")]
+    for path in sessions:
+        app.save_session(path)
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args, **kwargs: (sessions[0], ""))
+    app.show()
+    bar, painted, said, held = app.statusBar(), [], [], []
+
+    class Paints(QObject):
+        def eventFilter(self, bar, event):
+            if event.type() == QEvent.Paint:
+                painted.append(bar.currentMessage())
+            return False
+
+    paints = Paints()  # which Qt does not keep
+    bar.installEventFilter(paints)
+    bar.messageChanged.connect(said.append)
+    module, name = (glue_patches, "_original_restore_session") if entry != "quicklook" else (glue_solar.quicklook, "_fill")
+    opens = getattr(module, name)
+
+    def hold(*args, **kwargs):
+        held.append((painted[-1:], QApplication.overrideCursor().shape()))
+        if fails:
+            raise ValueError("failed")
+        return opens(*args, **kwargs)
+
+    monkeypatch.setattr(module, name, hold)
+    function, text = {
+        "quicklook": (lambda: quicklook(app, list(sns)), "the quicklook of IRIS 3620258102"),
+        "open": (app._restore_session, "the session mine.glu"),
+        "last": (lambda: glue_solar.restore_last_session(app.session, None), "the session glue-solar-last-session.glu"),
+    }[entry]
+    with pytest.raises(ValueError, match="failed") if fails else nullcontext():
+        function()
+    qtbot.addWidget(getattr(app, "_new_application", app))
+    assert held == [([f"Opening {text}…"], Qt.WaitCursor)]
+    assert said[-1] == ""
+    assert QApplication.overrideCursor() is None
 
 
 @pytest.mark.parametrize("fails", [False, True])

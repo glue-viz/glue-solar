@@ -13,7 +13,7 @@ import os
 import re
 import textwrap
 import warnings
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from functools import cache, partial, wraps
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -64,7 +64,7 @@ from glue_qt.config import LayerActionRegistry
 from glue_qt.config import layer_action as glue_layer_action
 from glue_qt.core.data_collection_model import DataCollectionModel
 from glue_qt.core.fitters import FitSettingsWidget
-from glue_qt.utils import colors
+from glue_qt.utils import colors, set_cursor_cm
 from glue_qt.viewers.common.base_widget import BaseQtViewerWidget
 from glue_qt.viewers.common.data_slice_widget import SliceWidget
 from glue_qt.viewers.common.slice_widget import MultiSliceWidgetHelper
@@ -1308,17 +1308,37 @@ def load_log_gluestate(self, context):
 LoadLog.__gluestate__ = load_log_gluestate
 
 
+@contextmanager
+def busy(app, text):
+    """
+    Show the wait cursor and ``text`` in the status bar of the glue window ``app``, if any, both painted before the
+    block, which holds glue, starts, and gone after it.
+    """
+    status = None if app is None else app.statusBar()
+    with set_cursor_cm(QtCore.Qt.WaitCursor):
+        if status is not None:
+            status.showMessage(text)
+            QtWidgets.QApplication.processEvents(QtCore.QEventLoop.ExcludeUserInputEvents)
+        try:
+            yield
+        finally:
+            if status is not None and status.currentMessage() == text:  # unless something else has said more since
+                status.clearMessage()
+
+
 _original_restore_session = GlueApplication.restore_session
 
 
 def restore_session(path, show=True):
     """
-    glue-qt's ``GlueApplication.restore_session``, saying of a data file that is missing where the session expects it:
-    the error of its reader, which glue shows, names it by its path relative to the session's folder, or not at all
-    (report candidate).
+    glue-qt's ``GlueApplication.restore_session``, saying in the window open what it opens, as it holds glue for seconds,
+    and of a data file that is missing where the session expects it: the error of its reader, which glue shows, names it
+    by its path relative to the session's folder, or not at all (report candidate).
     """
+    windows = [w for w in QtWidgets.QApplication.topLevelWidgets() if isinstance(w, GlueApplication) and w.isVisible()]
     try:
-        return _original_restore_session(path, show=show)
+        with busy(next(iter(windows), None), f"Opening the session {os.path.basename(path)}…"):
+            return _original_restore_session(path, show=show)
     except Exception as error:
         with open(path) as session:
             records = [record for record in json.load(session).values() if isinstance(record, dict)]

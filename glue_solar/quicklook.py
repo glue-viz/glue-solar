@@ -63,7 +63,7 @@ import astropy.units as u
 
 from glue_solar import describe
 from glue_solar.describe import nearest, observation_key, sji_to_raster
-from glue_solar.glue_patches import stop_playing
+from glue_solar.glue_patches import busy, stop_playing
 from glue_solar.sources.dkist import (
     DKISTData,
     _context_imager,
@@ -2064,23 +2064,23 @@ def quicklook(app, datasets, window=None, main=None):
         raise ValueError("A quicklook shows one cube: open one for each.")
     if not shown and not cubes:
         raise ValueError(f"{datasets[0].label} has no raster or slit-jaw image for a quicklook")
-    collection = app.data_collection
-    new = [data for data in datasets if data not in collection]
-    if new:  # one link update for all, where each append runs one
-        collection.extend(new)
-    note = keep_hpc_linked(collection)
-    app.new_tab()
-    names, key = app.tab_names, observation_key(shown[0]) if shown else None
+    key = observation_key(shown[0]) if shown else None
     if shown:
-        names[-1] = f"IRIS {key[0]}" if key else "IRIS"
+        name = f"IRIS {key[0]}" if key else "IRIS"
     else:
-        names[-1] = (
-            f"SST {_sst_line(cubes[0])}" if describe.role(cubes[0]) == "sst" else cubes[0].label.replace("&", "and")
-        )
-    app.tab_names = names
-    viewers = _fill(app, app.current_tab, datasets if shown else cubes, window, main)
-    if rasters and key in coordinator(collection).masters:  # a slit-jaw image stepped in another tab grayed this scan
-        coordinator(collection).lead(viewers["map"].state.reference_data)
+        name = f"SST {_sst_line(cubes[0])}" if describe.role(cubes[0]) == "sst" else cubes[0].label.replace("&", "and")
+    with busy(app, f"Opening the quicklook of {name}…"):
+        collection = app.data_collection
+        new = [data for data in datasets if data not in collection]
+        if new:  # one link update for all, where each append runs one
+            collection.extend(new)
+        note = keep_hpc_linked(collection)
+        app.new_tab()
+        app.tab_names = [*app.tab_names[:-1], name]
+        viewers = _fill(app, app.current_tab, datasets if shown else cubes, window, main)
+        if rasters and key in coordinator(collection).masters:
+            # a slit-jaw image stepped in another tab grayed this scan
+            coordinator(collection).lead(viewers["map"].state.reference_data)
     add_note(app, note)
     return viewers
 
