@@ -1349,26 +1349,29 @@ def test_a_session_glue_cannot_keep_leaves_the_last_one_and_shows_why(qtbot, mon
             raise PermissionError("read-only")
 
         monkeypatch.setattr(os, "replace", replace)
-    export = "To keep such work, press Cancel and choose File → Export Session."
+    export = "To keep such work, press Cancel and choose File → Export Session"
+    failed = f"glue could not save it: %s. {export}, or, where that fails too, File → Export Data/Subsets for each dataset."
     reasons = {
-        "values over 1 MB": f"its datasets hold 1.2 MB of values not in files, over 1 MB. {export}",
-        "over 10 MB": f"it takes 10.0 MB, over 10 MB. {export}",
+        "values over 1 MB": f"its datasets hold 1.2 MB of values not in files, over 1 MB. {export}.",
+        "over 10 MB": f"it takes 10.0 MB, over 10 MB. {export}.",
+        "unserializable": failed % f"Don't know how to serialize {values['unserializable']!r} of type {da.Array}",
+        "unwritable": failed % "read-only",
         "per-frame limits": "'Per-frame limits' is on in an Image viewer outside a quicklook, and glue cannot open "
         "such a session. To keep it, press Cancel and turn that off.",
     }
-    shown, told = [], []
-    monkeypatch.setenv("GLUE_TESTING", "False")  # glue raises the error instead while testing
-    monkeypatch.setattr(QMessageBox, "exec_", lambda box: shown.append(box.text()))
-    answers = [QMessageBox.Cancel, QMessageBox.Ok]
+    told, answers = [], [QMessageBox.Cancel, QMessageBox.Ok]
+    monkeypatch.delenv("GLUE_TESTING")  # glue-solar and glue-qt ask nothing while testing
 
-    def answer(parent, title, text, buttons, default):
-        told.append(text)
-        assert (buttons, default) == (QMessageBox.Ok | QMessageBox.Cancel, QMessageBox.Cancel)
+    def answer(box):
+        told.append(box.text())
+        assert box.standardButtons() == QMessageBox.Ok | QMessageBox.Cancel
+        assert box.defaultButton() is box.button(QMessageBox.Cancel)
+        assert ("Traceback" in box.detailedText()) == (kind[:2] == "un")
         return answers.pop(0)
 
-    monkeypatch.setattr(QMessageBox, "information", answer)
+    monkeypatch.setattr(QMessageBox, "exec", answer)
     app.show()
-    assert app.close() is (kind not in reasons)
+    assert app.close() is (kind == "empty")
     if kind in reasons:  # canceled: glue stays, whole
         assert app.isVisible()
         assert [[type(viewer) for viewer in tab] for tab in app.viewers] == [[ImageViewer] * (kind[0] == "p")]
@@ -1376,15 +1379,13 @@ def test_a_session_glue_cannot_keep_leaves_the_last_one_and_shows_why(qtbot, mon
     assert [path.name for path in tmp_path.glob("*.glu")] == [last.name]  # nor a temporary file
     assert last.read_text() == "the session before"
     assert told == ([f"This session was not kept: {reasons[kind]} OK quits without it."] * 2 if kind in reasons else [])
-    failed = {"unserializable": "serialize dask.array", "unwritable": "read-only"}
-    assert len(shown) == (kind in failed)
-    assert all(text.startswith("Could not keep this session") and failed[kind] in text for text in shown)
 
 
 def test_a_session_exported_or_opened_since_its_last_change_quits_without_a_question(qtbot, monkeypatch, tmp_path):
     monkeypatch.setattr(glue.config, "CFG_DIR", str(tmp_path / ".glue"))
     asked = []
-    monkeypatch.setattr(QMessageBox, "information", lambda *args: asked.append(args) or QMessageBox.Cancel)
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: asked.append(box) or QMessageBox.Cancel)
+    monkeypatch.delenv("GLUE_TESTING")  # glue-solar and glue-qt ask nothing while testing
     path = str(tmp_path / "session.glu")
     monkeypatch.setattr(compat, "getsavefilename", lambda **kwargs: (path, "Glue Session with absolute paths"))
     glue_solar.setup()

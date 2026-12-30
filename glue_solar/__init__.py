@@ -5,6 +5,7 @@ viewer tools, data actions and fixes of the modules here, and keeps the last ses
 
 import os
 import tempfile
+import traceback
 from copy import deepcopy
 from functools import partialmethod
 
@@ -92,14 +93,20 @@ def _last_session():
     return os.path.join(glue.config.CFG_DIR, "glue-solar-last-session.glu")
 
 
-def _not_kept(app, why):
-    """Say in a box why the session of ``app`` is not kept as the last session; True where glue is not to quit then."""
-    box = QtWidgets.QMessageBox
-    text = f"This session was not kept: {why} OK quits without it."
-    return box.information(app, "Restore last session", text, box.Ok | box.Cancel, box.Cancel) == box.Cancel
+def _not_kept(app, why, details=""):
+    """
+    Say in a box why the session of ``app`` is not kept as the last session, with an error's ``details`` behind a
+    button; True where glue is not to quit then.
+    """
+    if os.environ.get("GLUE_TESTING") == "True":  # as glue-qt asks nothing then
+        return False
+    kind, text = QtWidgets.QMessageBox, f"This session was not kept: {why} OK quits without it."
+    box = kind(kind.Information, "Restore last session", text, kind.Ok | kind.Cancel, app)
+    box.setDefaultButton(kind.Cancel)
+    box.setDetailedText(details)
+    return box.exec() == kind.Cancel
 
 
-@messagebox_on_error("Could not keep this session for 'Restore last session'")  # the app has no terminal
 def _save_last_session(app):
     """
     Keep the session of ``app``, a shown glue application with data, as the last session, as glue's Export Session
@@ -185,11 +192,16 @@ def _close_event(self, event):
     tools.finish_saving(self)
     if not hasattr(self, "_new_application"):
         try:
-            if _save_last_session(self):
-                event.ignore()
-                return
-        except Exception as error:  # glue closes whatever happens
-            logger.warning(f"glue-solar kept no last session: {error}")
+            canceled = _save_last_session(self)
+        except Exception as error:  # the whole of a long one is in the details
+            why = (
+                f"glue could not save it: {str(error)[:500]}. To keep such work, press Cancel and choose File → Export "
+                "Session, or, where that fails too, File → Export Data/Subsets for each dataset."
+            )
+            canceled = getattr(self, "_solar_saved", None) is None and _not_kept(self, why, traceback.format_exc())
+        if canceled:
+            event.ignore()
+            return
     _glue_close_event(self, event)
 
 

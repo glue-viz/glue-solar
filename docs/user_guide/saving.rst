@@ -40,10 +40,10 @@ A session is not kept, and the one kept before stays, where:
   10 MB in all. Export it with File → Export Session.
 - "Per-frame limits" is on in an Image viewer outside a quicklook, as glue cannot open such a session:
   turn it off first.
-- glue cannot save it, which an error says.
+- glue cannot save it: export its datasets instead (see `Exporting derived data`_).
 
-In the first two cases a message says so as glue quits, and its "Cancel" keeps glue open. A large
-session exported or opened, and not changed since, brings no message.
+A message says so as glue quits, and its "Cancel" keeps glue open. A large session exported or
+opened, and not changed since, brings no message.
 
 .. _glue_solar_users_guide_iris_save_frames:
 
