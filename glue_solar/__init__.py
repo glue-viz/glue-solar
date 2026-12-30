@@ -54,6 +54,7 @@ try:
         maps,
         mg_features,
         moments,
+        ndcube,
         red_blue,
         sst,
     )

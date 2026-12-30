@@ -922,7 +922,7 @@ def _sky_coords(viewer):
     if describe.is_sit_and_stare(data) and 0 in (state.x_att.axis, state.y_att.axis):  # an index, as its ticks show
         return None
     # each axis's own: a wavelength or time where the axis is one, and an angle where a DKIST raster scans, though its
-    # time varies along it too (`_glue_order`)
+    # time varies along it too (`glue_order`)
     coords = list(viewer.axes.coords)[::-1]
     shown = (coords[state.x_att.axis], coords[state.y_att.axis])
     angles = {coord.coord_type: coord for coord in shown if coord.coord_index is not None}

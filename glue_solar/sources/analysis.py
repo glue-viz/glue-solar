@@ -27,9 +27,9 @@ from glue_solar import describe
 from glue_solar.glue_patches import _application, refresh_layer_actions
 from glue_solar.quicklook import QuicklookImageViewer, _show, add_result, coordinator, zoom_to
 from glue_solar.sources.loaders.iris import (
-    _AXIS_NAMES,
     _HPC,
     _RUNNING,
+    AXIS_NAMES,
     SAMPLED_EXPOSURE,
     WCS_LOCK,
     _GlueWCS,
@@ -305,7 +305,7 @@ def view(data_collection, result, tab=None, names=None):
                     _show(viewer, group, False)
             state = viewer.state
             for world in data.world_component_ids:
-                if world.label == _AXIS_NAMES[_HPC[0]]:  # glue puts a raster's slit along x
+                if world.label == AXIS_NAMES[_HPC[0]]:  # glue puts a raster's slit along x
                     state.x_att_world = world
             if source is not None:
                 shown = (state.x_att.axis, state.y_att.axis)  # and the others where the data's are, such as its scan

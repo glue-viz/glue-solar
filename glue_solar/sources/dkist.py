@@ -46,7 +46,7 @@ from astropy.wcs.wcsapi import (
     SlicedLowLevelWCS,
 )
 
-from glue_solar.sources.loaders.iris import _HPC, _add_exposure, _add_time, _axes_of, _ScanAt
+from glue_solar.sources.loaders.iris import _HPC, AXIS_NAMES, _add_exposure, _add_time, _axes_of, _ScanAt
 from glue_solar.sources.loaders.lazy import allow_open_files, logged_state
 
 __all__ = ["dkist_data", "is_dkist_asdf"]
@@ -86,7 +86,7 @@ def _wrapped(wcs, world):
     SkyCoord's: dkist gives longitude 0° to 360°, and its small ViSP test raster a zero or negative latitude as 360°
     plus it.
     """
-    world = list(world)
+    world = [world] if wcs.world_n_dim == 1 else list(world)
     for k, kind in enumerate(wcs.world_axis_physical_types):
         if kind in _HPC:
             half = (180 * u.deg).to_value(wcs.world_axis_units[k])
@@ -94,14 +94,14 @@ def _wrapped(wcs, world):
     return world
 
 
-def _glue_order(wcs, shape):
+def glue_order(wcs, shape):
     """
-    The world axes of ``wcs``, a DKIST dataset's gWCS of pixel axes of lengths ``shape``, as `DKISTWCS` orders them:
-    those of no pixel axis of their own, then that of each pixel axis, None where it has none. Longitude and latitude
-    go to the two pixel axes the pointing moves most along, those along which time does not change first, so an
-    imager's frames keep their time; a slit raster's step only if the pointing moves a pixel along the slit or more,
-    else it is sit-and-stare and its time goes there. Each other world axis goes to the pixel axis it changes
-    most along, of those left.
+    The world axes of ``wcs``, a DKIST dataset's or other NDCube's of pixel axes of lengths ``shape``, as `DKISTWCS`
+    orders them: those of no pixel axis of their own, then that of each pixel axis, None where it has none. Longitude
+    and latitude go to the two pixel axes the pointing moves most along, those along which time does not change first,
+    so an imager's frames keep their time; a slit raster's step only if the pointing moves a pixel along the slit or
+    more, else it is sit-and-stare and its time goes there, as along a light curve, whose pointing can step back. Each
+    other world axis goes to the pixel axis it changes most along, of those left.
     """
     types, matrix = wcs.world_axis_physical_types, np.asarray(wcs.axis_correlation_matrix)
     pixel = np.repeat([[size // 2 for size in shape]], 2 * len(shape), axis=0)
@@ -110,8 +110,9 @@ def _glue_order(wcs, shape):
     world = np.array(_wrapped(wcs, wcs.pixel_to_world_values(*pixel.T)), float)
     span = np.nan_to_num(abs(world[:, 1::2] - world[:, ::2])) * matrix
     order = {}  # pixel axis: world axis
-    if set(_HPC) <= set(types):
-        lon, lat = map(types.index, _HPC)
+    hpc = [types.index(kind) for kind in _HPC if kind in types]
+    if len(hpc) == 2 and span[hpc].any():  # not of one place, as a sliced NDCube's spectrum
+        lon, lat = hpc
         pointing = np.hypot(span[lon], span[lat])
         timed = matrix[types.index("time")] if "time" in types else np.zeros(len(shape), bool)
         first, *moving = sorted(map(int, np.flatnonzero(pointing)), key=lambda p: (timed[p], -pointing[p]))
@@ -121,9 +122,8 @@ def _glue_order(wcs, shape):
             if span[lon, a] + span[lat, b] < span[lon, b] + span[lat, a]:
                 a, b = b, a
             order[a], order[b] = lon, lat
-        else:
+        elif len(shape) > 1 or not timed[first]:
             order[first] = lon if span[lon, first] >= span[lat, first] else lat
-    hpc = [types.index(kind) for kind in _HPC if kind in types]
     for k in sorted(set(range(len(types))) - set(order.values()), key=lambda k: (k in hpc, matrix[k].sum(), k)):
         free = [p for p in np.flatnonzero(matrix[k]) if p not in order]
         if free:
@@ -154,11 +154,11 @@ def _off_frames(wcs, values):
 
 class DKISTWCS(BaseLowLevelWCS, HighLevelWCSMixin):
     """
-    A DKIST dataset's gWCS, ``wcs``, as glue reads it: glue gives array axis i world axis ``world_n_dim - 1 -
-    i`` (glue's ``CoordinateComponent``, Image viewer and its state), assuming one world axis per pixel axis, so the
-    world axes go in ``order`` (`_glue_order`), those of no pixel axis of their own first; helioprojective longitude and
-    latitude in [-180°, 180°) (`_wrapped`); and a pixel axis of no world axis of its own, such as one of a Cryo-NIRSP
-    context imager's two axes of time, its index, named by ``names``.
+    A DKIST dataset's gWCS, or another NDCube's WCS (`glue_solar.sources.ndcube`), ``wcs``, as glue reads it: glue
+    gives array axis i world axis ``world_n_dim - 1 - i`` (glue's ``CoordinateComponent``, Image viewer and its state),
+    assuming one world axis per pixel axis, so the world axes go in ``order`` (`glue_order`), those of no pixel axis of
+    their own first; helioprojective longitude and latitude in [-180°, 180°) (`_wrapped`); and a pixel axis of no world
+    axis of its own, such as one of a Cryo-NIRSP context imager's two axes of time, its index, named by ``names``.
     """
 
     serialized_classes = False
@@ -183,6 +183,13 @@ class DKISTWCS(BaseLowLevelWCS, HighLevelWCSMixin):
                 time = np.asarray(wcs.axis_correlation_matrix)[wcs.world_axis_physical_types.index("time")]
                 self._raveled = tuple(zip(np.flatnonzero(time), ravel.array_shape))
 
+    def __gluestate__(self, context):
+        # glue's own message names this class only; a DKIST dataset saves its ASDF file's path instead (`DKISTData`)
+        raise TypeError(
+            "a session cannot keep the coordinates of a slice of an NDCube, or of one on a gWCS: give glue the whole "
+            "cube, on FITS coordinates, or export the dataset"
+        )
+
     pixel_n_dim = property(lambda self: self._wcs.pixel_n_dim)
     world_n_dim = property(lambda self: len(self._order))
     pixel_shape = property(lambda self: self._wcs.pixel_shape)
@@ -202,7 +209,10 @@ class DKISTWCS(BaseLowLevelWCS, HighLevelWCSMixin):
 
     @property
     def world_axis_names(self):
-        return self._pick(self._wcs.world_axis_names, self._names.__getitem__)
+        # a sliced FITS WCS has none, and glue would show 'World 0'
+        named = zip(self._wcs.world_axis_names, self._wcs.world_axis_physical_types)
+        names = [name or AXIS_NAMES.get(kind) or kind or "" for name, kind in named]
+        return self._pick(names, self._names.__getitem__)
 
     @property
     def world_axis_object_components(self):
@@ -249,7 +259,8 @@ class DKISTWCS(BaseLowLevelWCS, HighLevelWCSMixin):
         if past.any():
             types = self._wcs.world_axis_physical_types
             world = [np.where(past, np.nan, values) if kind in _HPC else values for values, kind in zip(world, types)]
-        return self._pick(world, lambda p: pixel[p] * 1.0)
+        world = self._pick(world, lambda p: pixel[p] * 1.0)
+        return world if self.world_n_dim > 1 else world[0]  # as APE 14 has it
 
     def world_to_pixel_values(self, *world_arrays):
         # glue's coordinate links give the values of glue's world components only, one per pixel axis: none
@@ -260,6 +271,8 @@ class DKISTWCS(BaseLowLevelWCS, HighLevelWCSMixin):
         for values, k in zip(world_arrays, self._order):
             if k is not None:
                 world[k] = values
+        if any(values is None for values in world):  # a 1-D NDCube's other world axes, which glue gives no value of
+            raise IncompatibleAttribute()
         # inverted at finite values only, raveled: NaN pixels where a world value is NaN, as a regridded IRIS dataset's
         # time in its gaps, where dkist's raveled inverse raises (`_off_frames`); and dkist's Unravel inverse, of a
         # Cryo-NIRSP context image of repeated measurements, raises TypeError on arrays of more than one dimension
@@ -273,6 +286,7 @@ class DKISTWCS(BaseLowLevelWCS, HighLevelWCSMixin):
         pixel = [np.full(finite.shape, np.nan) for _ in range(self.pixel_n_dim)]
         if finite.any():
             inside = [w[finite] for w in world]
+            inside = _wrapped(self._wcs, inside if len(inside) > 1 else inside[0])  # a map's can run from 0 to 360°
             try:
                 with self._lock:
                     found = self._wcs.world_to_pixel_values(*inside)
@@ -283,12 +297,12 @@ class DKISTWCS(BaseLowLevelWCS, HighLevelWCSMixin):
                     raise
                 with self._lock:
                     found = _off_frames(self._wcs, inside)
-            for values, at in zip(pixel, found, strict=True):
+            for values, at in zip(pixel, found if self.pixel_n_dim > 1 else [found], strict=True):
                 values[finite] = at
         for i, k in enumerate(self._order):
             if k is None:
                 pixel[i - self._extra] = np.broadcast_to(world_arrays[i], pixel[0].shape) * 1.0
-        return tuple(pixel)
+        return tuple(pixel) if self.pixel_n_dim > 1 else pixel[0]
 
 
 class _Open:
@@ -677,7 +691,9 @@ def _slit(data, step, at=None):
             np.arange(n) if a == step else end if a == slit else at.get(a, n // 2) for a, n in enumerate(data.shape)
         ]
         world = wcs.pixel_to_world_values(*pixel[::-1])
-        ends.append(np.stack([world[types.index(kind)] for kind in _HPC], axis=-1))
+        # in arcsec, as IRIS data's: an NDCube's FITS coordinates are in degrees
+        arcsec = [u.Unit(wcs.world_axis_units[types.index(kind)]).to(u.arcsec) for kind in _HPC]
+        ends.append(np.stack([world[types.index(kind)] * scale for kind, scale in zip(_HPC, arcsec)], axis=-1))
     return slit, ends[0], (ends[1] - ends[0]) / (data.shape[slit] - 1)
 
 
@@ -835,7 +851,7 @@ def _data(dataset, label):
         str(headers[f"DPNAME{p + 1}"][0]) if f"DPNAME{p + 1}" in headers.colnames else f"pixel {p}"
         for p in range(wcs.pixel_n_dim)
     ]
-    data = DKISTData(label=label, coords=DKISTWCS(wcs, _glue_order(wcs, dataset.data.shape[::-1]), names))
+    data = DKISTData(label=label, coords=DKISTWCS(wcs, glue_order(wcs, dataset.data.shape[::-1]), names))
     data.add_component(DaskComponent(dataset.data, units=str(dataset.unit or "")), "data")
     inventory = dataset.meta["inventory"]
     data._observed = inventory["instrumentName"], inventory.get("observingProgramExecutionId")

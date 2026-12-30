@@ -671,7 +671,7 @@ class Coordinator(HubListener):
         world = data.coords.pixel_to_world_values(*[s.start or 0 for s in state.slices][::-1])
         units = data.coords.world_axis_units
         sun = [u.Quantity(world[axis], units[axis]) for axis in place[0]]
-        # longitude, else latitude: a sit-and-stare raster's slit along latitude leaves longitude no axis (`_glue_order`)
+        # longitude, else latitude: a sit-and-stare raster's slit along latitude leaves longitude no axis (`glue_order`)
         lon = next((data.world_component_ids[i] for i in (len(units) - 1 - k for k in place[0]) if i < data.ndim), None)
         if lon is None:
             return
@@ -2167,8 +2167,11 @@ def _cube_table(app, cube):
     else:
         t, s, w, y, x = describe.cube_axes(cube)
         name, core = cube.label.replace("&", "and"), cube.shape[w] // 2
-        if x in _axes_of(cube, "time"):
-            aspect = "auto"  # a slit raster's, as IRIS's maps: AIOMGG's steps are 16 slit pixels wide
+        if x in _axes_of(cube, "time") or cube.shape[x] == 1:
+            # a slit raster's, as IRIS's maps: AIOMGG's steps are 16 slit pixels wide, and a sit-and-stare's one a sliver
+            aspect = "auto"
+        if t is not None and cube.shape[t] == 1:  # a SPICE raster's, whose steps have the times: no light curve
+            t = None
     start = [0] * cube.ndim
     start[w], start[y], start[x] = core, cube.shape[y] // 2, cube.shape[x] // 2
     if t is not None:
@@ -3610,7 +3613,7 @@ def _seconds_text(seconds):
 def _world_text(value):
     """A helioprojective angle or a wavelength as the readouts give it: in arcsec to 0.01", or in Å to 0.001 Å."""
     if value.unit.physical_type == "angle":
-        return f'{value.to_value(u.arcsec):.2f}"'
+        return f'{_within_half_turn(value.to_value(u.arcsec), 0)[0]:.2f}"'
     return f"{value.to_value(u.AA):.3f} Å"
 
 

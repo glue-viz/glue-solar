@@ -69,7 +69,7 @@ _OPTIONS = ("recursive", "stack", "quicklook")  # the browser's tick boxes, kept
 _RECENT_SEARCHES = 10
 # One name per axis type for every IRIS dataset, in place of the gWCS's "Longitude" and "Latitude".
 # Time keeps its own name, since the loader adds a "Time" component.
-_AXIS_NAMES = {
+AXIS_NAMES = {
     "em.wl": "Wavelength",
     "custom:pos.helioprojective.lon": "Helioprojective Longitude",
     "custom:pos.helioprojective.lat": "Helioprojective Latitude",
@@ -213,7 +213,7 @@ class _GlueWCS(BaseWCSWrapper):
     @property
     def world_axis_names(self):
         return [
-            _AXIS_NAMES.get(physical_type) or name or physical_type or ""
+            AXIS_NAMES.get(physical_type) or name or physical_type or ""
             for name, physical_type in zip(self._wcs.world_axis_names, self._wcs.world_axis_physical_types)
         ]
 
@@ -1129,7 +1129,8 @@ def link_hpc(data_collection, others=()):
     # Cryo-NIRSP context image of repeated measurements, whose time varies along both
     for dataset in [data for data in data_collection if data in placed and isinstance(data.coords, DKISTWCS)]:
         found = _frame_times(dataset)
-        if found is None:
+        # nor an NDCube's seen from elsewhere, as a slice of a SPICE raster: its place is not linked, so nor its time
+        if found is None or not all(one_observer(dataset, data) for data in datasets[:1]):
             continue
         axes, times = found
         frames, wcs = dataset.pixel_component_ids[axes[0]], dataset.coords

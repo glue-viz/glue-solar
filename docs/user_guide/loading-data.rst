@@ -203,6 +203,46 @@ next to the ASDF file: a view reads only the parts of the files it shows.
 - A session keeps the datasets, their viewers and links, and reads their coordinates again from the
   ASDF files (see :ref:`Sessions <glue_solar_users_guide_saving_sessions>`).
 
+.. _glue_solar_users_guide_loading_ndcubes:
+
+NDCubes, such as Hinode/EIS and SPICE rasters
+---------------------------------------------
+
+Any ``ndcube.NDCube`` goes into glue from its terminal (see :ref:`Scripting
+<glue_solar_users_guide_scripting_iris_data>`), under the label in the brackets: a Hinode/EIS raster
+read with eispac, or a Solar Orbiter/SPICE one with sunraster, whose reader gives a file's cubes by the
+names of their spectral windows::
+
+    import eispac
+    from sunraster.instr.spice import read_spice_l2_fits
+
+    data_collection["Fe XII 195.12"] = eispac.read_cube("eis_20190404_131513.data.h5", 195.119)
+    windows = read_spice_l2_fits("solo_L2_spice-n-ras-db_20200602T081733_V01_12583760-000.fits")
+    data_collection["SPICE"] = windows["WINDOW0_70.51"]  # one of list(windows)
+
+It keeps its unit and coordinates, a slice of a cube too. Its masked samples are NaN, and dask's
+values are computed as they are viewed. Its uncertainty, metadata and extra coordinates are left
+out. A cube of one wavelength axis and two axes of position has a "Quicklook…" (see :ref:`Other
+spectral cubes <glue_solar_users_guide_sst_quicklook>`), and "Link helioprojective coordinates"
+links it by position to data seen from the same place, which for SPICE is Solar Orbiter's (see
+`Linking`_): a region drawn on a map reaches the cube, and one drawn on the cube reaches the map
+unless the cube's steps have their own time, as a SPICE raster's do. A DKIST dataset is an NDCube too:
+open its ASDF file instead (see `DKIST datasets`_), as only then does it follow the time and stay in a
+session. Five things are missing:
+
+- **Line labels:** "Main lines" and "Lines in this range…" know no line at EUV wavelengths. For
+  velocities, give the cube its :ref:`rest wavelength <glue_solar_users_guide_iris_rest_wavelength>`.
+- **Maps of a line:** "Line maps…" and "Fit every spectrum" take IRIS rasters alone. The Fit tab of the
+  spectrum panel fits the spectrum at the point.
+- **EIS's wavelength at each pixel:** eispac gives a cube's coordinates one wavelength scale, and keeps
+  the wavelengths corrected for the slit's tilt and the orbit's drift in ``cube.wavelength``, which is
+  left out. Velocities are off by the difference, up to 12 km/s in eispac's own test raster.
+- **Time sync:** its panels follow no other dataset in time, nor others its. A slice along time and the
+  slit shows longitude and latitude, not time, where the pointing drifts by a pixel or more; one along time
+  and wavelength shows longitude, not time, where it drifts at all.
+- **Sessions:** glue saves only a whole cube with FITS coordinates and values in memory. A session
+  with a slice, a cube on a gWCS or dask's values fails to save, and is not kept as glue quits.
+
 .. _glue_solar_users_guide_loading_aia_and_hmi_files:
 
 AIA and HMI maps
