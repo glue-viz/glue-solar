@@ -5632,7 +5632,9 @@ def test_pixel_pressed_in_another_viewer_is_on(bare_app, qtbot, irispy_test_file
     qtbot.waitUntil(bare_app.isActiveWindow)
     bare_app.data_collection.extend(sit_and_stare(irispy_test_files))
     first, second = (bare_app.new_data_viewer(QuicklookImageViewer, data=data) for data in bare_app.data_collection)
-    bare_app.gather_current_tab()  # apart
+    for k, viewer in enumerate((first, second)):  # side by side
+        viewer.viewer_size = (600, 500)
+        viewer.move(600 * k, 0)
 
     def press_pixel(viewer):
         button = viewer.toolbar.widgetForAction(viewer.toolbar.actions["image:point_selection"])
@@ -5641,12 +5643,17 @@ def test_pixel_pressed_in_another_viewer_is_on(bare_app, qtbot, irispy_test_file
             pytest.skip("Qt has no font here, as on Windows' offscreen platform, and the button is out of sight")
         QTest.mouseMove(bare_app.windowHandle(), spot)
         QTest.mouseClick(bare_app.windowHandle(), Qt.LeftButton, Qt.NoModifier, spot)
+        return spot, button
 
     for viewer in (first, second):
         assert viewer.toolbar.active_tool is None
-        press_pixel(viewer)
+        spot, button = press_pixel(viewer)
         qtbot.wait(20)
-        assert viewer.parent().mdiArea().activeSubWindow() is viewer.parent()
+        places = [sub.geometry().getRect() for sub in (first.parent(), second.parent())]
+        assert viewer.parent().mdiArea().activeSubWindow() is viewer.parent(), (
+            f"{viewer is first=}, {bare_app.isActiveWindow()=}, pressed at {spot}, now {bare_app.childAt(spot)}, "
+            f"the button now at {button.mapTo(bare_app, button.rect().center())}, {places=}"
+        )
         assert getattr(viewer.toolbar.active_tool, "tool_id", None) == "image:point_selection"
     press_pixel(second)  # the active one's, which has no other tool to give the click to
     assert second.toolbar.active_tool.tool_id == "image:point_selection"
