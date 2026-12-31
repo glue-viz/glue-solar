@@ -64,7 +64,8 @@ value and time sync in each dataset, and the Panels list turns each panel on and
 
 What you open from the panels, such as a light curve, a line map or a path's diagram, goes in a row
 of its own between the panels and the Point window. The panels take the room back once you close it.
-Where the rows no longer fit the window, scroll over any panel to reach the others.
+Where the rows no longer fit the window, scroll over any panel to reach the others. glue's side
+panels scroll too where the window is too short for them.
 
 The map shows the wavelength nearest the window's reference wavelength. The panels use 99.5 % limits
 and a stretch for their band: log in the FUV, square root about Mg II k and h, linear elsewhere in
@@ -119,13 +120,14 @@ Every Image viewer of the leading dataset moves with the one whose slider moves,
 shows the same frame.
 
 The "Frame time" line under each panel gives the time of day of the frame shown, such as
-``17:19:13``, and on a map the wavelength before it; its tooltip gives the date and milliseconds. "no
-data" there means that exposure or frame holds only missing values and draws blank, as the later
-frames of some AIA cutouts do. The leading dataset says "leads time", or gives its step on a scanning
-raster; the others give their offset Δt from its time. A dataset with nothing within half its time
-step of that time keeps its frame, is grayed and says "NO MATCH" with that frame's offset. A slit-jaw
-image keeps the frame you click, and is not grayed, until the point moves again. While the raster
-leads, it says when the slit was at the place you clicked, such as "slit here 25.2 s later".
+``17:19:13``, and on a map the wavelength before it; its tooltip gives the whole line, whose end a
+narrow panel cuts, then the date and milliseconds. "no data" there means that exposure or frame
+holds only missing values and draws blank, as the later frames of some AIA cutouts do. The leading
+dataset says "leads time", or gives its step on a scanning raster; the others give their offset Δt
+from its time. A dataset with nothing within half its time step of that time keeps its frame, is
+grayed and says "NO MATCH" with that frame's offset. A slit-jaw image keeps the frame you click, and
+is not grayed, until the point moves again. While the raster leads, it says when the slit was at the
+place you clicked, such as "slit here 25.2 s later".
 
 - **Go to a time.** "Go to UTC…" in the Time menu moves the dataset that leads the time to its
   frame nearest a typed time, such as ``2013-09-02T17:00:00``, or ``17:00:00`` alone.

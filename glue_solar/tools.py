@@ -618,8 +618,10 @@ class FrameTimeTool(Tool, HubListener):
             seconds = unbroadcast(data[exposure, view])  # one per frame, as the time
             shortest, longest = f"{np.nanmin(seconds):.4g}", f"{np.nanmax(seconds):.4g}"
             text += f" · exp {shortest} s" if shortest == longest else f" · exp {shortest}–{longest} s"
-        self.label.setText(" · ".join(filter(None, (wavelength, text))))
-        self.label.setToolTip("\n".join(filter(None, (_frame_time(data, view), _pointing(data.meta, view[0])))))
+        text = " · ".join(filter(None, (wavelength, text)))
+        self.label.setText(text)
+        # the whole line first, whose end a narrow panel cuts
+        self.label.setToolTip("\n".join(filter(None, (text, _frame_time(data, view), _pointing(data.meta, view[0])))))
 
 
 def _pointing(meta, frame):
