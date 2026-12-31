@@ -1527,6 +1527,7 @@ class QtIRISImporter(QtWidgets.QDialog):
             self.set_directory(directory)
 
     def set_directory(self, directory):
+        """Scan ``directory`` in the background and remember it as the last browsed, or say that it is no folder."""
         directory = str(directory or "").strip()
         if not directory:
             return
@@ -1620,6 +1621,7 @@ class QtIRISImporter(QtWidgets.QDialog):
         self.status.setText(note or "")
 
     def populate(self):
+        """List ``observations``, each with its windows, images and archives to tick, in place of those listed."""
         self.obs_tree.clear()
         self._ticked, self._payloads, children = set(), [], []
         self._list_main()

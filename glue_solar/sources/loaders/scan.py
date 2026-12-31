@@ -106,6 +106,7 @@ class Observation:
 
     @property
     def nfiles(self):
+        """How many files it has to load: its archives are left out."""
         return len(self.sji) + len(self.rasters) + len(self.sdo) + len(self.sot) + len(self.sst)
 
 
