@@ -41,7 +41,9 @@ class NDCubeTranslator:
         """
         values = cube.data if cube.mask is None else np.where(cube.mask, np.nan, cube.data)
         coords = cube.wcs.low_level_wcs
-        if isinstance(coords, WCS):
+        # glue takes world axis i as pixel axis i's, and a session keeps a header without its tables and distortions
+        plain = isinstance(coords, WCS) and np.diagonal(coords.axis_correlation_matrix).all()
+        if plain and not coords.wcs.tab and not coords.has_distortion:
             coords = coords.deepcopy()  # as `link_hpc` changes its class
         else:  # a gWCS, or a sliced cube's, which can have more world than pixel axes
             order = glue_order(coords, values.shape[::-1])

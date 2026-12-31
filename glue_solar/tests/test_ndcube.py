@@ -24,6 +24,7 @@ from astropy.wcs import WCS
 from sunpy.coordinates import Helioprojective, get_earth
 
 import glue_solar  # noqa: F401, registers the reader
+from glue_solar.describe import wavelengths
 from glue_solar.quicklook import quicklook
 from glue_solar.sources.iris import _check_quicklook
 from glue_solar.sources.loaders.iris import keep_hpc_linked
@@ -164,9 +165,38 @@ def test_a_slice_seen_from_elsewhere_gets_no_link_to_iris_data(sns):
     assert type(cube.wcs.low_level_wcs) is WCS  # the cube's own is left as it was
 
 
-def test_a_session_with_a_slice_says_what_cannot_be_kept():
-    with pytest.raises(TypeError, match="slice of an NDCube"):
-        GlueSerializer(loaded(raster()[3:, 1:5]).coords).dumps()
+def distorted():
+    """An image on a FITS WCS with a SIP distortion."""
+    header = {"CTYPE1": "HPLN-TAN-SIP", "CTYPE2": "HPLT-TAN-SIP", "A_ORDER": 2, "B_ORDER": 2, "A_2_0": 1e-3, "B_0_2": 1e-3}
+    header |= {"CRPIX1": 1, "CRPIX2": 1, "CDELT1": 1e-3, "CDELT2": 1e-3}
+    return NDCube(np.ones((9, 8)), wcs=WCS(header))
+
+
+@pytest.mark.parametrize("make", [lambda: raster()[3:, 1:5], distorted], ids=["sliced", "distorted"])
+def test_a_session_says_what_coordinates_it_cannot_keep(make):
+    # one with a distorted cube was saved, and opened a pixel off
+    with pytest.raises(TypeError, match="a session cannot keep the coordinates"):
+        GlueSerializer(loaded(make()).coords).dumps()
+
+
+def test_a_whole_cube_whose_world_axes_are_in_another_order_than_its_pixels():
+    # its longitudes were its wavelengths, in degrees
+    whole = raster()
+    header = dict(whole.wcs.to_header())
+    for card in ("CTYPE", "CUNIT", "CDELT", "CRPIX", "CRVAL"):
+        header[f"{card}1"], header[f"{card}2"] = header[f"{card}2"], header[f"{card}1"]
+    header |= {"PC1_1": 0, "PC2_2": 0, "PC1_2": 1, "PC2_1": 1}
+    cube = NDCube(whole.data, wcs=WCS(header))
+    data = loaded(cube)
+    check_world(data, cube, LAT, LON, WAVE)
+    np.testing.assert_allclose(wavelengths(data)[0][:2], [195.04, 195.06])
+
+
+def test_a_cube_of_wavelengths_in_air_says_it_has_no_quicklook():
+    wcs = raster().wcs.deepcopy()
+    wcs.wcs.ctype[0] = "AWAV"
+    with pytest.raises(ValueError, match="cube of one wavelength and two spatial axes"):  # an unpacking error
+        _check_quicklook(loaded(raster(wcs)))
 
 
 @pytest.mark.parametrize(

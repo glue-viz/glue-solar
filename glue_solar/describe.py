@@ -373,7 +373,7 @@ def cube_axes(data):
         worlds = [world for world, kind in enumerate(types) if kind.startswith(kinds)]
         return {data.ndim - 1 - pixel for pixel in np.flatnonzero(matrix[worlds].any(axis=0)).tolist()}
 
-    wave = along("em.wl")
+    wave = spectral_axes(data)
     stokes = along("phys.polarization.stokes") - wave
     place = along("pos.", "custom:pos.") - wave - stokes
     time = along("time") - wave - stokes

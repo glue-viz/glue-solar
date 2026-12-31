@@ -228,7 +228,7 @@ links it by position to data seen from the same place, which for SPICE is Solar 
 `Linking`_): a region drawn on a map reaches the cube, and one drawn on the cube reaches the map
 unless the cube's steps have their own time, as a SPICE raster's do. A DKIST dataset is an NDCube too:
 open its ASDF file instead (see `DKIST datasets`_), as only then does it follow the time and stay in a
-session. Five things are missing:
+session. Six things are missing:
 
 - **Line labels:** "Main lines" and "Lines in this range…" know no line at EUV wavelengths. For
   velocities, give the cube its :ref:`rest wavelength <glue_solar_users_guide_iris_rest_wavelength>`.
@@ -241,7 +241,9 @@ session. Five things are missing:
   slit shows longitude and latitude, not time, where the pointing drifts by a pixel or more; one along time
   and wavelength shows longitude, not time, where it drifts at all.
 - **Sessions:** glue saves only a whole cube with FITS coordinates and values in memory. A session
-  with a slice, a cube on a gWCS or dask's values fails to save, and is not kept as glue quits.
+  with a slice, a cube on a gWCS, one with a distortion or a table of coordinates, or dask's values fails
+  to save, and is not kept as glue quits.
+- **Wavelengths in air:** a cube whose header gives them so (``AWAV``) has no "Quicklook…".
 
 .. _glue_solar_users_guide_loading_aia_and_hmi_files:
 
