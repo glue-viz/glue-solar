@@ -5638,22 +5638,27 @@ def test_pixel_pressed_in_another_viewer_is_on(bare_app, qtbot, irispy_test_file
 
     def press_pixel(viewer):
         button = viewer.toolbar.widgetForAction(viewer.toolbar.actions["image:point_selection"])
-        spot = button.mapTo(bare_app, button.rect().center())
+
+        def place():
+            return button.mapTo(bare_app, button.rect().center())
+
+        def still():
+            before = place()
+            qtbot.wait(50)
+            return place() == before
+
+        qtbot.waitUntil(still)  # glue's side panels, laid out late, moved it by 138 pixels on Windows
+        spot = place()
         if bare_app.childAt(spot) is not button and not QFontInfo(bare_app.font()).family():
             pytest.skip("Qt has no font here, as on Windows' offscreen platform, and the button is out of sight")
         QTest.mouseMove(bare_app.windowHandle(), spot)
         QTest.mouseClick(bare_app.windowHandle(), Qt.LeftButton, Qt.NoModifier, spot)
-        return spot, button
 
     for viewer in (first, second):
         assert viewer.toolbar.active_tool is None
-        spot, button = press_pixel(viewer)
+        press_pixel(viewer)
         qtbot.wait(20)
-        places = [sub.geometry().getRect() for sub in (first.parent(), second.parent())]
-        assert viewer.parent().mdiArea().activeSubWindow() is viewer.parent(), (
-            f"{viewer is first=}, {bare_app.isActiveWindow()=}, pressed at {spot}, now {bare_app.childAt(spot)}, "
-            f"the button now at {button.mapTo(bare_app, button.rect().center())}, {places=}"
-        )
+        assert viewer.parent().mdiArea().activeSubWindow() is viewer.parent()
         assert getattr(viewer.toolbar.active_tool, "tool_id", None) == "image:point_selection"
     press_pixel(second)  # the active one's, which has no other tool to give the click to
     assert second.toolbar.active_tool.tool_id == "image:point_selection"
