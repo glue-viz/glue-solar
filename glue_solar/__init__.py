@@ -195,8 +195,8 @@ def _close_event(self, event):
             canceled = _save_last_session(self)
         except Exception as error:  # the whole of a long one is in the details
             why = (
-                f"glue could not save it: {str(error)[:500]}. To keep such work, press Cancel and choose File → Export "
-                "Session, or, where that fails too, File → Export Data/Subsets for each dataset."
+                f"glue could not save it: {str(error)[:500] or repr(error)}. To keep such work, press Cancel and choose "
+                "File → Export Session, or, where that fails too, File → Export Data/Subsets for each dataset."
             )
             canceled = getattr(self, "_solar_saved", None) is None and _not_kept(self, why, traceback.format_exc())
         if canceled:

@@ -1373,7 +1373,7 @@ def test_a_run_that_outlives_its_window_adds_and_raises_nothing(qtbot, monkeypat
 
 
 @pytest.mark.parametrize(
-    "kind", ["empty", "values over 1 MB", "over 10 MB", "unserializable", "unwritable", "per-frame limits"]
+    "kind", ["empty", "values over 1 MB", "over 10 MB", "unserializable", "unwritable", "unsaid", "per-frame limits"]
 )
 def test_a_session_glue_cannot_keep_leaves_the_last_one_and_shows_why(qtbot, monkeypatch, tmp_path, kind):
     monkeypatch.setattr(glue.config, "CFG_DIR", str(tmp_path))
@@ -1386,6 +1386,7 @@ def test_a_session_glue_cannot_keep_leaves_the_last_one_and_shows_why(qtbot, mon
         "over 10 MB": np.ones(3),
         "unserializable": da.ones(3),  # as data regridded on time from data read as they are viewed
         "unwritable": np.ones(3),
+        "unsaid": np.ones(3),
         "per-frame limits": np.ones((3, 4, 5)),
     }
     if kind in values:
@@ -1395,10 +1396,10 @@ def test_a_session_glue_cannot_keep_leaves_the_last_one_and_shows_why(qtbot, mon
     if kind == "per-frame limits":
         viewer = app.new_data_viewer(ImageViewer, data=app.data_collection[0])
         viewer.toolbar.actions["solar:per_frame_limits"].trigger()
-    if kind == "unwritable":
+    if kind in ("unwritable", "unsaid"):
 
         def replace(*args):
-            raise PermissionError("read-only")
+            raise PermissionError("read-only") if kind == "unwritable" else NotImplementedError
 
         monkeypatch.setattr(os, "replace", replace)
     export = "To keep such work, press Cancel and choose File → Export Session"
@@ -1408,6 +1409,7 @@ def test_a_session_glue_cannot_keep_leaves_the_last_one_and_shows_why(qtbot, mon
         "over 10 MB": f"it takes 10.0 MB, over 10 MB. {export}.",
         "unserializable": failed % f"Don't know how to serialize {values['unserializable']!r} of type {da.Array}",
         "unwritable": failed % "read-only",
+        "unsaid": failed % "NotImplementedError()",
         "per-frame limits": "'Per-frame limits' is on in an Image viewer outside a quicklook, and glue cannot open "
         "such a session. To keep it, press Cancel and turn that off.",
     }
