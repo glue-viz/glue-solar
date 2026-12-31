@@ -541,7 +541,11 @@ class VelocityTool(Tool, HubListener):
         elif state.y_display_unit is None and units:
             [unit] = units
             if unit in ProfileViewerState.y_display_unit.get_choices(state):
+                limits = state.y_min, state.y_max
                 state.y_display_unit = unit
+                if any(layer.viewer_state is None for layer in state.layers):
+                    # a session's layers, not yet the viewer's: glue has no profile to set the range from, and takes 0 to 1
+                    state.y_min, state.y_max = limits
 
     def _is_reference_meta(self, message):
         return message.attribute == "meta" and message.sender is self.viewer.state.reference_data

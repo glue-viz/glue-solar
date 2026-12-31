@@ -269,6 +269,18 @@ def test_a_session_restores_the_metadata_of_a_raster_and_a_slit_jaw_image(irispy
         assert _pointing(restored[1].meta, 5) == _pointing(sji.meta, 5)  # the Frame time tooltip
 
 
+def test_a_session_keeps_the_y_range_of_a_profile_viewer_in_native_units(app, qtbot, monkeypatch, tmp_path, scan_path):
+    # as a Profile viewer opens; a session names the unit, and glue then reset the range: to 0 and 1, without a profile
+    [raster] = raster_data([scan_path], ["Si IV 1403"])
+    app.data_collection.append(raster)
+    state = app.new_data_viewer(ProfileViewer, data=raster).state
+    state.y_display_unit = None
+    state.y_min, state.y_max = given = 500.0, 2000.0  # a range the user chose
+    app.save_session(str(tmp_path / "range.glu"))
+    [[restored]] = restore(qtbot, monkeypatch, tmp_path / "range.glu").viewers
+    assert (restored.state.y_display_unit, restored.state.y_min, restored.state.y_max) == ("DN_IRIS_FUV", *given)
+
+
 def test_a_session_restores_the_units_of_derived_attributes(app, qtbot, monkeypatch, tmp_path, scan_path):
     # glue-core 1.28.0 saves none: a viewer that shows one did not open, its display unit not among its choices
     [raster] = raster_data([scan_path], ["Si IV 1403"])
