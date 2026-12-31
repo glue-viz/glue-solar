@@ -3312,6 +3312,17 @@ def test_two_gaussians_are_both_up_or_both_down():
     assert model.amplitude_1 * model.amplitude_2 > 0
 
 
+def test_a_line_with_two_equal_top_samples_starts_one_line():
+    x = 1333.8 + 0.0255 * np.arange(103)
+    y = 10 + models.Gaussian1D(60, 1334.53, 0.1)(x) + models.Gaussian1D(80, 1335.71, 0.1)(x)
+    top = np.argmax(y)
+    y[top - 1 : top + 2] = 90, 88, 90
+    fitter = GaussianConstantFitter()
+    fitter.components.append(_component(models.Gaussian1D()))
+    model, _ = fitter.build_and_fit(x, y)
+    assert [model.mean_1, model.mean_2] == pytest.approx([1334.53, 1335.71], abs=0.01)
+
+
 def test_a_voigt_converges_on_a_gaussian_in_noise():
     """Its Lorentzian width then goes as low as it may, in more iterations than astropy's 100."""
     x = 1401.5 + 0.025 * np.arange(105)

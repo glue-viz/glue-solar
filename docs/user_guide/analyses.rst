@@ -178,7 +178,7 @@ data, and keeps its own "Settings" in each viewer:
    * - Two Gaussians + constant
      - a narrow core on a broad wing, or two peaks, as of Mg II k and h: both in emission or both in
        absorption, unless "Settings" bounds one amplitude above 0 and the other below. Line 1 is the
-       bluer of two peaks. "Fit" tries several starts and keeps the closest fit. "Fit every spectrum"
+       bluer of two clear peaks. "Fit" tries several starts and keeps the closest fit. "Fit every spectrum"
        starts each spectrum once, from your fit, so a pixel's maps can be further off than "Fit"
        there, most often in absorption, even with ``quality`` 0. On a line that is one Gaussian, the
        second fits its noise. Each is centered within the fitted range and, at half maximum, from one

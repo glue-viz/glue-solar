@@ -491,6 +491,9 @@ class GaussianConstantFitter(AstropyFitter1D):
             if settings[_of_role(leaf, "center")] in unset
         }
         peaked = next(iter(signs)) * (y - level) if signs in ({1}, {-1}) else np.abs(y - level)
+        # of samples exactly equal at a line's top, as counts often are, the last alone the highest: scipy gives each
+        # the line's whole prominence, and both would start a line
+        peaked = peaked * (1 + 1e-9 * np.arange(len(y)))
         peaks, found = signal.find_peaks(np.pad(peaked, 1), prominence=0)
         if len(peaks) < len(unset):
             raise ValueError(
