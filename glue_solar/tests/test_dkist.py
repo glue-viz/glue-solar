@@ -31,6 +31,7 @@ from glue.dialogs.link_editor.state import LinkEditorState
 from glue.plugins.wcs_autolinking.wcs_autolinking import IncompatibleWCS, WCSLink
 from glue.viewers.image.layer_artist import ImageLayerArtist
 from glue.viewers.image.pixel_selection_subset_state import PixelSubsetState
+from glue.viewers.image.state import AggregateSlice
 from glue_qt.viewers.common.data_slice_widget import SliceWidget
 from glue_qt.viewers.image import ImageViewer
 from glue_qt.viewers.profile import ProfileViewer
@@ -1296,6 +1297,29 @@ def vbi_like(label, north=0, later=0, program="op", frames=4, drift=0):
         },
         ("VBI", program),
     )
+
+
+def test_the_value_line_over_a_mosaic_s_tile_gives_the_time_of_the_frame_drawn_there(app):
+    # the north tile 5 s later, 2" up: at the center tile's frame 1, 9 s, glue draws its frame 0, 5 s
+    center, north = vbi_like("VBI (1, 1)"), vbi_like("VBI (1, 2)", north=2, later=5)
+    center._mosaic = north._mosaic = [center, north]
+    app.data_collection.extend([center, north])
+    app.data_collection.add_link(WCSLink(center, north))
+    viewer = app.new_data_viewer(ImageViewer, data=center)
+    viewer.add_data(north)
+    viewer.state.slices = (1, 0, 0)
+    viewer.state.y_max = 27.5
+    viewer.figure.canvas.draw()
+    describe = viewer.toolbar.tools["solar:cursor_readout"].describe
+    assert describe(5, 3).startswith("465 | ")  # its frame 1's
+    assert describe(5, 3).endswith(" · 2023-11-14T22:13:29.000 UTC · exp 0.01 s | data")
+    # over both tiles it gave the center tile's time beside the north tile's value, and past the center tile none
+    for y, value in ((12, 85), (24, 325)):
+        assert describe(5, y).startswith(f"{value} | ")
+        assert re.findall(r"\d+-\d+-.*", describe(5, y)) == ["2023-11-14T22:13:25.000 UTC · exp 0.01 s | VBI (1, 2) (data)"]
+    viewer.state.slices = (AggregateSlice(slice(1, 4), 2, np.nansum), 0, 0)  # a Collapse: its middle frame's
+    viewer.figure.canvas.draw()
+    assert " · 2023-11-14T22:13:34.000 UTC · " in describe(5, 12)
 
 
 def test_dkist_data_measure_in_km_and_give_a_track_s_speed(app):
