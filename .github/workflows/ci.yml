@@ -44,29 +44,6 @@ jobs:
       - run: python -m pip install -U --user twine
       - run: python -m twine check dist/*
 
-  core:
-    uses: OpenAstronomy/github-actions-workflows/.github/workflows/tox.yml@1285b95e32c783cfa40eb2ffbd6ca4cd023fb884  # v3.2.2
-    permissions:
-      id-token: write
-    with:
-      submodules: false
-      coverage: codecov-oidc
-      toxdeps: tox-pypi-filter
-      posargs: -n auto
-      libraries: |
-        apt:
-          - '^libxcb.*-dev'
-          - libegl-dev
-          - libglu1-mesa-dev
-          - libx11-xcb-dev
-          - libxcb-xinerama0
-          - libxi-dev
-          - libxkbcommon-dev
-          - libxkbcommon-x11-dev
-          - libxrender-dev
-      envs: |
-        - linux: py313
-
   test:
     uses: OpenAstronomy/github-actions-workflows/.github/workflows/tox.yml@1285b95e32c783cfa40eb2ffbd6ca4cd023fb884  # v3.2.2
     permissions:
@@ -89,6 +66,7 @@ jobs:
           - libxrender-dev
       envs: |
         - linux: py314
+        # all tests: those of the job above and those on real files
         - linux: py313-online
           # the remote-data files (about 1 GB, hash-checked by pooch on use) kept between runs: restored from the
           # latest run's cache, saved again under this run's key
@@ -97,7 +75,7 @@ jobs:
           cache-restore-keys: pooch-
 
   other_systems:
-    # the tests on macOS and Windows, where glue-solar has users too: the jobs above run on Linux alone
+    # the tests on macOS and Windows, where glue-solar has users too: the job above runs on Linux alone
     uses: OpenAstronomy/github-actions-workflows/.github/workflows/tox.yml@1285b95e32c783cfa40eb2ffbd6ca4cd023fb884  # v3.2.2
     with:
       submodules: false
@@ -159,7 +137,7 @@ jobs:
         github.event_name == 'pull_request' &&
         contains(github.event.pull_request.labels.*.name, 'Run publish')
       )
-    needs: [sdist_verify, core, test, docs]
+    needs: [sdist_verify, test, docs]
     uses: OpenAstronomy/github-actions-workflows/.github/workflows/publish_pure_python.yml@1285b95e32c783cfa40eb2ffbd6ca4cd023fb884  # v3.2.2
     with:
       python-version: '3.13'
