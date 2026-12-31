@@ -9,6 +9,7 @@ import warnings
 import numpy as np
 import pytest
 from glue.core.data_factories import load_data
+from glue.viewers.image.state import AggregateSlice
 from glue_qt.app import GlueApplication
 from glue_qt.viewers.profile import ProfileViewer
 
@@ -25,6 +26,7 @@ from glue_solar.tests.test_quicklook import (
     menu_action,
     panels_list,
     point_window,
+    readout,
     rows,
     settle,
     slide,
@@ -164,6 +166,22 @@ def test_a_time_and_stokes_axes_add_their_panels(cube_app, qtbot, tmp_path):
     window = point_window(cube_app)
     settle(qtbot, window)
     assert rows(window)[0][1] == "time 2, Stokes 1, λ 4, y 7, x 3"
+
+
+def test_the_panels_name_the_stokes_parameter_shown_as_the_file_has_it(cube_app, qtbot, tmp_path):
+    # 'V' or 'I' alike read '6562.70 Å'; this file's run from V to I
+    cube, _ = spectral_cube(tmp_path / "cube.fits", (3, 4, 5, 12, 16), (WAVE, ("STOKES", "", -1, 4), TIME))
+    viewers = quicklook(cube_app, [cube])
+    images = [viewers[role] for role in ("map", "slit", "wavelength")]
+    assert [viewer.state.title for viewer in viewers["spectra"]] == [f"cube Stokes {name}" for name in "VUQI"]
+    assert [readout(viewer) for viewer in images] == ["Stokes V · 6562.70 Å", "Stokes V", "Stokes V"]
+    slide(viewers["map"], 1, 3)
+    qtbot.waitUntil(lambda: all(viewer.state.slices[1] == 3 for viewer in images))
+    assert [readout(viewer) for viewer in images] == ["Stokes I · 6562.70 Å", "Stokes I", "Stokes I"]
+    viewers["map"].state.slices = (0, AggregateSlice(slice(1, 3), 1, np.nanmean), 2, 6, 8)  # a Collapse
+    assert readout(viewers["map"]) == "Stokes UQ · 6562.70 Å"
+    viewers["slit"].state.y_att = cube.pixel_component_ids[1]  # which then shows them all
+    assert readout(viewers["slit"]) == ""
 
 
 def test_the_lines_find_a_time_axis_after_the_wavelength_axis(cube_app, qtbot, tmp_path):

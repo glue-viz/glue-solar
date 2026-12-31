@@ -375,6 +375,7 @@ class FrameTimeTool(Tool, HubListener):
             Rectangle((0, 0), 1, 1, transform=viewer.axes.transAxes, color="0.6", alpha=0.6, zorder=1000, visible=False)
         )
         self._waves = (None, None)  # the dataset shown, and its wavelengths once shown at one
+        self._parameters = (None, None)  # and its Stokes parameters
         self.coordinator = coordinator(viewer._data)
         self.coordinator.add_listener(self._synced)
         # a viewer torn down without closing its tools must not be called back
@@ -505,6 +506,17 @@ class FrameTimeTool(Tool, HubListener):
             ticks.set_axislabel(label, color=color, size=size, weight=weight)
             self.viewer.figure.canvas.draw_idle()
 
+    def _stokes(self):
+        """The Stokes parameter, or those a Collapse takes, at which the viewer shows data of several, or None."""
+        state, data = self.viewer.state, self.viewer.state.reference_data
+        if self._parameters[0] is not data:
+            self._parameters = data, None if data is None else describe.stokes(data)
+        names, axis = self._parameters[1] or ((), None)
+        if len(names) < 2 or axis in _shown(state) or len(state.slices) != data.ndim:
+            return None
+        at = state.slices[axis]
+        return f"Stokes {''.join(names[at.slice] if isinstance(at, AggregateSlice) else names[at])}"
+
     def _wavelength(self):
         """The wavelength, or band, at which the viewer shows a cube, or None, as where it varies along two axes."""
         state, data = self.viewer.state, self.viewer.state.reference_data
@@ -540,8 +552,8 @@ class FrameTimeTool(Tool, HubListener):
     def _refresh(self, *_):
         state = self.viewer.state
         data = state.reference_data
-        wavelength = self._wavelength()
-        self.enabled = wavelength is not None or data is not None and describe.time_component(data) is not None
+        held = " · ".join(filter(None, (self._stokes(), self._wavelength())))
+        self.enabled = bool(held) or data is not None and describe.time_component(data) is not None
         status = self.coordinator.time_status(self.viewer)
         unmatched = status is not None and status[0] == "no match"
         # but one the user clicked and looks at, or one being saved, whose series follows nothing
@@ -553,7 +565,7 @@ class FrameTimeTool(Tool, HubListener):
         view = _shown_slice(state)
         text = _frame_time(data, view, clock=True)  # short, as a narrow quicklook panel shows it
         if not text:
-            self.label.setText(wavelength or "")
+            self.label.setText(held)
             self.label.setToolTip("")
             return
         if isinstance(data, DKISTData):  # its frames of no file, which read as NaN, so draw nothing
@@ -574,7 +586,7 @@ class FrameTimeTool(Tool, HubListener):
             seconds = unbroadcast(data[exposure, view])  # one per frame, as the time
             shortest, longest = f"{np.nanmin(seconds):.4g}", f"{np.nanmax(seconds):.4g}"
             text += f" · exp {shortest} s" if shortest == longest else f" · exp {shortest}–{longest} s"
-        text = " · ".join(filter(None, (wavelength, text)))
+        text = " · ".join(filter(None, (held, text)))
         self.label.setText(text)
         # the whole line first, whose end a narrow panel cuts
         self.label.setToolTip("\n".join(filter(None, (text, _frame_time(data, view), _pointing(data.meta, view[0])))))

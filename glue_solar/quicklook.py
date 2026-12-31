@@ -2200,10 +2200,10 @@ def _cube_table(app, cube):
         panels.append(_Panel("imager", imager, title, imager.ndim - 1, imager.ndim - 2, tuple(at), "equal"))
     if t is not None:
         panels.append(_Panel("wavelength", cube, f"{name} λ–time", w, t, tuple(start), "auto"))
-    spectra = {"spectrum": None}
-    if s is not None:  # shortcut: I, Q, U and V in that order, as SST's; from the WCS for a Stokes axis of others
-        spectra = {f"Stokes {stokes}": {s: k} for k, stokes in enumerate("IQUV"[: cube.shape[s]])}
-    for label, at in spectra.items():
+    spectra = [("spectrum", None)]
+    if s is not None:
+        spectra = [(f"Stokes {stokes}", {s: k}) for k, stokes in enumerate(describe.stokes(cube)[0])]
+    for label, at in spectra:
         cut = (f"{name} {label} at the point", w, at, None, cube.world_component_ids[w])
         panels.append(_Panel("spectra", cube, f"{name} {label}", cut=cut))
     if t is not None:

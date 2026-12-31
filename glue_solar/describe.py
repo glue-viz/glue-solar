@@ -1,8 +1,9 @@
 """
 What a dataset is, as the quicklook, the viewer tools, the readers and the analyses ask it: its role and observation
 (`role`, `observation_key`), its times and the axis they run along (`times`, `time_axis`, `nearest`), its wavelengths
-and window (`wavelengths`, `window`), its axes (`cube_axes`, `hpc`), where its pixels are on the Sun (`lon_lat`,
-`frame_pixels`, `sji_to_raster`) and how far that is (`observer_distance`), and its pixel under the mouse (`hovered`).
+and window (`wavelengths`, `window`), its Stokes parameters (`stokes`), its axes (`cube_axes`, `hpc`), where its pixels
+are on the Sun (`lon_lat`, `frame_pixels`, `sji_to_raster`) and how far that is (`observer_distance`), and its pixel
+under the mouse (`hovered`).
 It must not import Qt, glue-qt or matplotlib: it is for every module, GUI or not.
 """
 
@@ -13,6 +14,7 @@ from glue.utils import unbroadcast
 
 import astropy.units as u
 from astropy.constants import R_sun
+from astropy.coordinates import StokesCoord
 from astropy.utils.exceptions import AstropyUserWarning
 
 from sunpy.coordinates import get_earth
@@ -339,6 +341,17 @@ def wavelengths(data):
     index[axis] = slice(None)
     unit = u.Unit(data.coords.world_axis_units[data.coords.world_n_dim - 1 - axis])  # glue's world axis
     return (data[data.world_component_ids[axis], tuple(index)] * unit).to_value(u.AA), axis
+
+
+def stokes(data):
+    """The name of the Stokes parameter at each pixel along the Stokes axis of ``data``, and that axis; or None."""
+    axes = _axes_of(data, "phys.polarization.stokes")
+    if len(axes) != 1:
+        return None
+    [axis] = axes
+    index = [0] * data.ndim
+    index[axis] = slice(None)
+    return StokesCoord(data[data.world_component_ids[axis], tuple(index)]).symbol, axis
 
 
 def window(data):

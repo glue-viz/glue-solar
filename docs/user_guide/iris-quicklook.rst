@@ -125,8 +125,9 @@ Every Image viewer of the leading dataset moves with the one whose slider moves,
 shows the same frame.
 
 The "Frame time" line under each panel gives the time of day of the frame shown, such as
-``17:19:13``, and on a map the wavelength before it; its tooltip gives the whole line, whose end a
-narrow panel cuts, then the date and milliseconds. "no data" there means that exposure or frame
+``17:19:13``, and on a map the wavelength before it; first, on a cube of Stokes parameters, the one
+shown, such as "Stokes V". Its tooltip gives the whole line, whose end a narrow panel cuts, then the
+date and milliseconds. "no data" there means that exposure or frame
 holds only missing values and draws blank, as the later frames of some AIA cutouts do. The leading
 dataset says "leads time", or gives its step on a scanning raster and its exposure on a
 sit-and-stare raster; the others give their offset Δt from its time. A dataset with nothing within
