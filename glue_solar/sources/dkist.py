@@ -285,6 +285,9 @@ class DKISTWCS(BaseLowLevelWCS, HighLevelWCSMixin):
         for p, size in self._raveled:
             off = (np.rint(pixel[p]) < 0) | (np.rint(pixel[p]) > size - 1)  # as Ravel rounds
             inputs[p], past = np.where(off, np.clip(pixel[p], 0, size - 1), pixel[p]), past | off
+        for p, name in enumerate(self._names):
+            if name == "raster":  # irispy gives a pointing and time at whole scans only, and WCSAxes asks between them
+                inputs[p] = np.rint(pixel[p])
         with self._lock:
             world = _wrapped(self._wcs, self._wcs.pixel_to_world_values(*inputs))
         if past.any():

@@ -344,6 +344,17 @@ def test_a_point_on_irispy_s_cube_is_taken_at_the_scan_its_viewer_shows(qtbot, m
     assert group.subset_state.slices[:2] == [slice(2, 3), slice(None)]
 
 
+def test_an_image_view_along_the_scans_of_irispy_s_cube_draws(qtbot, monkeypatch, stack_paths):
+    app = bare_app_for(qtbot, monkeypatch)
+    app.data_collection["irispy's"] = irispy_cube(stack_paths)
+    [data] = app.data_collection
+    image = app.new_data_viewer(ImageViewer, data=data)
+    image.state.y_att = data.pixel_component_ids[0]
+    image.state.y_min, image.state.y_max = -0.3, 2.4
+    # irispy gives a pointing and time at whole scans only, and WCSAxes asks between them: each draw raised ValueError
+    image.figure.canvas.draw()
+
+
 def test_a_map_of_longitudes_from_0_to_360_reaches_a_cube_on_a_gwcs():
     # one with its reference longitude at 0 or more: a region drawn on the cube selected nothing on it
     coords = loaded(on_gwcs()).coords
