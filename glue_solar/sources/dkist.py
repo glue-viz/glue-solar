@@ -967,14 +967,14 @@ def _frame_quality(data):
 
 def _held_axes(data):
     """
-    The array axes of ``data``, a DKIST dataset, that a point takes at its viewer's sliders, as the quicklook's spectra
-    do: its Stokes axis, a repeat axis and a Cryo-NIRSP measurement axis, by their pixel axis names and
+    The array axes of ``data``, a DKIST dataset or other NDCube, that a point takes at its viewer's sliders, as the
+    quicklook's spectra do: its Stokes axis and those of its repeats (`_is_repeat`), by their pixel axis names and
     physical types; none for other data.
     """
     wcs = getattr(data, "coords", None)
     if not isinstance(wcs, DKISTWCS):
         return set()
-    named = {data.ndim - 1 - p for p, name in enumerate(wcs._names) if "measurement" in name or "repeat" in name}
+    named = {data.ndim - 1 - p for p, name in enumerate(wcs._names) if _is_repeat(name)}
     return named | _axes_of(data, "phys.polarization.stokes")
 
 

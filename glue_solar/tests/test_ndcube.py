@@ -12,7 +12,9 @@ from glue.core.component import DaskComponent
 from glue.core.exceptions import IncompatibleAttribute
 from glue.core.link_helpers import LinkSame
 from glue.core.parsers import parse_data
+from glue.core.roi import RectangularROI
 from glue.core.state import GlueSerializer
+from glue.core.subset import RoiSubsetState
 from irispy.io import read_raster
 from ndcube import NDCube
 
@@ -30,7 +32,7 @@ from glue_solar.conftest import find_irispy_test_file
 from glue_solar.describe import cube_axes, wavelengths
 from glue_solar.quicklook import quicklook
 from glue_solar.sources.iris import _check_quicklook
-from glue_solar.sources.loaders.iris import keep_hpc_linked
+from glue_solar.sources.loaders.iris import keep_hpc_linked, raster_data
 from glue_solar.tests.helpers import select_point
 from glue_solar.tests.test_dkist import labels
 from glue_solar.tests.test_quicklook import bare_app_for, point_window, rows, settle
@@ -258,6 +260,9 @@ def test_the_quicklook_of_a_spice_cube(shape, tilt, titles, qtbot, monkeypatch):
     assert (state.aspect, state.x_min, state.x_max) == ("auto", -0.5, shape[3] - 0.5)
 
 
+SIT_AND_STARE = "iris_l2_20210905_001833_3620258102_raster_t000_r00000.fits"  # the raster of `sns`
+
+
 def irispy_cube(paths, longitudes=()):
     """
     irispy's cube of the Si IV 1403 window of the raster files ``paths``: scan, step, slit and wavelength. With
@@ -292,10 +297,30 @@ def test_irispy_s_cube_of_a_raster_with_lost_exposures_keeps_its_axes(lost, cut,
 
 def test_irispy_s_cube_of_a_sit_and_stare_raster_opens_a_map_of_its_exposures(irispy_test_files):
     # of one scan, as irispy reads any one file, and less than a slit pixel of drift: its map was one pixel wide
-    path = find_irispy_test_file(irispy_test_files, "iris_l2_20210905_001833_3620258102_raster_t000_r00000.fits")
-    data = loaded(irispy_cube([path])[:, :5])
+    data = loaded(irispy_cube([find_irispy_test_file(irispy_test_files, SIT_AND_STARE)])[:, :5])
     assert labels(data) == ["Time (Utc)", "Longitude", "Latitude", "Wavelength"]
     assert cube_axes(data) == (None, None, 3, 2, 1)
+
+
+def boxed(data, other):
+    """The pixels of ``other`` in a box of steps 2 to 5 and slit pixels 10 to 30 drawn on ``data``."""
+    step, slit = data.pixel_component_ids[-3:-1]
+    return other.get_mask(RoiSubsetState(step, slit, RectangularROI(1.5, 5.5, 9.5, 30.5)))
+
+
+@pytest.mark.parametrize("several", [True, False], ids=["several scans to the stack", "one scan to the slit-jaw images"])
+def test_a_region_on_irispy_s_cube_reaches_what_one_on_the_loader_s_does(several, stack_paths, sns, irispy_test_files):
+    # it selected nothing there, though the status bar said they were linked
+    if several:
+        paths, [other] = stack_paths, raster_data(stack_paths, ["Si IV 1403"], stack=True)
+        ours = other
+    else:
+        paths, (other, ours) = [find_irispy_test_file(irispy_test_files, SIT_AND_STARE)], sns
+    collection = DataCollection([other, ours])
+    collection["irispy's"] = irispy_cube(paths)
+    keep_hpc_linked(collection, others=collection)  # as the Link toolbar entry does
+    assert boxed(ours, other).any()
+    np.testing.assert_array_equal(boxed(collection[-1], other), boxed(ours, other))
 
 
 def test_a_map_of_longitudes_from_0_to_360_reaches_a_cube_on_a_gwcs():
