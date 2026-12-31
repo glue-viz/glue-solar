@@ -46,10 +46,11 @@ class NDCubeTranslator:
         if plain and not coords.wcs.tab and not coords.has_distortion:
             coords = coords.deepcopy()  # as `link_hpc` changes its class
         else:  # a gWCS, or a sliced cube's, which can have more world than pixel axes
-            order = glue_order(coords, values.shape[::-1])
+            names = [name or f"pixel {p}" for p, name in enumerate(coords.pixel_axis_names)]
+            order = glue_order(coords, values.shape[::-1], names)
             if values.ndim == 1:  # along the slit, say: glue takes one world axis on a lone pixel axis
                 order = order[-1:]
-            coords = DKISTWCS(coords, order, [f"pixel {p}" for p in range(values.ndim)])
+            coords = DKISTWCS(coords, order, names)
         data = Data(coords=coords)
         data.add_component(Component.autotyped(values, units=str(cube.unit or "")), "data")
         return data

@@ -13,22 +13,26 @@ from glue.core.exceptions import IncompatibleAttribute
 from glue.core.link_helpers import LinkSame
 from glue.core.parsers import parse_data
 from glue.core.state import GlueSerializer
+from irispy.io import read_raster
 from ndcube import NDCube
 
 import astropy.units as u
 import gwcs
 import gwcs.coordinate_frames as cf
+from astropy.io import fits
 from astropy.modeling.models import Linear1D, Mapping
 from astropy.wcs import WCS
 
 from sunpy.coordinates import Helioprojective, get_earth
 
 import glue_solar  # noqa: F401, registers the reader
-from glue_solar.describe import wavelengths
+from glue_solar.conftest import find_irispy_test_file
+from glue_solar.describe import cube_axes, wavelengths
 from glue_solar.quicklook import quicklook
 from glue_solar.sources.iris import _check_quicklook
 from glue_solar.sources.loaders.iris import keep_hpc_linked
 from glue_solar.tests.helpers import select_point
+from glue_solar.tests.test_dkist import labels
 from glue_solar.tests.test_quicklook import bare_app_for, point_window, rows, settle
 
 LON, LAT, WAVE = "custom:pos.helioprojective.lon", "custom:pos.helioprojective.lat", "em.wl"
@@ -252,6 +256,35 @@ def test_the_quicklook_of_a_spice_cube(shape, tilt, titles, qtbot, monkeypatch):
     assert [[viewer.state.title.removeprefix("SPICE ") for viewer in row] for row in viewers["rows"]] == titles
     state = viewers["map"].state
     assert (state.aspect, state.x_min, state.x_max) == ("auto", -0.5, shape[3] - 0.5)
+
+
+def irispy_cube(paths, longitudes=()):
+    """
+    irispy's cube of the Si IV 1403 window of the raster files ``paths``: scan, step, slit and wavelength. With
+    ``longitudes``, a row a scan, that is each exposure's pointing first, and there is none where it is 0.
+    """
+    for path, west in zip(paths, longitudes):
+        with fits.open(path, mode="update", do_not_scale_image_data=True) as hdulist:
+            header, exposures = hdulist[-2].header, hdulist[-2].data
+            exposures[:, header["XCENIX"]] = west
+            exposures[west == 0, header["YCENIX"]] = 0  # as Level 2 files have it
+    return read_raster(paths, spectral_windows=["Si IV 1403"])["Si IV 1403"]
+
+
+@pytest.mark.parametrize("cut", [np.s_[:], np.s_[:, 3:4]], ids=["drifting", "one step"])
+def test_irispy_s_cube_of_several_scans_opens_a_map_of_its_steps_and_slit(cut, stack_paths):
+    # a long series drifts further than one scan is wide, 19" over 120 scans of 11": its map was scans against the slit
+    data = loaded(irispy_cube(stack_paths, 500 + 2.0 * np.arange(8) + 20 * np.arange(3)[:, None])[cut])
+    assert labels(data) == ["Time (Utc)", "Longitude", "Latitude", "Wavelength"]
+    assert cube_axes(data) == (None, None, 3, 2, 1)
+
+
+def test_irispy_s_cube_of_a_sit_and_stare_raster_opens_a_map_of_its_exposures(irispy_test_files):
+    # of one scan, as irispy reads any one file, and less than a slit pixel of drift: its map was one pixel wide
+    path = find_irispy_test_file(irispy_test_files, "iris_l2_20210905_001833_3620258102_raster_t000_r00000.fits")
+    data = loaded(irispy_cube([path])[:, :5])
+    assert labels(data) == ["Time (Utc)", "Longitude", "Latitude", "Wavelength"]
+    assert cube_axes(data) == (None, None, 3, 2, 1)
 
 
 def test_a_map_of_longitudes_from_0_to_360_reaches_a_cube_on_a_gwcs():

@@ -94,14 +94,23 @@ def _wrapped(wcs, world):
     return world
 
 
-def glue_order(wcs, shape):
+def _is_repeat(name):
     """
-    The world axes of ``wcs``, a DKIST dataset's or other NDCube's of pixel axes of lengths ``shape``, as `DKISTWCS`
-    orders them: those of no pixel axis of their own, then that of each pixel axis, None where it has none. Longitude
-    and latitude go to the two pixel axes the pointing moves most along, those along which time does not change first,
-    so an imager's frames keep their time; a slit raster's step only if the pointing moves a pixel along the slit or
-    more, else it is sit-and-stare and its time goes there, as along a light curve, whose pointing can step back. Each
-    other world axis goes to the pixel axis it changes most along, of those left.
+    Whether a pixel axis named ``name`` is that of a raster's repeats: a DKIST dataset's repeats or measurements
+    (``DPNAMEn``), or the scans of irispy's cube, 'raster' alone, as DKIST names its steps 'raster scan step number'.
+    """
+    return name == "raster" or "measurement" in name or "repeat" in name
+
+
+def glue_order(wcs, shape, names=()):
+    """
+    The world axes of ``wcs``, a DKIST dataset's or other NDCube's of pixel axes of lengths ``shape`` and ``names``, as
+    `DKISTWCS` orders them: those of no pixel axis of their own, then that of each pixel axis, None where it has none.
+    Longitude and latitude go to the two pixel axes the pointing moves most along, those along which time does not
+    change first, so an imager's frames keep their time. A raster's repeats come last, as the pointing can drift further
+    over them than one is wide. A slit raster's step takes one only if the pointing moves a pixel along the slit or more,
+    else it is sit-and-stare and its time goes there, as along a light curve, whose pointing can step back; with repeats
+    the time goes to them. Each other world axis goes to the pixel axis it changes most along, of those left.
     """
     types, matrix = wcs.world_axis_physical_types, np.asarray(wcs.axis_correlation_matrix)
     pixel = np.repeat([[size // 2 for size in shape]], 2 * len(shape), axis=0)
@@ -111,6 +120,8 @@ def glue_order(wcs, shape):
     span = np.nan_to_num(abs(world[:, 1::2] - world[:, ::2])) * matrix
     order = {}  # pixel axis: world axis
     hpc = [types.index(kind) for kind in _HPC if kind in types]
+    repeats = [p for p, name in enumerate(names) if _is_repeat(name)]
+    span[np.ix_(hpc, repeats)] = 0
     if len(hpc) == 2 and span[hpc].any():  # not of one place, as a sliced NDCube's spectrum
         lon, lat = hpc
         pointing = np.hypot(span[lon], span[lat])
@@ -124,10 +135,11 @@ def glue_order(wcs, shape):
             order[a], order[b] = lon, lat
         elif len(shape) > 1 or not timed[first]:
             order[first] = lon if span[lon, first] >= span[lat, first] else lat
+    stays = len(order) < 2  # its repeats then take the time, and its steps are left to longitude or latitude
     for k in sorted(set(range(len(types))) - set(order.values()), key=lambda k: (k in hpc, matrix[k].sum(), k)):
         free = [p for p in np.flatnonzero(matrix[k]) if p not in order]
         if free:
-            order[max(free, key=lambda p: span[k, p])] = k
+            order[max(free, key=lambda p: (stays and (p in repeats) != (k in hpc), span[k, p]))] = k
     extra = [k for k in range(len(types)) if k not in order.values()]
     return [*extra, *(order.get(p) for p in range(len(shape)))]
 
@@ -851,7 +863,7 @@ def _data(dataset, label):
         str(headers[f"DPNAME{p + 1}"][0]) if f"DPNAME{p + 1}" in headers.colnames else f"pixel {p}"
         for p in range(wcs.pixel_n_dim)
     ]
-    data = DKISTData(label=label, coords=DKISTWCS(wcs, glue_order(wcs, dataset.data.shape[::-1]), names))
+    data = DKISTData(label=label, coords=DKISTWCS(wcs, glue_order(wcs, dataset.data.shape[::-1], names), names))
     data.add_component(DaskComponent(dataset.data, units=str(dataset.unit or "")), "data")
     inventory = dataset.meta["inventory"]
     data._observed = inventory["instrumentName"], inventory.get("observingProgramExecutionId")
