@@ -600,6 +600,10 @@ HE_I, C_II = 10830.25011, 1335.7079  # the rest wavelengths of their windows
         # the center of one chosen that is no main line, and Ni II by its separation from Si IV as with none chosen
         (1393.76, [1393.7, 1393.7], 0, [1393.8, None], [1393.8, 1393.8]),
         (1393.76, [1393.76, 1393.33], 0, [1393.8, None], [1393.8, 1393.33]),
+        # three lines at one center: the one chosen for the last is that of all; and one typed for a line is not that of
+        # a line tied to another, 0.01 Å from where its tie places it
+        (1393.76, [1393.7, 1393.7, 1393.7], 0, [None, None, 1393.8], [1393.8, 1393.8, 1393.8]),
+        (1393.76, [1393.2, 1393.76, 1393.66], 1, [1393.65, None, None], [1393.65, 1393.76, 1393.76]),
         # a rest wavelength set 0.02 Å off moves a main line chosen as the others, and no other wavelength
         (C_II + 0.02, [1334.55, 1335.73], None, [1334.5326, None], [1334.5526, C_II + 0.02]),
         (C_II + 0.02, [1334.55, 1335.73], None, [None, C_II + 0.02], [1334.5526, C_II + 0.02]),
@@ -613,9 +617,9 @@ def test_a_rest_wavelength_chosen_is_the_line_s_and_leaves_the_others_theirs(res
         fitter = GaussianConstantFitter(components=[_component(models.Gaussian1D()) for _ in centers])
         for (leaf, _), wave in zip(fitter.components, chosen, strict=True):
             leaf.meta["chosen_rest"] = wave
-        if tie is not None:
-            fitter.components[1][1]["mean"]["tie"] = (tie, x[1] - x[0])
-        model = fitter.model_cls(**dict(zip(["mean_0", "mean_1"] if len(x) > 1 else ["mean"], x)))
+        for line in range(len(x) if tie is None else tie + 1, len(x)):  # each line after it is tied to it
+            fitter.components[line][1]["mean"]["tie"] = (tie, x[line] - x[tie])
+        model = fitter.model_cls(**{f"mean_{line}" if len(x) > 1 else "mean": start for line, start in enumerate(x)})
         assert line_rests(model, rest, lines, *fit_maps._to_angstrom(unit, rest)) == rests
 
 

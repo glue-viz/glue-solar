@@ -262,9 +262,9 @@ velocity is from, in the report and then in every spectrum of the maps:
 "from" in the report says which one it is. To choose it yourself, press "Settings": beside each line, "Rest
 wavelength [Å]" is "Automatic", as above, until you pick one of the window's main lines from its list or type
 a wavelength. Press "OK", then "Fit" again; "Fit every spectrum" takes it from that fit. The other lines keep
-theirs, but one tied to it by the separation of two main lines is measured from the second. The choice is gray
-where the window has no rest wavelength, and so no velocities. Choose where the center alone cannot tell a line
-from its neighbor:
+theirs, but a line whose center is tied to it follows: at the same center it is measured from the same
+wavelength, and at the separation of two main lines from the second. The choice is gray where the window has no
+rest wavelength, and so no velocities. Choose where the center alone cannot tell a line from its neighbor:
 
 - C II 1334.53 Å more than 130 km / s to the red, as in a flare, is taken for 1335.71 Å;
 - Ni II 1393.33 and Fe II 1392.817 Å are taken for shifted components of Si IV 1393.76 Å;

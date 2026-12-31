@@ -121,7 +121,8 @@ def line_rests(model, rest, lines, scale=1, shift=0):
     many Angstrom, as 'IRIS: Mg II features…' does h.
 
     One chosen in Settings (`_Settings`), a component's ``meta['chosen_rest']``, takes the place of the rule's: a main
-    line's, moved as the others, or any other as typed. It changes that of no other component but one tied to it.
+    line's, moved as the others, or any other as typed. Of the other components it changes those tied with it alone: to
+    the main line as far from it as their centers are apart, or to itself at the same center.
     """
 
     def speed(wave, other):
@@ -147,31 +148,34 @@ def line_rests(model, rest, lines, scale=1, shift=0):
         lines = [(name, moved[wave]) for name, wave in lines]
         chosen = [moved.get(wave, wave) for wave in chosen]
 
-    def at(wave):
-        """The main line at ``wave``, or the one chosen there, to half a blend's width, else None."""
-        line = min((*chosen, *(wave for _, wave in lines)), key=lambda line: abs(line - wave))
+    def at(wave, *picked):
+        """The main line at ``wave``, or the one ``picked`` there, to half a blend's width, else None."""
+        line = min((*picked, *(wave for _, wave in lines)), key=lambda line: abs(line - wave))
         return line if abs(line - wave) < 0.02 else None
 
     apart = [line for line in lines if line[0].split()[:2] == ion or speed(line[1], rest) > 1.25 * reach]
-    rests = []
+    rests, roots = [], []  # and the line each is tied to, else itself
     names = [_name(_of_role(leaf, "center"), index, leaves) if roles(leaf) else None for index, leaf in enumerate(leaves)]
     centers = [name and scale * getattr(model, name).value + shift for name in names]
     first = min(filter(None, centers), key=lambda center: abs(center - rest), default=None)
-    for name, center, picked in zip(names, centers, chosen, strict=True):
-        line = None
+    for index, (name, center) in enumerate(zip(names, centers, strict=True)):
+        line, other = None, index
         if name:
             near = [line for line in apart if may_be(center, line)]
             line = _nearest(center, near)[1] if near else rest
             if args := getattr(model.tied[name], "args", None):  # `_tie`'s, to a line above
                 other = int(args[0].rpartition("_")[2])
                 apart_by = center - centers[other]
-                if target := at(picked - apart_by):
-                    rests[other] = target
-                elif tied := at(chosen[other] + apart_by) or at(rests[other] + apart_by):
+                if tied := at(rests[other] + apart_by):
                     line = tied
                 elif target := at(line - apart_by):  # tied the other way round, as Si IV to Ni II 1393.33 Å
                     rests[other] = target
         rests.append(line)
+        roots.append(other)
+    for index, picked in enumerate(chosen):  # once the rule is through, as with none chosen, whatever the lines' order
+        for other, root in enumerate(roots):
+            if picked and root == roots[index] and not chosen[other]:  # tied with it
+                rests[other] = at(picked + centers[other] - centers[index], picked) or rests[other]
     return [picked or line for picked, line in zip(chosen, rests, strict=True)]
 
 
