@@ -261,9 +261,14 @@ a line there is shifted past halfway to the next one, its report can name anothe
 
 Ni II 1393.33 and Fe II 1392.817 Å, within 250 km / s of Si IV 1393.76 Å, could be shifted components of
 it, so in ``Si IV 1394`` they are measured from it. To have one from its own, tie its center to the Si IV
-line's by the separation of the two, -0.43 Å for Ni II, as the C II example above ties its blend. The same
-goes for the weak He I 10829.09 Å, 32 km / s from He I 10830.25 Å (in air), with -1.159 Å. He I shifted
-more than 40 km / s to the blue, as in an eruption, is taken for Si I 10827.09 Å: "from" in the report says so.
+line's by the separation of the two, -0.43 Å for Ni II, as the C II example above ties its blend.
+
+The weak He I 10829.09 Å (in air) is only 32 km / s from He I 10830.25 Å. Of the lines you fit, the one
+nearest 10830.25 Å is measured from it, and another nearer 10829.09 Å from that one. So a second component
+of 10830.25 Å shifted more than 16 km / s to the blue is taken for the weak line, and the weak line shifted
+as much to the red for 10830.25 Å, unless you tie its center to the other's by -1.159 Å. He I shifted more
+than 40 km / s to the blue, as in an eruption, is taken for the weak line or, from 60, for Si I 10827.09 Å.
+"from" in the report says which line it is.
 
 Fe XXI 1354.08 Å in ``O I 1356`` is measured from its own rest wavelength only within 50 km / s to the
 blue and 23 to the red, where C I 1354.2889 Å is nearer. For its flows in a flare, set the window's rest

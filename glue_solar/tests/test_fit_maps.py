@@ -557,9 +557,15 @@ def test_each_line_s_velocity_is_from_its_own_rest_wavelength(rest, centers, res
 
 def test_a_shifted_he_i_line_is_not_its_triplet_s_weak_one():
     lines = [(name, air) for name, air, _ in GROUND_LINES]
-    for speed in (-35, -20, 20):  # 10829.09 Å is 32 km / s off: 20 to the blue read 12 to the red of it
-        center = 10830.25011 * (1 + speed / constants.c.to_value("km / s"))
-        assert line_rests(models.Gaussian1D(1, center, 1), 10830.25011, lines) == [10830.25011]
+    weak, main = 10829.09115, 10830.25011
+    for speed in (-35, -20, 0, 20):  # 10829.09 Å is 32 km / s off: the main line, 20 to the blue, read 12 to the red
+        one, two = (
+            models.Gaussian1D(1, wave * (1 + speed / constants.c.to_value("km / s")), 1) for wave in (weak, main)
+        )
+        assert line_rests(two, main, lines) == [main]
+        if speed in (-20, 0):  # else the weak line is nearer another, unless tied
+            assert line_rests(one + two, main, lines) == [weak, main]
+            assert line_rests(two + models.Const1D(1) + one, main, lines) == [main, None, weak]
     # Fe I's two are 47 km / s apart, over the 40 a neutral atom's component is shifted
     assert line_rests(models.Gaussian1D(1, 6301.5, 1), 6302.4932, lines) == [6301.5008]
 

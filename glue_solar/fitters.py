@@ -115,8 +115,8 @@ def line_rests(model, rest, lines, scale=1, shift=0):
     (`~glue_solar.lines.lines_of`): one of the ion of ``rest``, the window's, within 200 km / s, such as Mg II h beside
     k, or another's within 50, where the center is farther from ``rest`` than a second component of its line may be
     shifted, 200 km / s, or 40 for a neutral atom's, of the low atmosphere, such as O I beside C I. Else it is ``rest``.
-    A main line about as near ``rest`` as that, such as Ni II 1393.33 Å beside Si IV or He I 10829.09 Å beside 10830.25,
-    cannot be told from such a component: a center is of one, as of any main line, where it is tied to another line's by their separation. A
+    Another ion's main line about as near ``rest`` as that, such as Ni II 1393.33 Å beside Si IV, cannot be told from
+    such a component: a center is of one, as of any main line, where it is tied to another line's by their separation. A
     ``rest`` set within 50 km / s of a main line is that line's on the file's wavelengths, and moves the others by as
     many Angstrom, as 'IRIS: Mg II features…' does h.
     """
@@ -127,10 +127,12 @@ def line_rests(model, rest, lines, scale=1, shift=0):
     def may_be(center, line):
         name, wave = line
         if name.split()[:2] == ion:
-            # the nearer of the ion's lines: else C II 1334.53 Å shifted 64 km / s to the red, as in a flare, is
-            # 1335.71 Å's, and Fe I 6302.49 Å 7 km / s to the blue is 6301.50 Å's; but not one as near ``rest`` as its
-            # own shifted components, of a blend or He I 10829.09 Å, 32 km / s from 10830.25 Å
-            return abs(center - wave) < abs(center - rest) and speed(wave, rest) > reach and speed(center, wave) <= 200
+            if center == first and max(speed(wave, rest), speed(center, rest)) <= reach:
+                # He I 10830.25 Å 20 km / s to the blue, not 10829.09 Å 12 to the red, which has a line of its own beside
+                return False
+            # the nearer of the ion's lines, but in a blend: else C II 1334.53 Å shifted 64 km / s to the red, as in a
+            # flare, is 1335.71 Å's, and Fe I 6302.49 Å 7 km / s to the blue is 6301.50 Å's
+            return abs(center - wave) < abs(center - rest) and abs(wave - rest) > 0.1 and speed(center, wave) <= 200
         return speed(center, rest) > reach and speed(center, wave) <= 50
 
     (name, own), ion, reach = _nearest(rest, lines), None, 200
@@ -145,22 +147,22 @@ def line_rests(model, rest, lines, scale=1, shift=0):
         return line if abs(line - wave) < 0.02 else None
 
     apart = [line for line in lines if line[0].split()[:2] == ion or speed(line[1], rest) > 1.25 * reach]
-    leaves, centers, rests = _leaves(model), [], []
-    for index, leaf in enumerate(leaves):
-        center = line = None
-        if roles(leaf):
-            parameter = getattr(model, _name(_of_role(leaf, "center"), index, leaves))
-            center = scale * parameter.value + shift
+    leaves, rests = _leaves(model), []
+    names = [_name(_of_role(leaf, "center"), index, leaves) if roles(leaf) else None for index, leaf in enumerate(leaves)]
+    centers = [name and scale * getattr(model, name).value + shift for name in names]
+    first = min(filter(None, centers), key=lambda center: abs(center - rest), default=None)
+    for name, center in zip(names, centers, strict=True):
+        line = None
+        if name:
             near = [line for line in apart if may_be(center, line)]
             line = _nearest(center, near)[1] if near else rest
-            if args := getattr(parameter.tied, "args", None):  # `_tie`'s, to a line above
+            if args := getattr(model.tied[name], "args", None):  # `_tie`'s, to a line above
                 other = int(args[0].rpartition("_")[2])
                 apart_by = center - centers[other]
                 if tied := at(rests[other] + apart_by):
                     line = tied
-                elif first := at(line - apart_by):  # tied the other way round, as Si IV to Ni II 1393.33 Å
-                    rests[other] = first
-        centers.append(center)
+                elif target := at(line - apart_by):  # tied the other way round, as Si IV to Ni II 1393.33 Å
+                    rests[other] = target
         rests.append(line)
     return rests
 
