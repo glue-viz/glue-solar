@@ -1029,6 +1029,13 @@ def test_quicklook_of_a_full_raster(bare_app, monkeypatch, irispy_data):
         assert not [(a, b) for i, a in enumerate(boxes) for b in boxes[i + 1:] if a.overlaps(b)], role
 
 
+def test_the_readout_names_the_scan(bare_app, scans):
+    # '1333.507 Å 1.0 · -494.0 km / s' left a reader to guess what the 1.0 is
+    panel = quicklook(bare_app, [scans[1]])["wavelength"]
+    panel.figure.canvas.draw()
+    assert " Å scan 1.0 · " in panel.toolbar.tools["solar:cursor_readout"].describe(3, 1)
+
+
 def test_raster_panels_show_wavelengths_in_angstrom(bare_app, scans):
     scan, _ = scans
     viewers = quicklook(bare_app, [scan])

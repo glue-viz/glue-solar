@@ -807,7 +807,7 @@ def test_readout_gives_every_wavelength_in_angstrom_and_the_time_once(app, tmp_p
     cube, _ = spectral_cube(tmp_path / "cube.fits", (3, 1, 5, 6, 7))  # which astropy gives in meters, without UTC times
     write_sst_cube(tmp_path / "sst.fits")  # in nm
     sst = sst_data(tmp_path / "sst.fits")
-    shown = {cube: ["6562.600 Å 10 (world)"], sst: ["6562.700 Å (world)", "2021-09-05T00:21:00.250 UTC"]}
+    shown = {cube: ["6562.600 Å time 10 s (world)"], sst: ["6562.700 Å (world)", "2021-09-05T00:21:00.250 UTC"]}
     for data, texts in shown.items():
         app.data_collection.append(data)
         viewer = app.new_data_viewer(ImageViewer, data=data)

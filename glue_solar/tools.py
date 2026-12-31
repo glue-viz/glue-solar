@@ -204,7 +204,11 @@ def _world_position(axes, x, y, keep, data, place_ticks):
             texts.append(_world_text(value))
         else:
             place_ticks()
-            texts.append(coord.format_coord(world[coord.coord_index], format="ascii"))
+            text = coord.format_coord(world[coord.coord_index], format="ascii")
+            if coord.coord_type == "scalar" and data.coords is not None:  # glue names both axes 'x' without coordinates
+                # by its name, or its type's, as '2798.548 Å 47' does not say 47 is the scan
+                text = f"{coord.default_label.split('.')[-1].lower()} {text} {coord.get_format_unit()}".strip()
+            texts.append(text)
     return " ".join(texts) + " (world)" + velocity
 
 
