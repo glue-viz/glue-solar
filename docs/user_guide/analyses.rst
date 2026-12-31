@@ -217,10 +217,10 @@ multiplying. For C II 1334.53 Å and its 1335.66 and 1335.71 Å blend:
 2. Tie ``mean_2`` to ``mean_1`` by 1.1300, and ``mean_3`` to ``mean_1`` by 1.1753.
 3. Give each amplitude the lower bound 0, press "OK", drag over 1334.1 to 1336.2 Å and press "Fit".
 
-The report under the button gives each parameter, then each line's center, its velocity and the rest
-wavelength that is from, its ``fwhm_velocity_i`` and its ``integrated_intensity_i``, as the maps of "Fit
-every spectrum" do. Each has its standard deviation, from the fit's covariance, unless a fixed or tied
-parameter enters it. The report starts with "Not converged", and why, where the fitter gave up: try
+The report under the button gives each parameter, then each line's ``center_i``, its ``velocity_i`` and
+the rest wavelength that is from, its ``fwhm_velocity_i`` and its ``integrated_intensity_i``, as the maps
+of "Fit every spectrum" do. Each has its standard deviation, from the fit's covariance, unless a fixed or
+tied parameter enters it. The report starts with "Not converged", and why, where the fitter gave up: try
 another range, or give starts. The fit is drawn over the spectrum in a darker shade of its color, with
 each line on the background dashed; "Clear" removes them. Once the spectrum changes, as where the point
 moves, the curves go and the report, which stays, says so, or the fit of "Fit every spectrum" there

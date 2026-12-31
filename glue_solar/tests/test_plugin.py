@@ -3257,7 +3257,7 @@ def test_profiles_save_as_drawn_to_ecsv(app, monkeypatch, tmp_path, irispy_test_
 
 def reported(tools):
     """The lines of the report on ``tools``, a Fit tab, without the error of each value."""
-    return re.sub(r" ± [^ ,\n]+", "", tools.text_log.toPlainText()).splitlines()
+    return re.sub(r" ± [^ \n]+", "", tools.text_log.toPlainText()).splitlines()
 
 
 def iris_fitter(*leaves):
@@ -3294,14 +3294,16 @@ def test_profile_fit_tab_fits_a_gaussian_on_a_constant(app, qtbot, monkeypatch, 
         qtbot.waitUntil(lambda: "km / s" in tools.text_log.toPlainText())
         return reported(tools)
 
-    # the fill left out, its center and its velocity from the rest wavelength, O I 1355.59767, or one set
-    assert fit()[-3:] == [
-        "center_1 = 1355.620000, +4.94 km / s from 1355.59767 Å",
+    # the fill left out, its center and its velocity from the rest wavelength, O I 1355.59767, or one set, on a line of
+    # its own: the center's ended with it, and a laptop's narrow report cut the rest wavelength
+    assert fit()[-4:] == [
+        "center_1 = 1355.620000",
+        "velocity_1 = +4.94 km / s from 1355.59767 Å",
         f"fwhm_velocity_1 = {0.04 * np.sqrt(8 * np.log(2)) / 1355.59767 * 299792.458:.2f} km / s",
         f"integrated_intensity_1 = {40 * 0.04 * np.sqrt(2 * np.pi):.5g} Å",  # its values have no unit
     ]
     data.meta["rest_wavelength"] = 1355.65
-    assert fit()[-3] == "center_1 = 1355.620000, -6.63 km / s from 1355.65 Å"
+    assert fit()[-3] == "velocity_1 = -6.63 km / s from 1355.65 Å"
     del data.meta["rest_wavelength"]
     viewer.state.layers[0].visible = False  # no layer to fit: nothing reported, not a traceback
     tools.ui.text_log.clear()
@@ -3329,7 +3331,7 @@ def test_profile_fit_tab_fits_a_gaussian_on_a_constant(app, qtbot, monkeypatch, 
     fit_settings(monkeypatch, tools, compose)
     lines = fit()
     assert [line.split(" ")[0] for line in lines[3:8]] == ["amplitude_1", "fwhm_1", "intercept_0", "slope_0", "x_0_1"]
-    assert float(lines[-3].split()[2].strip(",")) == pytest.approx(1355.62, abs=1e-3)  # a Lorentzian's
+    assert float(lines[-4].split()[2]) == pytest.approx(1355.62, abs=1e-3)  # a Lorentzian's
     x = 1355 + 0.025 * np.arange(49)
     y = 3 + 0.5 * (x - 1355) + 40 / (1 + ((x - 1355.62) / 0.03) ** 2)
     fitter = iris_fitter(models.Linear1D(), models.Lorentz1D())
@@ -3368,8 +3370,9 @@ def test_each_function_fits_its_line_without_settings(function, line, fwhm, inte
     assert np.ptp(fine[profile >= 0.5]) == pytest.approx(fwhm, rel=2e-3)
     assert np.trapezoid(line(1402.8 + fine), fine) == pytest.approx(integral, rel=2e-3)
     model.meta.update(rest_wavelength=1402.77, lines=main_lines(), x_unit="Angstrom", y_unit="DN")
-    *_, center, width, area = function().summarize(fitted, x, x).splitlines()
-    assert re.match(r"center_1 = 1402\.80000. ± [^ ]+, \+6\.41 ± [^ ]+ km / s", center)  # 0.03 Å
+    *_, center, velocity, width, area = function().summarize(fitted, x, x).splitlines()
+    assert re.fullmatch(r"center_1 = 1402\.80000. ± [^ ]+", center)
+    assert re.fullmatch(r"velocity_1 = \+6\.41 ± [^ ]+ km / s from 1402\.77 Å", velocity)  # 0.03 Å
     assert float(width.split(" ")[2]) == pytest.approx(fwhm / 1402.77 * 299792.458, abs=0.01)
     assert float(area.split(" ")[2]) == pytest.approx(integral, rel=1e-4)
     # their slopes, which their errors come from: each measure's change with each parameter's
@@ -3647,9 +3650,9 @@ def test_profile_viewers_keep_their_own_fitter_settings(app, qtbot, monkeypatch)
 
     first.fit_function = GaussianConstantFitter
     fit_settings(monkeypatch, first, bound)
-    assert float(fit(first)[-3].split()[2].strip(",")) == pytest.approx(1355.63, abs=1e-5)
+    assert float(fit(first)[-4].split()[2]) == pytest.approx(1355.63, abs=1e-5)
     second.fit_function = GaussianConstantFitter
-    assert fit(second)[-3].startswith("center_1 = 1355.620000,")  # the other viewer's bound left out
+    assert fit(second)[-4] == "center_1 = 1355.620000"  # the other viewer's bound left out
     second.fit_function = PolynomialFitter
     fit_settings(monkeypatch, second, lambda dialog: dialog.widgets["degree"].setValue(1))
     assert len(fit(second)[2:]) == 2  # a line's coefficients, not those of glue's default degree, 3
@@ -3777,7 +3780,7 @@ def test_the_mg_ii_preset_fits_both_emission_peaks(qtbot, monkeypatch):
     tools.wait_for_fit()
     qtbot.waitUntil(lambda: "center_2" in tools.text_log.toPlainText())
     lines = [line.split(" = ") for line in reported(tools) if " = " in line]
-    report = {name.strip(): value.split(",")[0] for name, value in lines}
+    report = {name.strip(): value for name, value in lines}
     assert [float(report[name]) for name in ("center_1", "center_2")] == pytest.approx([2796.275, 2796.575], abs=0.05)
 
 
@@ -3830,8 +3833,8 @@ def test_the_iris_fitter_fits_the_lines_added_in_settings(qtbot, monkeypatch):
     data.meta["rest_wavelength"] = 1335.7079
     two, same, opened, tools = _fit_two_lines(qtbot, monkeypatch, data, (1334, 1336.3))
     # each at its peak, the bluer first, its velocity from its own rest wavelength
-    assert two["center_1"] == "1334.550000, +3.91 km / s from 1334.5326 Å"
-    assert two["center_2"] == "1335.700000, -1.77 km / s from 1335.7079 Å"
+    assert (two["center_1"], two["velocity_1"]) == ("1334.550000", "+3.91 km / s from 1334.5326 Å")
+    assert (two["center_2"], two["velocity_2"]) == ("1335.700000", "-1.77 km / s from 1335.7079 Å")
     assert [float(two[width]) for width in ("stddev_1", "stddev_2")] == pytest.approx([0.05, 0.06])
     assert same["stddev_1"] == same["stddev_2"]
     assert 0.05 < float(same["stddev_1"]) < 0.06
@@ -4010,11 +4013,11 @@ def test_the_iris_fitter_fits_the_c_ii_pair_as_two_lines(qtbot, monkeypatch, iri
     """The mean C II 1336 of 3620107423's first scan, its 1334.53 and 1335.71 Å lines, then of one width."""
     [c_ii] = raster_data(irispy_data("iris_l2_20250613_123658_3620107423_raster.tar.gz")[:1], ["C II 1336"])
     two, same, *_ = _fit_two_lines(qtbot, monkeypatch, c_ii, (1334.1, 1336.2))
-    centers = [float(report[f"center_{line}"].split(",")[0]) for report in (two, same) for line in (1, 2)]
+    centers = [float(report[f"center_{line}"]) for report in (two, same) for line in (1, 2)]
     # within 0.1 km / s: the fitter's step differs between astropy versions
     assert centers == pytest.approx([1334.5958, 1335.7652, 1334.5966, 1335.7651], abs=5e-4)
     # each from its own rest wavelength
-    assert [two[f"center_{line}"].split(", ")[1] for line in (1, 2)] == [
+    assert [two[f"velocity_{line}"] for line in (1, 2)] == [
         "+14.21 km / s from 1334.5326 Å",
         "+12.85 km / s from 1335.7079 Å",
     ]
