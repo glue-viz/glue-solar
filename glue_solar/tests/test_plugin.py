@@ -1,6 +1,7 @@
 import gc
 import inspect
 import itertools
+import json
 import os
 import re
 import runpy
@@ -1713,6 +1714,7 @@ def test_path_diagram_of_a_stack_on_a_slit_jaw_image(app, tmp_path, irispy_test_
         # scans and wavelength against the path, its steps and slit rows placed with the pointing of the scan nearest
         # the frame's time, by its middle step
         assert on_stack.shape == (stack.shape[0], stack.shape[3], len(path.x))
+        assert (path.slices, on_stack.slices) == ([frame, 0, 0], [scan, 0, 0, 0])
         on = np.isfinite(on_stack.x)
         assert on.sum() >= 5
         offsets = []
@@ -1941,7 +1943,7 @@ def test_a_path_diagram_reopens_from_ecsv_and_from_a_session(app, qtbot, monkeyp
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (file, ""))
     _modes_entry(diagram, entries[0]).trigger()
     table = QTable.read(file)
-    assert dict(table.meta) == {"data": "cube", "axes": [2, 1]}
+    assert dict(table.meta) == {"data": "cube", "axes": [2, 1], "slices": [0, 0, 0]}
     np.testing.assert_array_equal(np.stack([table["x"], table["y"]]), np.stack([path.x, path.y]))
     lon, lat, _ = wcs.pixel_to_world_values(path.x, path.y, 0)
     np.testing.assert_allclose(table["lon"].to_value(u.arcsec), lon * 3600, rtol=0, atol=1e-6)
@@ -2105,6 +2107,63 @@ def test_a_path_is_drawn_on_every_viewer_of_its_image_and_placed_on_other_data(a
     assert [_paths_drawn(restored) for restored in shown] == [[], [], []]
 
 
+def test_a_path_keeps_the_pointing_of_the_frame_it_was_drawn_on(app, qtbot, monkeypatch, tmp_path):
+    # a slit-jaw-like cube whose pointing drifts 1" a frame, and one whose pointing does not move
+    hpln, hplt, frame = ("HPLN-TAN", "arcsec"), ("HPLT-TAN", "arcsec"), ("", "", 1, 1, 0)
+    drift = [[1, 0, 5], [0, 1, 0], [0, 0, 1]]  # 5 pixels of x a frame
+    jaw = _sky_cube("jaw", (4, 25, 30), [(*hpln, 0.2, 15, 400), (*hplt, 0.2, 12, -300), frame], drift)
+    still = _sky_cube("still", (3, 30, 40), [(*hpln, 0.25, 20, 400), (*hplt, 0.25, 15, -300), frame])
+    app.data_collection.extend([jaw, still])
+    viewer = app.new_data_viewer(ImageViewer, data=jaw)
+    viewer.state.slices = (2, 0, 0)
+    [path] = _draw_path(viewer, [3, 20], [5, 18])
+    viewer.state.slices = (1, 0, 0)  # as the diagram's crosshair moves it
+    lon, lat, _ = jaw.coords.pixel_to_world_values(path.x, path.y, 2)
+    file = str(tmp_path / "path.ecsv")
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (file, ""))
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (file, ""))
+
+    def tick(dialog):
+        [box] = dialog.findChildren(QCheckBox)
+        box.setChecked(True)
+        return QDialog.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", tick)
+
+    def places(app):
+        """The longitude the path is saved with, and its pixels on the other cube, from its diagram's viewer."""
+        [diagram] = [v for v in app.viewers[0] if v.state.reference_data.label == path.label]
+        _modes_entry(diagram, "Save path as ECSV…").trigger()
+        _modes_entry(diagram, "Path on other data…").trigger()
+        return QTable.read(file)["lon"].to_value(u.deg), app.data_collection[-1].y
+
+    x, _, _ = still.coords.world_to_pixel_values(lon, lat, 0)
+    saved, placed = places(app)
+    np.testing.assert_allclose(saved, lon, rtol=0, atol=1e-9)
+    np.testing.assert_allclose(placed, x, rtol=0, atol=1e-6)
+    # opened again, it is at the frame it was drawn on, but from an older table at the one shown
+    for keep, shown in ((True, 2), (False, 1)):
+        table = QTable.read(file)
+        if not keep:
+            del table.meta["slices"]
+        table.write(file, overwrite=True)
+        viewer.state.slices = (1, 0, 0)
+        _modes_entry(viewer, "Open path from ECSV…").trigger()
+        assert viewer.state.slices == (shown, 0, 0)
+        assert viewer.toolbar.tools["solar:path"]._traces[-1][0].slices == [shown, 0, 0]
+    # and so in a session, but at the first frame, as before, in an older one
+    session = tmp_path / "path.glu"
+    app.save_session(str(session))
+    older = tmp_path / "older.glu"
+    records = json.loads(session.read_text())
+    assert [record.pop("slices") for record in records.values() if "original_data" in record][0] == [2, 0, 0]
+    older.write_text(json.dumps(records))
+    for name, shift in ((session, 0), (older, 8)):
+        restored = GlueApplication.restore_session(str(name))
+        qtbot.addWidget(restored)
+        np.testing.assert_allclose(places(restored)[1], x - shift, rtol=0, atol=1e-6)
+
+
 def test_a_path_goes_on_other_data_of_its_own_frame_alone(app, monkeypatch):
     # the longitude and latitude of a synoptic map, angles at the Sun's center, taken as helioprojective, put its path at
     # a meaningless place on helioprojective data, as did those of data seen from another place, without a word
@@ -2203,7 +2262,7 @@ def test_path_diagram_of_a_full_size_slit_jaw_image(app, monkeypatch, tmp_path, 
     flux = data.main_components[0]
     np.testing.assert_array_equal(path[flux], _along(data, flux, path))
     viewer.toolbar.tools["solar:path"]._slice_viewer.figure.canvas.draw()
-    # its path saved as ECSV, on the sky of the first frame, and opened again
+    # its path saved as ECSV, on the sky of the frame shown, and opened again
     file = str(tmp_path / "path.ecsv")
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (file, ""))
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (file, ""))

@@ -94,11 +94,13 @@ class PathData(PathSlicedData):
     glue-core's ``PathSlicedData`` of `PathTool`'s samples as given, each at its nearest pixel where glue-core
     truncates: NaN and NaT off the data, where glue-core gives 0 and casts times to float, its own world
     coordinates (`_DiagramCoordinates` where the pointing moves, none where glue-core's fail otherwise) and a session
-    record (#151, #191, #218).
+    record (#151, #191, #218). ``slices`` is its parent's index along each axis where the path was drawn, whose pointing
+    gives the path's place on the sky: that of a slit-jaw image moves between its frames.
     """
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.slices = [0] * self.original_data.ndim
         if self._coords is not None and self._coords.world_n_dim != self._coords.pixel_n_dim:
             coords = _DiagramCoordinates(self._coords)
             self._coords = coords if coords.world_n_dim == coords.pixel_n_dim else None
@@ -114,6 +116,7 @@ class PathData(PathSlicedData):
             "x": context.do(self.x),
             "y": context.do(self.y),
             "label": self.label,
+            "slices": self.slices,
             "pixel_component_ids": [context.id(cid) for cid in self.pixel_component_ids],
             "world_component_ids": [context.id(cid) for cid in self.world_component_ids],
             "subsets": [context.id(subset) for subset in self.subsets],
@@ -124,6 +127,7 @@ class PathData(PathSlicedData):
         data = context.object(rec["original_data"])
         (cid_x, cid_y), x, y = map(context.object, rec["cids"]), context.object(rec["x"]), context.object(rec["y"])
         path = cls(data, cid_x, x, cid_y, y, label=rec["label"])
+        path.slices = rec.get("slices", path.slices)  # none in an older session
         # its own components as saved, which its links, subsets and viewers name and may have restored first, as
         # glue's Data loader sets them
         pixel = [context.object(name) for name in rec["pixel_component_ids"]]
@@ -145,6 +149,10 @@ class PathData(PathSlicedData):
         invalidate_cache(self)
         if getattr(self.original_data, "hub", None) is not None:
             self.original_data.hub.broadcast(NumericalDataChangedMessage(self))
+
+    def drawn(self):
+        """The view of the diagram's cells along the path at ``slices``."""
+        return (*self._without_sliced(self.slices), slice(None))
 
     def _cells(self, view):
         """
@@ -203,23 +211,27 @@ def _load_path_link(rec, context):
 def _placed(viewer, data, x, y):
     """
     The two pixel components of ``data`` the path ``x, y`` on the viewer's axes runs along, each with the path's
-    positions (NaN off ``data``), through glue's links at the viewer's slices, or None; a stack's scan is not along it.
+    positions (NaN off ``data``), and the index along each other axis at its first sample there (`PathData`'s
+    ``slices``), through glue's links at the viewer's slices, or None; a stack's scan is not along it.
     """
     state = viewer.state
     if data is state.reference_data:
-        return [(state.x_att, x), (state.y_att, y)]
+        return [(state.x_att, x), (state.y_att, y)], [int(getattr(s, "center", s)) for s in state.slices]
     pixel = [np.full(x.shape, float(getattr(s, "center", s))) for s in state.slices]
     pixel[state.x_att.axis], pixel[state.y_att.axis] = x, y
-    placed = []
+    placed, slices = [], [0] * data.ndim
     first = 1 if any(cid.label == "Scan" for cid in data.world_component_ids) else 0
-    for cid in data.pixel_component_ids[first:]:
+    for cid in data.pixel_component_ids:
         try:
             values, axes = translate_pixel(state.reference_data, pixel, cid)
         except Exception:  # noqa: BLE001 - IncompatibleAttribute, or glue's bare Exception for other components
             continue
-        if {state.x_att.axis, state.y_att.axis} & set(axes):
-            placed.append((cid, np.broadcast_to(values, x.shape).astype(float)))
-    return placed if len(placed) == 2 else None
+        values = np.broadcast_to(values, x.shape).astype(float)
+        if cid.axis >= first and {state.x_att.axis, state.y_att.axis} & set(axes):
+            placed.append((cid, values))
+        elif (found := values[np.isfinite(values)]).size:
+            slices[cid.axis] = int(np.clip(found[0] + 0.5, 0, data.shape[cid.axis] - 1))
+    return (placed, slices) if len(placed) == 2 else None
 
 
 def _diagrams(collection, placed, made=()):
@@ -228,9 +240,10 @@ def _diagrams(collection, placed, made=()):
     sample by sample to the others, numbered past its parent's diagrams in ``collection`` and ``made``.
     """
     trace = []
-    for data, ((cid_x, x), (cid_y, y)) in placed:
+    for data, (((cid_x, x), (cid_y, y)), slices) in placed:
         count = sum(path.original_data is data for path in {*made, *(d for d in collection if isinstance(d, PathData))})
         path = PathData(data, cid_x, x, cid_y, y, label=f"{data.label} [slice {count + 1}]")
+        path.slices = slices
         path.style.preferred_cmap = data.style.preferred_cmap
         collection.append(path)
         link_path_sliced_to_parent(collection, path)
@@ -403,13 +416,13 @@ def _path_sky(path, row):
 
 def _path_table(path):
     """
-    The samples of ``path`` as a table: ``x`` and ``y``, and on the parent's coordinates at the first index of its other
-    axes ``lon``, ``lat``, ``distance`` and ``distance_km``; its meta keep what `PathTool` remakes the diagram from.
+    The samples of ``path`` as a table: ``x`` and ``y``, and on the parent's coordinates where it was drawn (`PathData`'s
+    ``slices``) ``lon``, ``lat``, ``distance`` and ``distance_km``; its meta keep what `PathTool` remakes the diagram from.
     """
     data = path.original_data
-    meta = {"data": data.label, "axes": list(path.sliced_dims)}
+    meta = {"data": data.label, "axes": list(path.sliced_dims), "slices": path.slices}
     table = Table({"x": path.x, "y": path.y}, meta=meta)
-    sky = None if data.coords is None else _path_sky(path, (0,) * (path.ndim - 1) + (slice(None),))
+    sky = None if data.coords is None else _path_sky(path, path.drawn())
     if sky is not None:
         table["lon"] = sky.spherical.lon.wrap_at(180 * u.deg).to(u.arcsec)
         table["lat"] = sky.spherical.lat.to(u.arcsec)
@@ -431,8 +444,8 @@ def save_path(viewer):
 @messagebox_on_error("Could not open the path")
 def open_path(tool):
     """
-    Open a path `save_path` saved on the viewer of `PathTool` ``tool``, which shows the dataset it was drawn on, and
-    make its diagrams as Enter does.
+    Open a path `save_path` saved on the viewer of `PathTool` ``tool``, which shows the dataset it was drawn on, at the
+    frame or scan it was drawn on, where the pointing moves between them, and make its diagrams as Enter does.
     """
     start = os.path.expanduser(rcParams["savefig.directory"])
     name, _ = QtWidgets.QFileDialog.getOpenFileName(tool.viewer, "Open path from ECSV", start, "ECSV table (*.ecsv)")
@@ -442,6 +455,13 @@ def open_path(tool):
     along = dict(zip(table.meta["axes"], (table["x"], table["y"]), strict=True))
     if {state.x_att.axis, state.y_att.axis} != set(along):
         raise ValueError(f"The path is on pixel axes {table.meta['axes']} of {table.meta['data']}: show those.")
+    data, slices = state.reference_data, table.meta.get("slices", ())  # none in an older table
+    if len(slices) == data.ndim:
+        moving = _axes_of(data, *_HPC) - set(along)
+        state.slices = tuple(
+            min(slices[axis], n - 1) if axis in moving else shown
+            for axis, (shown, n) in enumerate(zip(state.slices, data.shape, strict=True))
+        )
     tool._extract(np.asarray(along[state.x_att.axis]), np.asarray(along[state.y_att.axis]))
 
 
@@ -468,7 +488,8 @@ def typed_path(tool):
 def _on_sky(data, lon, lat, when):
     """
     The two pixel components of ``data`` along which only its helioprojective angles vary, each with the positions of
-    ``lon, lat`` along it at the frame or scan nearest ``when``; None unless there are two.
+    ``lon, lat`` along it at the frame or scan nearest ``when``, and its index there along each axis (`PathData`'s
+    ``slices``); None unless there are two.
     """
     found = describe.hpc(data)
     if found is None or len(found[1]) != 2:
@@ -484,7 +505,8 @@ def _on_sky(data, lon, lat, when):
     for axis, angle in zip(sky, (lon, lat), strict=True):
         world[axis] = angle.to_value(wcs.world_axis_units[axis])
     pixel = wcs.world_to_pixel_values(*np.broadcast_arrays(*world))[::-1]
-    return [(data.pixel_component_ids[axis], np.asarray(pixel[axis], float)) for axis in sorted(axes)]
+    placed = [(data.pixel_component_ids[axis], np.asarray(pixel[axis], float)) for axis in sorted(axes)]
+    return placed, [int(i) for i in index]
 
 
 def reused(viewer):
@@ -505,7 +527,7 @@ def reuse_path(viewer):
         raise ValueError(f"{path.label} has no helioprojective longitude and latitude to place its path by.")
     table = _path_table(path)
     time = describe.time_component(path)
-    at = np.asarray(path[time, (0,) * (path.ndim - 1) + (slice(None),)]) if time is not None else np.array([], "M8")
+    at = np.asarray(path[time, path.drawn()]) if time is not None else np.array([], "M8")
     when = next(iter(at[~np.isnat(at)]), None)
     sky = table["lon"].quantity, table["lat"].quantity, when
     offered = [
