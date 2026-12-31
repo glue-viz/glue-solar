@@ -137,9 +137,12 @@ observation, the instrument as its OBSID.
 
 The cube's quicklook is described under :ref:`Other spectral cubes
 <glue_solar_users_guide_sst_quicklook>`. For a spectrum in a Profile viewer, draw a region on the
-cube: a cube's own profile reads the whole file, so glue-solar adds the cube hidden. The IRIS–SST
-Level 3 files made for CRISPEX (``iris_l3_…_im.fits``) open with glue's "FITS file" reader, without
-these coordinates.
+cube: a cube's own profile reads the whole file, so glue-solar adds the cube hidden. The region's
+spectrum takes every scan, and I, Q, U and V together: on a cube with Stokes parameters its mean is
+about a quarter of the intensity.
+
+The IRIS–SST Level 3 files made for CRISPEX (``iris_l3_…_im.fits``) open with glue's "FITS file"
+reader, without these coordinates.
 
 .. _glue_solar_users_guide_loading_dkist_datasets:
 
