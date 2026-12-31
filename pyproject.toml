@@ -79,7 +79,7 @@ Homepage = "https://glueviz.org"
 "Source Code" = "https://github.com/glue-viz/glue-solar"
 Download = "https://pypi.org/project/glue-solar"
 Documentation = "https://glue-solar.readthedocs.io/en/latest/"
-Changelog = "https://glue-solar.readthedocs.io/en/latest/changelog.html"
+Changelog = "https://glue-solar.readthedocs.io/en/latest/whatsnew/changelog.html"
 "Issue Tracker" = "https://github.com/glue-viz/glue-solar/issues/"
 
 [project.entry-points."glue.plugins"]
