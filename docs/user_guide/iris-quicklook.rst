@@ -250,10 +250,11 @@ glue-solar's "Main lines" and "Velocity axis" buttons (see :ref:`Viewer tools
 
 In a quicklook, a spectrum panel too small for its options is enlarged over the other panels while they
 are open: a low one on their Fit tab, so that you can read the fit's report, and one under 600 pixels
-wide, as beside four slit-jaw images, on each of their tabs. Press "Options" again to put it back, or its
-window's green or restore button to keep the options open beside the maps. A result that opens, such as
-the maps of "Fit every spectrum", puts it back too: press "Options" twice to enlarge it again. To move
-the maps from a narrow spectrum, close its options and click the wavelength.
+wide, as beside four slit-jaw images, on each of their tabs. Press "Options" again to put it back. For a
+low panel, its window's green or restore button puts it back with the options still open beside the maps;
+a narrow one has no room for them. A result that opens, such as the maps of "Fit every spectrum", puts it
+back too: press "Options" twice to enlarge it again. To move the maps from a narrow spectrum, close its
+options and click the wavelength.
 
 Keep the "x unit" at ``Angstrom``, the data's own, for Navigate and Collapse.
 
