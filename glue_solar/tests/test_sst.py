@@ -1128,13 +1128,27 @@ def test_a_path_diagram_of_a_stokes_cube_labels_its_wavelength_alone(sst_app, qt
 def test_an_sst_light_curve_has_clock_times(sst_app, tmp_path):
     write_sst_cube(tmp_path / "cube.fits", start=8 * 3600 + 60)  # s since midnight UTC, as the archive's
     curve = quicklook(sst_app, [sst_data(tmp_path / "cube.fits")])["curve"]
-    assert curve.state.x_axislabel == "Time on 2021-09-05"
+    assert curve.state.x_axislabel == "Time from 2021-09-05"
     assert check_labels(curve, 4, 2) == ["08:01:00", "08:01:30", "08:02:00", "08:02:30", "08:03:00"]
     assert check_labels(curve, 2.9, 1.5) == ["08:01", "08:02", "08:03"]
     curve.state.x_display_unit = "min"
     assert check_labels(curve, 2.9, 1.5) == ["08:01", "08:02", "08:03"]
+    curve.state.x_log = True  # ticks of matplotlib's, of the axis's unit
+    assert curve.state.x_axislabel.endswith("[min]")
+    curve.state.x_log = False
+    assert curve.state.x_axislabel == "Time from 2021-09-05"
     curve.state.x_att = curve.state.reference_data.pixel_component_ids[0]
     assert check_labels(curve, 2.9, 1.5) == ["0", "2"]
+    curve.state.x_axislabel = "typed"
+    curve.state.x_log = True
+    assert curve.state.x_axislabel == "typed"
+
+
+def test_a_light_curve_s_midnight_says_the_day_it_starts(sst_app, tmp_path):
+    write_sst_cube(tmp_path / "cube.fits", start=24 * 3600 - 60)
+    curve = quicklook(sst_app, [sst_data(tmp_path / "cube.fits")])["curve"]
+    assert curve.state.x_axislabel == "Time from 2021-09-05"
+    assert check_labels(curve, 4, 2) == ["23:59:00", "23:59:30", "09-06", "00:00:30", "00:01:00"]
 
 
 def test_the_spectra_and_curve_refit_as_the_point_moves_until_zoomed(sst_app, tmp_path):

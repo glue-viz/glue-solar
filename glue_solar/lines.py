@@ -409,6 +409,8 @@ class ClockTicks(Locator):
 
     def text(self, value, _position):
         time = str(np.datetime64(round(value * self.unit + self.start), "s"))
+        if time[11:] == "00:00:00":  # the day it starts, as the axis's label names the first alone
+            return time[5:10]
         return time[11 : 19 if self.step < 60 else 16]
 
 
@@ -483,6 +485,8 @@ class VelocityTool(Tool, HubListener):
     def _tick_x(self, *_):
         """Few enough x ticks, along time clock times in place of the seconds since a cube's reference time."""
         state, axis, time = self.viewer.state, self.viewer.axes.xaxis, self._first_time()
+        if time is not None:
+            self._label_x()  # of the clock's day, or of a logarithmic axis's unit
         if state.x_log:
             return  # matplotlib's
         ticks, text = _FewTicks(), ScalarFormatter(useOffset=False)  # a narrow window's wavelengths in full
@@ -498,11 +502,12 @@ class VelocityTool(Tool, HubListener):
     def _label_x(self, *_):
         """
         glue's x label with its display unit, which glue leaves out, such as 'Wavelength [Angstrom]', and in km / s
-        the top axis's, such as 'Velocity from 2796.352 Å [km / s]'; along time the date of the clock's.
+        the top axis's, such as 'Velocity from 2796.352 Å [km / s]'; along time, unless logarithmic, the day the clock
+        times start.
         """
         state, time = self.viewer.state, self._first_time()
-        if time is not None:
-            state.x_axislabel = f"Time on {np.datetime_as_string(time, unit='D')}"
+        if time is not None and not state.x_log:
+            state.x_axislabel = f"Time from {np.datetime_as_string(time, unit='D')}"
         elif state.x_att is not None and state.x_display_unit:
             velocity = state.x_display_unit == DopplerConverter.VELOCITY and state.reference_data is not None
             rest = _doppler_rest(state.reference_data, state.x_att) if velocity else None

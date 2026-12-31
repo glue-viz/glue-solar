@@ -3158,7 +3158,7 @@ class _LightCurves(ScatterViewer):
         super()._update_axes(*args)
         time = self.state.x_att
         if time is not None and isinstance(self.axes.xaxis.get_major_locator(), ClockTicks):  # until the user plots another attribute
-            self.state.x_axislabel = f"Time on {np.nanmin(time.parent[time])!s:.10}"  # its day
+            self.state.x_axislabel = f"Time from {np.nanmin(time.parent[time])!s:.10}"  # its day
         if self.state.y_axislabel == "Value":
             shown = [layer.layer for layer in self.state.layers if isinstance(layer.layer, Data)]
             curves = [data for data in shown if data.find_component_id("Value")]  # not another dataset the user added
