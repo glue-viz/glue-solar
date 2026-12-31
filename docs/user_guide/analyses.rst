@@ -220,7 +220,10 @@ The report starts with "Not converged", and why, where the fitter gave up: try a
 give starts. The fit is drawn over the spectrum in a darker shade of its color, with each line on
 the background dashed; "Clear" removes them. Once the spectrum changes, as where the point moves, the
 curves go and the report, which stays, says so, or the fit of "Fit every spectrum" there takes their
-place. A line without a start begins at one of the most prominent peaks. These are emission peaks only
+place. A line without a start begins at one of the most prominent peaks. A line on its own whose
+amplitude has no start and no bounds is fitted in emission and in absorption, and the closer fit kept,
+the one nearer to the center's start, if it has one, where both are about as close: give the amplitude a
+lower bound of 0 for emission alone. These are emission peaks only
 where each such line's amplitude has a lower bound of 0 or more, and absorption peaks only where each
 has an upper bound of 0 or less. Each line then starts at its peak among the samples nearer its
 center than any other line's, so give a blend's lines starts or ties. The fit can be made with the x

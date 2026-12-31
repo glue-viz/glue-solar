@@ -344,7 +344,7 @@ class GaussianConstantFitter(AstropyFitter1D):
     samples nearer its center than any other line's, the center its start, its tie, or else one of the most prominent
     peaks, of the sign the amplitude bounds of the lines so started agree on, if any, and its full width at half
     maximum that of its samples above half the peak (`_measures`). An amplitude with no bounds keeps its start's sign,
-    as a blend otherwise fits as one line up and one down. The summary says why a fit did not converge and adds each
+    as a blend otherwise fits as one line up and one down, but a line alone is fitted each way. The summary says why a fit did not converge and adds each
     line's center, its Doppler velocity and full width at half maximum from the layer's rest wavelength and its
     integrated intensity, as irispy's ``maps_from_fit`` gives them, each value's standard deviation, from the fit's
     covariance to first order, but for those a fixed or tied parameter enters, how many saturated samples were left out
@@ -410,7 +410,16 @@ class GaussianConstantFitter(AstropyFitter1D):
                     warnings.simplefilter("ignore")
                     fits.append(signed.fit(x, y, dy, signed.constraints, saturated))
             if fits:
-                return min(fits, key=lambda fit: fit[1].fit_info["cost"])
+                center = _of_role(self.components[index][0], "center")
+                start = self.components[index][1][center]["value"]
+
+                def cost(fit):
+                    # the way from the center's start counts, up to three times the squares across the range: else a dip
+                    # over the gap between two lines, often a little closer to the samples, beats the line pointed at
+                    way = 0 if start is None else abs(getattr(_leaves(fit[0])[index], center).value - start)
+                    return fit[1].fit_info["cost"] * (1 + 2 * way / np.ptp(x))
+
+                return min(fits, key=cost)
         keep = np.isfinite(y)
         fitted = (keep & np.logical_not(saturated))[keep]
         free, finite = sum(not constraint["fixed"] for constraint in constraints.values()), np.count_nonzero(fitted)

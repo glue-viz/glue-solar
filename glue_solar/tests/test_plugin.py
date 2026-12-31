@@ -3332,6 +3332,35 @@ def test_a_fit_of_float32_values_stays_within_its_bounds():
         assert model.amplitude_1 <= limit
 
 
+def test_a_line_placed_among_others_is_not_fitted_as_the_gap_between_them():
+    x = np.linspace(1334.3, 1335.95, 64)
+    fitter = GaussianConstantFitter()
+    fitter.components[1][1]["mean"]["value"] = 1334.53
+    y = 10 + models.Gaussian1D(60, 1334.53, 0.1)(x) + models.Gaussian1D(80, 1335.71, 0.1)(x)
+    model, _ = fitter.build_and_fit(x, y)
+    assert model.amplitude_1 > 0
+    assert model.mean_1 == pytest.approx(1334.53, abs=0.02)
+
+
+@pytest.mark.parametrize("center", [{"value": 1402.8}, {"value": 1402.8, "fixed": True}, {"limits": (1402.7, 1402.9)}])
+def test_a_line_that_fills_the_range_is_not_fitted_upside_down_where_its_center_is_set(center):
+    x = 1402.45 + 0.025 * np.arange(29)
+    fitter = GaussianConstantFitter()
+    fitter.components[1][1]["mean"].update(center)
+    model, _ = fitter.build_and_fit(x, 100 + models.Gaussian1D(60, 1402.8, 0.2)(x))
+    assert model.parameters == pytest.approx([100, 60, 1402.8, 0.2], rel=1e-3)
+
+
+def test_a_center_s_start_off_the_peak_does_not_turn_a_clear_line_upside_down():
+    # Si IV 1402.77 of IRIS on 2015-06-22, its peak 6 samples from the start
+    y = [4, 3, -2, 2, -5, 11, 7, 0, 14, 74, 216, 412, 542, 560, 531, 480, 464, 426, 311, 206, 137, 75, 43, 24]
+    fitter = GaussianConstantFitter()
+    fitter.components[1][1]["mean"]["value"] = 1402.65
+    model, _ = fitter.build_and_fit(1402.473 + 0.02544 * np.arange(24), np.array(y, float))
+    assert model.amplitude_1 == pytest.approx(579, rel=0.02)
+    assert model.mean_1 == pytest.approx(1402.835, abs=0.01)
+
+
 def test_a_voigt_converges_on_a_gaussian_in_noise():
     """Its Lorentzian width then goes as low as it may, in more iterations than astropy's 100."""
     x = 1401.5 + 0.025 * np.arange(105)
