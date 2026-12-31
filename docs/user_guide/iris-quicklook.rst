@@ -307,9 +307,9 @@ second map it changes I's only.
 A cube of another instrument, such as a FITS file glue's own reader opens, has a quicklook when it
 has one wavelength axis and two axes of position, besides any time and Stokes axes. Choose
 "Quicklook…" in its right-click menu. Its panels are those of the SST quicklook without the second
-map. A DKIST spectrograph raster's quicklook has no wavelength against time and no light curve, as
-its time runs along its steps. It shows the raster's context imager too, if loaded (see
-:ref:`glue_solar_users_guide_loading_dkist_datasets`).
+map. That of a DKIST spectrograph's or a SPICE raster has no wavelength against time and no light
+curve, as the raster's time runs along its steps. A DKIST raster's shows its context imager too, if
+loaded (see :ref:`glue_solar_users_guide_loading_dkist_datasets`).
 
 For CRISPEX users
 -----------------

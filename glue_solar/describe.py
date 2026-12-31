@@ -373,12 +373,12 @@ def cube_axes(data):
         worlds = [world for world, kind in enumerate(types) if kind.startswith(kinds)]
         return {data.ndim - 1 - pixel for pixel in np.flatnonzero(matrix[worlds].any(axis=0)).tolist()}
 
-    wave = along("em.wl")
+    wave = spectral_axes(data)
     stokes = along("phys.polarization.stokes") - wave
     place = along("pos.", "custom:pos.") - wave - stokes
     time = along("time") - wave - stokes
     moving = place
-    if len(place) > 2:  # those glue gives a position, as a DKIST raster's where its pointing moves most (`_glue_order`)
+    if len(place) > 2:  # those glue gives a position, as a DKIST raster's where its pointing moves most (`glue_order`)
         place = {axis for axis in place if types[len(types) - 1 - axis].startswith(("pos.", "custom:pos."))}
     steps = time & place  # a slit raster's step, whose time changes too, is a place
     sliders = moving - place if steps else set()  # its repeats or measurements, raveled with its steps
