@@ -3323,6 +3323,15 @@ def test_a_line_with_two_equal_top_samples_starts_one_line():
     assert [model.mean_1, model.mean_2] == pytest.approx([1334.53, 1335.71], abs=0.01)
 
 
+def test_a_fit_of_float32_values_stays_within_its_bounds():
+    x = 1402.2 + 0.0255 * np.arange(48)
+    fitter = GaussianConstantFitter()
+    for limit in np.arange(40.1, 45, 0.1):
+        fitter.components[1][1]["amplitude"]["limits"] = (0, limit)
+        model, _ = fitter.build_and_fit(x, (3 + models.Gaussian1D(50, 1402.8, 0.1)(x)).astype("float32"))
+        assert model.amplitude_1 <= limit
+
+
 def test_a_voigt_converges_on_a_gaussian_in_noise():
     """Its Lorentzian width then goes as low as it may, in more iterations than astropy's 100."""
     x = 1401.5 + 0.025 * np.arange(105)

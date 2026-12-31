@@ -449,7 +449,7 @@ class GaussianConstantFitter(AstropyFitter1D):
         x, y, dy = x[fitted], y[fitted], dy if dy is None else dy[fitted]
         # in units of the largest value, and back: scipy stops where the squares' slope is under 1e-8, which is where it
         # starts for an SST cube's values, of 1e-8
-        size = np.max(np.abs(y)) or 1
+        size = float(np.max(np.abs(y)) or 1)  # not float32, which would round the bounds alone
         scaled = {
             _name(name, index, self.components)
             for index, (leaf, _) in enumerate(self.components)
