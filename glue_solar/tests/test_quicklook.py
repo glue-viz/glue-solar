@@ -6850,7 +6850,7 @@ def test_a_spectrum_fills_the_tab_while_its_options_need_the_room(bare_app, qtbo
     assert places() == before
     options()
     assert window.isMaximized()
-    qtbot.waitUntil(lambda: canvas.width() > 300)
+    qtbot.waitUntil(lambda: canvas.width() > window.width() - tools.width() - 20)  # all they leave, in any font
     options()
     assert places() == before
     # put back by its title bar meanwhile, it stays so, as one the user maximized does
