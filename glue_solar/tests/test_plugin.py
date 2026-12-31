@@ -680,14 +680,16 @@ def test_frame_time_tool_follows_the_sliders(app, irispy_test_files):
 
     viewer.state.slices = (5, 0, 0)
     assert tool.label.text() == f"{clock[5]} · exp {exposure[5]:.4g} s"
-    assert tool.label.toolTip().startswith(f"{stamp[5]} UTC\n")
+    # the whole line too, whose end a slit-jaw panel beside three others cuts
+    assert tool.label.toolTip().startswith(f"{tool.label.text()}\n{stamp[5]} UTC\n")
     assert f"PZT offset {sji.meta['pztx'][5]:.2f}″, {sji.meta['pzty'][5]:.2f}″" in tool.label.toolTip()
 
     viewer.state.x_att = sji.pixel_component_ids[0]  # exposure against slit spans the whole sequence
     shortest, longest = f"{exposure.min():.4g}", f"{exposure.max():.4g}"
     span = shortest if shortest == longest else f"{shortest}–{longest}"
     assert tool.label.text() == f"{clock[0]} – {clock[-1]} · exp {span} s"
-    assert tool.label.toolTip() == f"{stamp[0]} – {stamp[-1]} UTC"  # no single frame, so no pointing
+    # no single frame, so no pointing
+    assert tool.label.toolTip() == f"{tool.label.text()}\n{stamp[0]} – {stamp[-1]} UTC"
 
     # the button leaves the mouse mode on, which glue-qt ends for a plain button
     viewer.toolbar.active_tool = "image:point_selection"
