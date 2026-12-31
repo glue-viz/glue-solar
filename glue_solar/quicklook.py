@@ -8,7 +8,7 @@ from contextlib import contextmanager, suppress
 from functools import partial
 from itertools import count, groupby, pairwise
 from typing import NamedTuple
-from weakref import WeakKeyDictionary
+from weakref import WeakKeyDictionary, ref
 
 import numpy as np
 from echo import delay_callback
@@ -39,6 +39,7 @@ from glue.viewers.image.pixel_selection_subset_state import PixelSubsetState
 from glue.viewers.image.state import AggregateSlice
 from glue.viewers.profile.state import ProfileLayerState
 from glue.viewers.scatter.state import ScatterViewerState
+from glue_qt.viewers.common.toolbar import BasicToolbar
 from glue_qt.viewers.image import ImageViewer
 from glue_qt.viewers.profile import ProfileViewer
 from glue_qt.viewers.scatter import ScatterViewer
@@ -52,13 +53,19 @@ from qtpy.QtWidgets import (
     QAbstractItemView,
     QAbstractScrollArea,
     QApplication,
+    QHBoxLayout,
     QHeaderView,
+    QLabel,
+    QMainWindow,
+    QMdiArea,
     QMdiSubWindow,
+    QSizePolicy,
     QStyle,
     QTableWidget,
     QTableWidgetItem,
     QTreeWidget,
     QTreeWidgetItem,
+    QWidget,
 )
 
 import astropy.units as u
@@ -2222,6 +2229,8 @@ def _fill(app, tab, datasets, window=None, main=None, group=None, shown=()):
     collection = app.data_collection
     coord = coordinator(collection)  # before the point, so it follows it
     viewers, windows, made, notes = table["viewers"], {}, [], []
+    if not hasattr(tab, "_solar_toolbar"):  # not `_switch`'s, which fills it again
+        _Toolbar(tab)
 
     def add(panel, viewer):
         # what `_reopen` finds it by: its role, its dataset and its place among the panels of both, as each Stokes
@@ -2363,9 +2372,10 @@ def _fill(app, tab, datasets, window=None, main=None, group=None, shown=()):
         widget.setFocusPolicy(Qt.NoFocus)
     if "notes" in table:
         app.statusBar().showMessage(" ".join(note for note in notes + table["notes"] if note))
-    if point is not None:  # first, as glue-qt then fills its side panels for the map, which can widen them
-        tab.setActiveSubWindow(viewers["map"].parent())
-        viewers["map"].toolbar.active_tool = "image:point_selection"
+    # first, as glue-qt then fills its side panels for the map or slit-jaw image, which can widen them
+    first = viewers["map"] if point is not None else viewers["sji"][0]
+    tab.setActiveSubWindow(first.parent())
+    first.toolbar.active_tool = "image:point_selection"
     for _ in range(2):  # let the tab take its final size, glue-qt's side panels theirs for the map in the second turn
         QApplication.processEvents(QEventLoop.ExcludeUserInputEvents)
     _arrange(tab, viewers)
@@ -2430,6 +2440,7 @@ class _TabWatch(QObject, HubListener):
         collection.hub.unsubscribe_all(self)
         point, edit = self.tab._solar_quicklook.group, mode.edit_subset or []
         _clear(self.tab)
+        self.tab._solar_toolbar.end()
         del self.tab._solar_quicklook
         cuts = {group: vars(group).get("_solar_cut") for group in collection.subset_groups}
         gone = [group for group, cut in cuts.items() if group is point or cut is not None and cut.point is point]
@@ -3445,10 +3456,210 @@ class _SpectralLines(QObject):
                     setattr(panel, f"{xy}_max", ends[1])
 
 
+class _Toolbar(QWidget):
+    """
+    The one toolbar of a quicklook's ``tab``, above its windows and still as they scroll: that of the viewer last clicked,
+    taken from it, as a narrow one hid its menus; and beside it the value under the mouse (`say`).
+
+    A tool chosen here is for the next press, on whichever viewer: it goes along to one clicked before it was used.
+    """
+
+    def __init__(self, tab):
+        super().__init__(tab)
+        self.tab = tab
+        self.bar, self.tool = None, None  # the toolbar shown, and the tool chosen in it, not used yet
+        self.read = None  # the toolbar of the viewer whose value shows
+        self.readout = QLabel()
+        self.readout.installEventFilter(self)
+        self.readout.setStyleSheet("font-size: 10px")  # as glue-qt's status bars, for the whole of it at 1440 pixels
+        self.readout.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)  # the width the tools leave
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 8, 0)
+        layout.addWidget(self.readout, 1)
+        tab.layout().addWidget(self, 0, 0, Qt.AlignTop)
+        tab._solar_toolbar = self
+        tab.subWindowActivated.connect(self._turn_to)  # after glue-qt's own
+        self._timer = QTimer(self, singleShot=True, interval=0)  # once a closed viewer's window is gone
+        self._timer.timeout.connect(self.settle)
+
+    def take(self, viewer):
+        """Take the toolbar of ``viewer``, shown once it is active, until it leaves the quicklook (`_give_back`)."""
+        if shared_toolbar(viewer) is self:
+            return
+        bar = viewer.toolbar
+        page = QWidget(self)  # its own, which `tools.SaveSequenceTool` grays: glue-qt enables a toolbar with its viewer
+        page.before = viewer.toolBarArea(bar), bar.iconSize(), bar.isMovable()
+        page.hide()
+        viewer.removeToolBar(bar)
+        bar.parent = ref(viewer)  # which glue-qt's toolbar tells of a change of tool
+        bar.setMovable(False)
+        bar.setIconSize(QSize(16, 16))  # glue-qt's are 25 px
+        layout = QHBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(bar)
+        bar.show()
+        self.layout().insertWidget(0, page)
+        self.setMinimumHeight(max(self.minimumHeight(), page.sizeHint().height()))
+        self.tab.setViewportMargins(0, self.minimumHeight(), 0, 0)
+        for signal in (bar.tool_activated, bar.tool_deactivated):
+            signal.connect(self._chosen)
+        viewer.window_closed.connect(self._closing)
+        viewer.parent().closed.connect(self._moved)
+        for widget in (bar, viewer, *viewer.findChildren(QWidget)):
+            widget.installEventFilter(self)
+
+    def _give_back(self, viewer):
+        """Give ``viewer``, closed, moved or left as the quicklook ends, its toolbar as it was, and let go of it."""
+        bar = viewer.toolbar
+        page = bar.parentWidget()
+        for signal in (bar.tool_activated, bar.tool_deactivated):
+            signal.disconnect(self._chosen)
+        viewer.window_closed.disconnect(self._closing)
+        for widget in (bar, viewer, *viewer.findChildren(QWidget)):
+            widget.removeEventFilter(self)
+        del bar.parent
+        if viewer._closed:
+            bar.setParent(viewer)  # to go with it: in its place it would resize the canvas, whose artists have gone
+        else:
+            area, size, movable = page.before
+            QMainWindow.addToolBar(viewer, area, bar)
+            bar.setIconSize(size)
+            bar.setMovable(movable)
+        page.deleteLater()
+        if self.bar is bar:
+            self.bar = None
+            self._timer.start()
+        if self.read is bar:
+            self.say("")
+
+    def _closing(self):
+        viewer = self.sender()
+        viewer._closed = True  # which glue-qt's close box does not say
+        self._give_back(viewer)
+
+    def _moved(self):
+        """Give its toolbar back to the viewer that glue-qt's 'Move to another tab' has just taken out of its window."""
+        for viewer in [bar.parent() for bar in self.findChildren(BasicToolbar)]:
+            if viewer.parent() is None:
+                self._give_back(viewer)
+
+    def end(self):
+        """Go, as the quicklook ends, and leave the viewers still in its tab their toolbars."""
+        self.tab.subWindowActivated.disconnect(self._turn_to)
+        for viewer in [bar.parent() for bar in self.findChildren(BasicToolbar)]:
+            self._give_back(viewer)
+        self._timer.stop()
+        self.tab.setViewportMargins(0, 0, 0, 0)
+        del self.tab._solar_toolbar
+        self.deleteLater()
+
+    def _chosen(self):
+        """Note the tool on in the toolbar shown, but not as glue-qt ends it for another window, just activated."""
+        bar = self.sender()
+        tool = bar.active_tool
+        if bar is self.bar and (tool is not None or self.tab.activeSubWindow() is bar.parent().parent()):
+            # not Point or Follow/lock: a panel takes Point itself, and they would move the point off its dataset elsewhere
+            self.tool = None if tool is None or isinstance(tool, PixelSelectionTool) else tool.tool_id
+
+    def _turn_to(self, window):
+        """
+        Show the toolbar of the viewer in ``window``, just activated, with the tool chosen. For another window, as the
+        Point window, or none, the viewer before keeps its toolbar, tool and blue frame, which glue-qt has just taken.
+        """
+        viewer, chosen = _open_viewer(window), self.tool
+        if viewer is not None:
+            self.take(viewer)
+            before, self.bar = self.bar, viewer.toolbar
+            if before is not None and before is not self.bar:
+                before.active_tool = None
+                before.parentWidget().hide()
+            self.bar.parentWidget().show()
+        self.settle()
+        tools = {} if self.bar is None else self.bar.tools
+        # a spectrum has no regions but a range
+        tool = "select:xrange" if chosen not in tools and (chosen or "").startswith("select:") else chosen
+        if tool in tools and tools[tool].enabled:
+            self.bar.active_tool = tool
+        self.tool = chosen
+
+    def settle(self):
+        """
+        Mark the viewer whose toolbar shows as glue-qt marks the active one; where it closed, or was turned off in the
+        Panels list, activate the last one active before it, or gray the toolbar if none is left.
+        """
+        viewer = None if self.bar is None else self.bar.parent()
+        on = viewer is not None and not viewer.parent().isHidden()
+        if not on or self.read is not self.bar:
+            self.say("")  # not another panel's value beside these tools
+        if on:
+            viewer.set_focus(True)
+            return
+        windows = self.tab.subWindowList(QMdiArea.ActivationHistoryOrder)
+        windows = [window for window in windows if not window.isHidden() and _open_viewer(window) is not None]
+        if windows:
+            self.tab.setActiveSubWindow(windows[-1])
+        elif viewer is not None:
+            viewer.set_focus(False)
+
+    def showEvent(self, event):
+        """Mark the toolbar's viewer again after glue-qt, which marks none in a tab turned to with the Point window active."""
+        if self.bar is not None:
+            self._timer.start()
+
+    def keyPressEvent(self, event):
+        """Give a key pressed here, as after a click on a tool, to the toolbar's viewer, as Esc, which ends the tool."""
+        if self.bar is not None:
+            QApplication.sendEvent(self.bar.parent(), event)
+
+    def wheelEvent(self, event):
+        """Scroll the tab, as over a panel."""
+        QMdiArea.wheelEvent(self.tab, event)
+
+    def eventFilter(self, widget, event):
+        kind = event.type()
+        if widget is self.readout:
+            if kind == QEvent.Type.Resize:
+                self.say(widget.toolTip(), self.read)
+        elif widget is self.bar:
+            if kind == QEvent.Type.FocusIn and self.tab.activeSubWindow() is not (window := widget.parent().parent()):
+                # pressed, with the Point window active, which glue would give its menus' entries and keys
+                self.tab.setActiveSubWindow(window)
+                widget.setFocus()  # which that gave the viewer
+        elif kind == QEvent.Type.Enter and isinstance(widget, QMainWindow):
+            self.say("")  # the value of the viewer the mouse was over before, as a spectrum gives none of its own
+        elif kind == QEvent.Type.MouseButtonPress:
+            self.tool = None  # used
+        return False
+
+    def say(self, text, bar=None):
+        """
+        Show ``text``, the value under the mouse in the viewer of toolbar ``bar``: a narrow window cuts its end, but not in
+        its tooltip.
+        """
+        self.read = bar
+        self.readout.setText(self.readout.fontMetrics().elidedText(text, Qt.ElideRight, self.readout.width()))
+        self.readout.setToolTip(text)
+
+
+def _open_viewer(window):
+    """The viewer in a tab's ``window``, or None: a window without one, no window, or a viewer being closed."""
+    viewer = None if window is None else window.widget()
+    return viewer if getattr(viewer, "toolbar", None) is not None and not viewer._closed else None
+
+
+def shared_toolbar(viewer):
+    """The `_Toolbar` that shows the toolbar of ``viewer``, or None: ``viewer``, not in a quicklook's tab, has its own."""
+    shared = viewer.toolbar.parentWidget().parentWidget()
+    return shared if isinstance(shared, _Toolbar) else None
+
+
 def _dress(viewer):
-    """Give ``viewer``, a quicklook's panel or result, small tools and glue-solar's icon, and mark it once closed."""
+    """
+    Give ``viewer``, a quicklook's panel or result, its place in the quicklook's one toolbar and glue-solar's icon, and
+    mark it once closed.
+    """
     viewer.window_closed.connect(partial(setattr, viewer, "_closed", True))  # glue-qt's close box does not mark it
-    viewer.toolbar.setIconSize(QSize(16, 16))  # glue-qt's are 25 px: more of the narrow panels' tools in sight
+    viewer.parent().mdiArea()._solar_toolbar.take(viewer)
     viewer.parent().setWindowIcon(viewer.windowIcon())  # glue-solar's (`_create_menu`) on its title bar, not Qt's logo
 
 
@@ -3526,7 +3737,7 @@ def _arrange(tab, viewers):
     leave, other windows' in fours, or a cube's ``rows``; then the results (`add_result`) in fours, and light curves
     across the width: in a third of a 1440 pixel wide window their legend and times ran over them. The rows share the
     height the Point window and Panels list below leave them, as two IRIS rows do at 1440×900 or an SST cube's three at
-    1600×1000, but where that is under 230 pixels each, or 280 with results, they are 280 and the tab scrolls. Out of
+    1600×1000, but where that is under 200 pixels each, or 250 with results, they are 250 and the tab scrolls. Out of
     sight, they draw once in sight (`_draw_in_sight`).
     """
     if not all(sub.isEnabled() for sub in tab.subWindowList()):  # frames being saved, which a resize ends
@@ -3554,8 +3765,8 @@ def _arrange(tab, viewers):
     tall = max((sub.sizeHint().height() for sub in strip.values()), default=0)  # no scroll bar in the list
     size = tab.maximumViewportSize()  # without the scroll bars, which the layout decides
     height, least = size.height() - tall, max(len(rows), 2)
-    if height < (280 if _results(tab) else 230) * least:
-        height = 280 * least
+    if height < (250 if _results(tab) else 200) * least:
+        height = 250 * least
     width = max(size.width(), 1050)  # a 1440 pixel wide window leaves 1090 on macOS, less a scroll bar
     bar = tab.verticalScrollBar()
     if height + tall > size.height() and not tab.style().styleHint(QStyle.SH_ScrollBar_Transient, None, bar):
@@ -3571,7 +3782,7 @@ def _arrange(tab, viewers):
         images = [viewer for viewer in row if viewer in viewers.get("sji", ())]
         if images:
             panel, canvas = images[0].parent(), images[0].figure.canvas
-            row_height = max(height // len(rows), 280)  # a lower row's as wide, for the time below the image
+            row_height = max(height // len(rows), 250)  # a lower row's as wide, for the time below the image
             square = row_height - (panel.height() - canvas.height()) + panel.width() - canvas.width()
             room = width if len(images) == len(row) else 2 * width // 3  # a third to the spectrum at least
             widths = [min(square, room // len(images))] * len(images)
@@ -3886,6 +4097,7 @@ class _Panels(QTreeWidget):
             tab.blockSignals(blocked)
         if tab.activeSubWindow() is not active:  # the active panel turned off
             tab.subWindowActivated.emit(tab.activeSubWindow())
+        tab._solar_toolbar.settle()
         if changed:
             self.show_axes(self.axes)  # the panels made or turned on
             self.arrange()

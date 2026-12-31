@@ -107,6 +107,7 @@ from glue_solar.quicklook import (
     add_result,
     band_stretch,
     coordinator,
+    shared_toolbar,
 )
 from glue_solar.sources import analysis
 from glue_solar.sources.dkist import DKISTData, _frame_axis, _held_axes, _slit, _SlitPlace, _time_axes
@@ -668,8 +669,8 @@ def _unit(data, attribute):
 @viewer_tool
 class CursorReadoutTool(Tool):
     """
-    The mouse-over readout and the value under the mouse in the status bar, which glue-qt 0.4.2 never shows
-    (glue-viz/glue-qt#74, draft, adds its own; #109).
+    The mouse-over readout and the value under the mouse, which glue-qt 0.4.2 never shows (glue-viz/glue-qt#74, draft,
+    adds its own; #109): in the status bar, or beside a quicklook's one toolbar.
     """
 
     icon = "glue_cross"
@@ -696,7 +697,7 @@ class CursorReadoutTool(Tool):
     def activate(self):
         self.shown = not self.shown
         if not self.shown:
-            self.viewer.set_status("")
+            self._say("")
 
     def close(self):
         self._timer.stop()
@@ -713,13 +714,25 @@ class CursorReadoutTool(Tool):
 
     def _read_again(self):
         """Read the frame that a key or a slider shows under the still mouse, unless another message took the line."""
-        if self._last is not None and self.viewer.statusBar().currentMessage() == self._last[1]:
+        if self._last is None:
+            return
+        shared = shared_toolbar(self.viewer)
+        if shared is None:
+            still = self.viewer.statusBar().currentMessage() == self._last[1]
+        else:
+            still = shared.read is self.viewer.toolbar
+        if still:
             self._show(*self.viewer.axes.transData.inverted().transform(self._last[0]))
 
     def _show(self, x, y):
         text = self.describe(x, y)
         self._last = self.viewer.axes.transData.transform((x, y)), text
-        self.viewer.set_status(text)
+        self._say(text)
+
+    def _say(self, text):
+        """Show ``text`` beside the quicklook's one toolbar, or in the viewer's own status bar."""
+        shared = shared_toolbar(self.viewer)
+        self.viewer.set_status(text) if shared is None else shared.say(text, self.viewer.toolbar)
 
     def describe(self, x, y):
         """
@@ -728,6 +741,8 @@ class CursorReadoutTool(Tool):
         """
         state = self.viewer.state
         text = self.viewer.axes.format_coord(x, y)
+        if shared_toolbar(self.viewer) is not None:
+            text = text.replace(" (world)", "")  # for the room beside the tools; a pixel position still says so
         # in glue's draw order, the topmost last
         images = [a for a in self.viewer.layers if isinstance(a, ImageLayerArtist) and a.enabled]
         images = [a for a in images if a.state.visible and a.state.alpha]
@@ -2692,7 +2707,7 @@ class SaveSequenceTool(_SaveEntry, Tool):
             bar = viewer.axes.add_line(line), viewer.axes.text(0, 0, "", ha="center", transform=where, **style)
         # grayed, so that only the run moves the slider and changes the view: its sub-window too, which then cannot be
         # resized
-        held = viewer.parent(), viewer.options_widget(), viewer.layer_view()
+        held = viewer.parent(), viewer.toolbar.parentWidget(), viewer.options_widget(), viewer.layer_view()
         steps = enumerate(indices, 1)
         timer = QtCore.QTimer(progress, singleShot=True)  # a frame a turn of the event loop
         writer = None

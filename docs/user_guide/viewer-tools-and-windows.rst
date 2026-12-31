@@ -8,6 +8,13 @@ glue's `getting started guide <http://docs.glueviz.org/en/stable/getting_started
 describes its own viewers and tools. A button's tooltip gives its key, such as R for "Region": it works
 while the toolbar has the keyboard, as after a click on one of its buttons, not on the image.
 
+A quicklook has one toolbar, above its panels: that of the panel or other viewer last clicked, whose
+frame is blue. Click a panel's title bar to choose it without moving the point. A tool chosen in the
+toolbar is for the next press, on whichever panel: choose "Zoom", then drag on the panel to zoom.
+"Region" selects a range on a spectrum. But "Follow/lock" stays on the panel it was chosen for. The
+value under the mouse shows beside the tools. A viewer outside a quicklook's tab has its toolbar in its
+own window.
+
 An image panel of a quicklook, and an analysis's map, has four tools, "Point", "Region", "Zoom" and
 "Home", and five menus:
 
@@ -24,8 +31,8 @@ Any other Image viewer has glue's toolbar, with a button and three menus of glue
 (the View menu).
 
 A menu shows only the entries that can act on the viewer's data, with a check by those that are on.
-A narrow viewer moves the last buttons behind the toolbar's » button. In a quicklook, the status bar
-of glue's window says how to use the tool chosen.
+A narrow viewer outside a quicklook moves the last buttons behind the toolbar's » button. In a
+quicklook, the status bar of glue's window says how to use the tool chosen.
 
 Image viewer
 ------------
@@ -125,11 +132,12 @@ in "Time", and those at the point in "Analyze".
        image's time, on a helioprojective image (see :ref:`glue_solar_users_guide_loading_dkist_datasets`).
      -
    * - View → "Cursor readout"
-     - Show the value under the mouse and its unit in the status bar, then the position, time and
-       exposure time, with the Doppler velocity on a window with a rest wavelength. The frame time
-       covers the end of it in a narrow viewer: widen the viewer, or turn "Frame time" off. The value is
-       as the map shows it: that of the topmost layer with one there, and over a wavelength band the
-       band's, marked "(band)".
+     - Show the value under the mouse and its unit, then the position, time and exposure time, with the
+       Doppler velocity on a window with a rest wavelength, and the attribute's name. In a quicklook it
+       is beside the toolbar, and its tooltip has the end that a narrow window cuts. In another viewer
+       it is in the status bar, where the frame time covers its end if the viewer is narrow: widen the
+       viewer, or turn "Frame time" off. The value is as the map shows it: that of the topmost layer
+       with one there, and over a wavelength band the band's, marked "(band)".
      - W
    * - The spectrum icon
      - Open a Profile viewer of the image's data.
@@ -224,7 +232,7 @@ image, toolbar or browser last clicked.
        first axis.
    * - :kbd:`U`, :kbd:`L`
      - "Measure" and "Path diagram", while the toolbar has the keyboard, as every tool's key: click the
-       toolbar first, such as its handle at the left end.
+       toolbar first, such as its handle at the left end, or "Point" in a quicklook's.
    * - :kbd:`Enter`, :kbd:`Return`
      - In "Path diagram", makes the diagrams of the path drawn; in "Slope", adds the speed to the
        diagram's table. In the observation browser, presses "Load selected", except in a text field.

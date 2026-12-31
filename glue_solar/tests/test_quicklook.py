@@ -39,11 +39,12 @@ from glue_qt.viewers.common.data_slice_widget import SliceWidget
 from glue_qt.viewers.image import ImageViewer
 from glue_qt.viewers.profile import ProfileViewer
 from glue_qt.viewers.scatter import ScatterViewer
+from glue_qt.viewers.table import TableViewer
 from matplotlib.backend_bases import KeyEvent, MouseEvent
 from matplotlib.figure import Figure
 from matplotlib.text import Text
 from qtpy import QtWidgets, sip
-from qtpy.QtCore import QEventLoop, QPoint, QPointF, Qt, QTimer
+from qtpy.QtCore import QEvent, QEventLoop, QPoint, QPointF, QSize, Qt, QTimer
 from qtpy.QtGui import QFontInfo, QWheelEvent
 from qtpy.QtTest import QTest
 
@@ -70,6 +71,7 @@ from glue_solar.quicklook import (
     _viewers,
     coordinator,
     quicklook,
+    shared_toolbar,
 )
 from glue_solar.regrid import north_up_iris, regrid_on_time
 from glue_solar.sources import analysis
@@ -2543,6 +2545,9 @@ def test_a_quicklook_lets_its_removed_datasets_go(bare_app, qtbot, irispy_test_f
     collection.remove(raster)
     del raster, sji, viewers, panels
     qtbot.waitUntil(lambda: not any(ref() for ref in freed))  # with no collection but glue-solar's own
+    if left:  # its toolbar back, and the quicklook's gone
+        assert (others[0].toolbar.parentWidget(), others[0].toolbar.isEnabled()) == (others[0], True)
+        assert (hasattr(tab, "_solar_toolbar"), tab.viewport().y()) == (False, 0)
     assert set(deleted) <= {"kept"}  # the point's and the row's
     assert not undo.isEnabled()
     assert (list(collection), list(collection.subset_groups)) == ([kept], [])
@@ -5021,11 +5026,14 @@ def test_frames_and_movies_save_while_glue_runs(bare_app, qtbot, monkeypatch, tm
         finish(writer)
 
     monkeypatch.setattr(animation.PillowWriter, "finish", finished)
-    held = viewer.parent(), viewer.options_widget(), viewer.layer_view()  # its sub-window, options and layers
+    # its sub-window, options and layers, and its toolbar's part of the quicklook's one, which stays so as it is active
+    held = viewer.parent(), viewer.options_widget(), viewer.layer_view(), viewer.toolbar.parentWidget()
 
     def turned():  # what the event loop sees while the frames are saved
         if _SAVING:
             modal = QtWidgets.QApplication.activeModalWidget()
+            activate(viewers["map"])
+            activate(viewer)
             seen.append((state.slices[0], modal, *(widget.isEnabled() for widget in held)))
 
     turn = QTimer()
@@ -5044,8 +5052,8 @@ def test_frames_and_movies_save_while_glue_runs(bare_app, qtbot, monkeypatch, tm
     qtbot.waitUntil(saved, timeout=60_000)
     turn.stop()
     assert set(range(10)) <= {frame for frame, *_ in seen}
-    assert {tuple(each[1:]) for each in seen} == {(None, False, False, False)}
-    assert (state.slices, *(widget.isEnabled() for widget in held)) == ((20, 0, 0), True, True, True)
+    assert {tuple(each[1:]) for each in seen} == {(None, False, False, False, False)}
+    assert (state.slices, *(widget.isEnabled() for widget in held)) == ((20, 0, 0), True, True, True, True)
     assert encoders == [encoders[0]]
     assert encoders[0] is not threading.main_thread()
     gc.collect()
@@ -5616,13 +5624,15 @@ def test_what_a_slit_jaw_click_moves_on_a_sit_and_stare(bare_app, qtbot, irispy_
     }
 
 
-def test_pixel_pressed_in_another_panel_is_on(bare_app, qtbot, irispy_test_files):
-    # the press activates the panel, which turned Pixel on before the same press's click turned it off
-    bare_app.resize(1800, 1600)  # its button in sight, also on the slit-jaw image's panel, as wide as tall
+def test_pixel_pressed_in_another_viewer_is_on(bare_app, qtbot, irispy_test_files):
+    # the press activates the viewer, with a toolbar of its own outside a quicklook, as an analysis's map has, which
+    # turned Pixel on before the same press's click turned it off
+    bare_app.resize(1800, 1600)
     bare_app.show()
     qtbot.waitUntil(bare_app.isActiveWindow)
-    viewers = quicklook(bare_app, sit_and_stare(irispy_test_files))
-    raster_map, [sji_viewer] = viewers["map"], viewers["sji"]
+    bare_app.data_collection.extend(sit_and_stare(irispy_test_files))
+    first, second = (bare_app.new_data_viewer(QuicklookImageViewer, data=data) for data in bare_app.data_collection)
+    bare_app.gather_current_tab()  # apart
 
     def press_pixel(viewer):
         button = viewer.toolbar.widgetForAction(viewer.toolbar.actions["image:point_selection"])
@@ -5632,15 +5642,15 @@ def test_pixel_pressed_in_another_panel_is_on(bare_app, qtbot, irispy_test_files
         QTest.mouseMove(bare_app.windowHandle(), spot)
         QTest.mouseClick(bare_app.windowHandle(), Qt.LeftButton, Qt.NoModifier, spot)
 
-    for viewer in (sji_viewer, raster_map):
+    for viewer in (first, second):
         assert viewer.toolbar.active_tool is None
         press_pixel(viewer)
         qtbot.wait(20)
         assert viewer.parent().mdiArea().activeSubWindow() is viewer.parent()
         assert getattr(viewer.toolbar.active_tool, "tool_id", None) == "image:point_selection"
-    press_pixel(raster_map)  # the active panel's, which has no other tool to give the click to
-    assert raster_map.toolbar.active_tool.tool_id == "image:point_selection"
-    assert raster_map.toolbar.actions["image:point_selection"].isChecked()
+    press_pixel(second)  # the active one's, which has no other tool to give the click to
+    assert second.toolbar.active_tool.tool_id == "image:point_selection"
+    assert second.toolbar.actions["image:point_selection"].isChecked()
 
 
 def test_a_panel_takes_the_pixel_tool_back_as_another_tool_ends(bare_app, qtbot, irispy_test_files):
@@ -6649,7 +6659,7 @@ def test_the_wheel_over_a_panel_scrolls_a_quicklook_s_tab(bare_app, qtbot, irisp
     curves, bar = bare_app.viewers[-1][-1], bare_app.tab().verticalScrollBar()
     qtbot.waitUntil(lambda: bar.maximum() > 0)
     canvases = [viewer.figure.canvas for viewer in (panel, viewers["spectrum"], curves)]
-    for widget in (*canvases, panel.toolbar, panel.statusBar(), panel.parent()):
+    for widget in (*canvases, panel.toolbar, shared_toolbar(panel).readout, panel.statusBar(), panel.parent()):
         bar.setValue(0)
         wheel(widget, -120)
         assert bar.value() > 0
@@ -6940,24 +6950,25 @@ def test_other_windows_open_once_ticked_below_rows_that_keep_the_strip_in_sight(
     tick(panels, "C II 1336 spectrum")
     qtbot.waitUntil(lambda: not panels._timer.isActive())
     qtbot.wait(20)
+    assert [viewer.toolbar.isVisible() for viewer in bare_app.viewers[-1]].count(True) == 1  # not the ticked ones' too
     assert sliders(bare_app, viewers)["wavelength1"] == (None, 12, None)
     [line] = [artist.plot_artist for artist in made["spectrum"].layers if artist.state.visible]
     np.testing.assert_array_equal(line.get_ydata(), cube(c2)[60, 12])
     assert len(bare_app.viewers[-1]) == count + 2  # made once
-    # the three rows laid out in a window that leaves each 240 pixels keep the strip in sight, where it ran off the
-    # lower edge; one that leaves them 220 is scrolled instead
+    # the three rows laid out in a window that leaves each 210 pixels keep the strip in sight, where it ran off the
+    # lower edge; one that leaves them 190 is scrolled instead
     tall = panels.parent().height()
-    for each, expected, on in ((240, 240, False), (220, 280, True)):
+    for each, expected, on in ((210, 210, False), (190, 250, True)):
         bare_app.resize(1600, bare_app.height() + tall + 3 * each - tab.maximumViewportSize().height())
         assert tab.maximumViewportSize().height() == tall + 3 * each
         tick(panels, "C II 1336 λ–time", on=on)  # laid out again, the window's spectrum in the row either way
         qtbot.waitUntil(lambda: not panels._timer.isActive())
         assert viewers["map"].viewer_size[1] == expected
         assert tab.verticalScrollBar().maximum() == max(3 * expected - 3 * each, 0)
-    # a result below them, read more than the strip, gives each row 280 where they would be left 240
-    bare_app.resize(1600, bare_app.height() + 4 * 240 - 3 * 220)
+    # a result below them, read more than the strip, gives each row 250 where they would be left 210
+    bare_app.resize(1600, bare_app.height() + 4 * 210 - 3 * 190)
     menu_action(viewers["map"], "Row at the point").trigger()
-    assert viewers["map"].viewer_size[1] == 280
+    assert viewers["map"].viewer_size[1] == 250
 
 
 def test_a_removed_dataset_s_rows_turn_gray_and_the_others_still_tick(bare_app, qtbot, irispy_test_files):
@@ -7609,6 +7620,7 @@ def slit_jaws(irispy_test_files):
 
 def test_a_slit_jaw_only_quicklook_turns_its_panels_on_and_off(bare_app, qtbot, irispy_test_files):
     # the Panels list, though without a raster there is no point and no Point window
+    bare_app.resize(1600, 900)  # with room for both square
     bare_app.show()  # which gives the images' canvases the sizes that make them square
     viewers = quicklook(bare_app, slit_jaws(irispy_test_files))
     panels = panels_list(bare_app)
@@ -8042,9 +8054,342 @@ def test_analyze_runs_a_right_click_entry_on_the_panel_s_data(bare_app, qtbot, i
     assert "No analysis takes this panel's data (grayed)" in offered(viewer)
 
 
-def test_the_panels_have_small_toolbar_icons(bare_app, scans):
+def activate(viewer):
+    """Make the viewer's window the active one, as a click on its title bar does."""
+    viewer.parent().mdiArea().setActiveSubWindow(viewer.parent())
+
+
+def tool_on(viewer):
+    return getattr(viewer.toolbar.active_tool, "tool_id", None)
+
+
+def drag(viewer, start, end):
+    """Drag the mouse from one data position of the viewer to another, in a main window shown, as `mouse_click` clicks."""
+    canvas = viewer.figure.canvas
+    canvas.draw()
+    ratio, height = canvas.device_pixel_ratio, canvas.figure.bbox.height
+    places = [viewer.axes.transData.transform(place) for place in (start, end)]
+    first, last = (QPoint(round(x / ratio), round((height - y) / ratio)) for x, y in places)
+    QTest.mousePress(canvas, Qt.LeftButton, Qt.NoModifier, first)
+    for at in ((first + last) / 2, last):
+        QTest.mouseMove(canvas, at)
+    QTest.mouseRelease(canvas, Qt.LeftButton, Qt.NoModifier, last)
+
+
+def test_a_quicklook_has_one_toolbar_that_of_the_viewer_last_clicked(bare_app, qtbot, scans):
+    # each panel had its own, whose menus a narrow one hid
+    bare_app.resize(1440, 900)
+    bare_app.show()
     viewers = quicklook(bare_app, [scans[1]])  # a stack, with its λ–scan panel
-    assert {panel.toolbar.iconSize().width() for panel in _viewers(viewers)} == {16}  # glue-qt's are 25 px
+    raster_map, tab = viewers["map"], bare_app.tab()
+    menu_action(raster_map, POINT_CURVES).trigger()
+    curves = bare_app.viewers[-1][-1]
+    shared = shared_toolbar(raster_map)
+    qtbot.waitUntil(lambda: tab.verticalScrollBar().maximum() > 0)
+    assert tab.verticalScrollBar().value() > 0  # to the curves, the toolbar still in sight above them
+    assert shared.geometry().topLeft() == QPoint(0, 0)
+    assert shared.geometry().bottom() < tab.viewport().y()
+    every = [*_viewers(viewers), curves, bare_app.new_data_viewer(ImageViewer, data=scans[1])]  # the user's own
+    for viewer in every:
+        activate(viewer)
+        assert [each for each in every if each.toolbar.isVisible()] == [viewer]
+        assert viewer.toolbar.isEnabled()
+        assert shared_toolbar(viewer) is shared
+        assert viewer.toolbar.iconSize().width() == 16  # glue-qt's are 25 px
+    # a window of no viewer, or none, leaves the one before its toolbar, tool and blue frame
+    activate(raster_map)
+    raster_map.toolbar.actions["mpl:zoom"].trigger()
+    for window in (point_window(bare_app).parent(), None):
+        tab.setActiveSubWindow(window)
+        assert (raster_map.toolbar.isVisible(), raster_map.toolbar.isEnabled()) == (True, True)
+        assert "border: 2px" in raster_map.styleSheet()
+        assert tool_on(raster_map) == shared.tool == "mpl:zoom"
+        activate(raster_map)
+    raster_map.toolbar.actions["mpl:zoom"].trigger()  # off again
+    assert (tool_on(raster_map), shared.tool) == ("image:point_selection", None)
+
+
+def test_the_toolbar_works_back_in_a_tab_left_with_the_point_window_active(bare_app, qtbot, irispy_test_files):
+    # where glue-qt marks no viewer as the active one, which grayed it
+    bare_app.show()
+    raster_map = quicklook(bare_app, sit_and_stare(irispy_test_files))["map"]
+    here = bare_app.tab_widget.currentIndex()
+    bare_app.tab().setActiveSubWindow(point_window(bare_app).parent())
+    bare_app.tab_widget.setCurrentIndex(0)
+    bare_app.tab_widget.setCurrentIndex(here)
+    qtbot.waitUntil(raster_map.toolbar.isEnabled)
+    assert "border: 2px" in raster_map.styleSheet()
+
+
+def test_a_tool_chosen_is_for_the_next_press_on_whichever_panel(bare_app, qtbot, irispy_test_files):
+    bare_app.resize(1440, 900)
+    bare_app.show()
+    qtbot.waitUntil(bare_app.isActiveWindow)
+    raster, sji = sit_and_stare(irispy_test_files)
+    viewers = quicklook(bare_app, [raster, sji])
+    raster_map, spectrum, [sji_viewer] = viewers["map"], viewers["spectrum"], viewers["sji"]
+
+    def limits(viewer):
+        return viewer.state.x_min, viewer.state.x_max
+
+    def place():
+        return tuple(bare_app.data_collection.subset_groups[0].subset_state.slices[:2])
+
+    # Zoom chosen on the map zooms the slit-jaw image dragged on, its first press, and moves no point
+    activate(raster_map)
+    raster_map.toolbar.actions["mpl:zoom"].trigger()
+    before, at = (limits(raster_map), limits(sji_viewer)), place()
+    height, width = sji.shape[1:]
+    drag(sji_viewer, (width * 0.4, height * 0.4), (width * 0.6, height * 0.6))
+    qtbot.waitUntil(lambda: tool_on(sji_viewer) == "image:point_selection")  # used, so Point again
+    assert limits(raster_map) == before[0]
+    assert np.ptp(limits(sji_viewer)) < 0.5 * np.ptp(before[1])
+    assert place() == at
+    # used there, it does not go along to the next panel, whose click moves the point at once
+    mouse_click(raster_map, 40, 12)
+    assert (tool_on(raster_map), place()) == ("image:point_selection", (slice(40, 41), slice(12, 13)))
+    # kept while the Point window is active, it is not left on in the map's toolbar, out of sight, for its next press
+    raster_map.toolbar.actions["mpl:zoom"].trigger()
+    bare_app.tab().setActiveSubWindow(point_window(bare_app).parent())
+    assert tool_on(raster_map) == "mpl:zoom"
+    drag(sji_viewer, (width * 0.4, height * 0.4), (width * 0.6, height * 0.6))
+    assert tool_on(raster_map) is None
+    activate(raster_map)
+    # on the spectrum, where glue keeps Zoom on after its use
+    raster_map.toolbar.actions["mpl:zoom"].trigger()
+    low, high = limits(spectrum)
+    bottom, top = spectrum.axes.get_ylim()
+    band = raster_map.state.slices
+    drag(spectrum, (low + 0.4 * (high - low), bottom / 2), (low + 0.6 * (high - low), top / 2))
+    assert np.ptp(spectrum.axes.get_xlim()) < 0.5 * (high - low)
+    assert raster_map.state.slices == band  # no wavelength clicked
+    mouse_click(raster_map, 50, 14)
+    assert (tool_on(raster_map), place()) == ("image:point_selection", (slice(50, 51), slice(14, 15)))
+    # Region selects a range on the spectrum, which has no other, but a box past it, and picks no wavelength
+    activate(raster_map)
+    raster_map.toolbar.actions["select:rectangle"].trigger()
+    activate(spectrum)
+    assert tool_on(spectrum) == "select:xrange"
+    activate(sji_viewer)
+    assert tool_on(sji_viewer) == "select:rectangle"
+    (low, high), y = spectrum.axes.get_xlim(), np.mean(spectrum.axes.get_ylim())
+    drag(spectrum, (low + 0.4 * (high - low), y), (low + 0.6 * (high - low), y))
+    assert isinstance(bare_app.data_collection.subset_groups[-1].subset_state, RangeSubsetState)
+    assert raster_map.state.slices == band
+    # Point goes to no viewer of the user's own, whose dataset it would move the point to
+    cube = Data(label="cube", values=np.zeros((4, 5)))
+    bare_app.data_collection.append(cube)
+    own = bare_app.new_data_viewer(ImageViewer, data=cube)
+    activate(raster_map)
+    raster_map.toolbar.actions["image:point_selection"].trigger()
+    activate(own)
+    assert tool_on(own) is None
+    # and a press on a table, which has no figure, uses a tool too
+    bare_app.data_collection.append(Data(label="column", values=np.arange(5)))
+    table = bare_app.new_data_viewer(TableViewer, data=bare_app.data_collection[-1])
+    activate(raster_map)
+    raster_map.toolbar.actions["mpl:zoom"].trigger()
+    QTest.mouseClick(table.findChild(QtWidgets.QTableView).viewport(), Qt.LeftButton)
+    assert bare_app.tab().activeSubWindow() is table.parent()
+    mouse_click(raster_map, 40, 12)
+    assert place() == (slice(40, 41), slice(12, 13))
+
+
+def test_the_keys_pressed_on_the_quicklook_s_toolbar_are_its_panel_s(bare_app, qtbot, irispy_test_files):
+    # which has the keyboard after a click on one of its tools
+    bare_app.show()
+    raster_map = quicklook(bare_app, sit_and_stare(irispy_test_files))["map"]
+    activate(raster_map)
+    shared = shared_toolbar(raster_map)
+    raster_map.toolbar.actions["mpl:zoom"].trigger()
+    QTest.keyClick(shared, Qt.Key_Escape)
+    assert (tool_on(raster_map), shared.tool) == ("image:point_selection", None)
+    at = coordinator(bare_app.data_collection).point.slices[0].start
+    QTest.keyClick(raster_map.toolbar, Qt.Key_F)
+    qtbot.waitUntil(lambda: coordinator(bare_app.data_collection).point.slices[0].start == at + 1)
+
+
+def test_a_press_on_the_toolbar_is_its_viewer_s_also_with_another_window_active(bare_app, qtbot, irispy_test_files):
+    # glue gives a key, and the time entries act on, the active window: "Step on" raised with the Point window active
+    bare_app.show()
+    qtbot.waitUntil(bare_app.isActiveWindow)
+    raster_map = quicklook(bare_app, sit_and_stare(irispy_test_files))["map"]
+    toolbar, tab = raster_map.toolbar, bare_app.tab()
+    at = coordinator(bare_app.data_collection).point.slices[0].start
+    for window in (point_window(bare_app).parent(), panels_list(bare_app).parent()):
+        tab.setActiveSubWindow(window)
+        QTest.mouseClick(toolbar.widgetForAction(toolbar.actions["mpl:home"]), Qt.LeftButton)
+        assert tab.activeSubWindow() is raster_map.parent()
+        assert tool_on(raster_map) == "image:point_selection"
+        assert toolbar.hasFocus()  # for its tools' keys
+        toolbar.actions["solar:step_on"].trigger()
+        QTest.keyClick(toolbar, Qt.Key_F)
+        at += 2
+        qtbot.waitUntil(lambda: coordinator(bare_app.data_collection).point.slices[0].start == at)
+
+
+def test_the_value_under_the_mouse_shows_beside_the_toolbar(bare_app, qtbot, irispy_test_files):
+    skip_without_a_font(bare_app)
+    bare_app.resize(1800, 900)
+    bare_app.show()
+    viewers = quicklook(bare_app, sit_and_stare(irispy_test_files))
+    raster_map = viewers["map"]
+    shared = shared_toolbar(raster_map)
+
+    def shown():
+        return shared.readout.text(), shared.readout.toolTip()
+
+    def text_at(x, y):
+        return raster_map.toolbar.tools["solar:cursor_readout"].describe(x, y)
+
+    mouse(raster_map, "motion_notify_event", 40, 12)
+    whole = text_at(40, 12)
+    assert whole.endswith(raster_map.state.layers[0].attribute.label)
+    assert " (world)" not in whole
+    assert shown() == (whole, whole)
+    assert raster_map.statusBar().currentMessage() == ""
+    # its end cut where the tools leave it less, but not in its tooltip, and whole again
+    needs = shared.readout.fontMetrics().horizontalAdvance(whole)
+    for width in (needs // 2, 2 * needs):
+        bare_app.resize(bare_app.width() + width - shared.readout.width(), 900)
+        qtbot.waitUntil(lambda: shared.readout.width() == width)
+        text, tip = shown()
+        assert tip == whole
+        assert (text == whole) if width > needs else (text.endswith("…") and whole.startswith(text[:-1]))
+    # another wavelength's under the still mouse
+    raster_map.state.slices = (0, 0, raster_map.state.slices[2] + 1)
+    qtbot.waitUntil(lambda: shown() == (text_at(40, 12), text_at(40, 12)) != (whole, whole))
+    # nor over the spectrum, which has no readout, and nothing once turned off
+    QtWidgets.QApplication.sendEvent(viewers["spectrum"], QEvent(QEvent.Type.Enter))
+    assert shown() == ("", "")
+    mouse(raster_map, "motion_notify_event", 40, 12)
+    assert shown() != ("", "")
+    raster_map.toolbar.actions["solar:cursor_readout"].trigger()
+    assert shown() == ("", "")
+
+
+def test_the_value_beside_the_toolbar_is_that_of_the_viewer_under_the_mouse(bare_app, qtbot, irispy_test_files):
+    bare_app.resize(1440, 900)
+    bare_app.show()
+    viewers = quicklook(bare_app, sit_and_stare(irispy_test_files))
+    cube = Data(label="cube", **{"Counts (world)": np.arange(3 * 20 * 20.0).reshape(3, 20, 20)})
+    bare_app.data_collection.append(cube)
+    first, second = (bare_app.new_data_viewer(ImageViewer, data=cube) for _ in range(2))
+    qtbot.wait(20)  # their figures take the room of their toolbars
+    shared = shared_toolbar(first)
+    for viewer in (first, second):
+        QtWidgets.QApplication.sendEvent(viewer, QEvent(QEvent.Type.Enter))
+        assert shared.readout.toolTip() == ""
+        mouse(viewer, "motion_notify_event", 7.2, 7.2)
+        assert shared.readout.toolTip() == "147 | 7 7 | Counts (world)"  # of the position alone '(world)' is dropped
+    # the first steps while the mouse is over the second, which reads the same
+    first.state.slices = (1, 0, 0)
+    qtbot.wait(200)
+    assert shared.readout.toolTip() == "147 | 7 7 | Counts (world)"
+    # another panel chosen by its title bar, beside whose tools the second's value would stay, or come back as it steps
+    activate(viewers["map"])
+    second.state.slices = (1, 0, 0)
+    qtbot.wait(200)
+    assert shared.readout.toolTip() == ""
+    # nor does that of a panel turned off
+    panels = panels_list(bare_app)
+    mouse(viewers["spectrogram"], "motion_notify_event", 5, 5)
+    assert shared.readout.toolTip() != ""
+    tick(panels, viewers["spectrogram"].state.title, on=False)
+    qtbot.waitUntil(lambda: not panels._timer.isActive())
+    assert shared.readout.toolTip() == ""
+
+
+def test_a_viewer_moved_from_a_quicklook_s_tab_takes_its_toolbar_along(bare_app, qtbot, irispy_test_files):
+    bare_app.show()
+    raster, sji = sit_and_stare(irispy_test_files)
+    viewers = quicklook(bare_app, [raster, sji])
+    shared, here = shared_toolbar(viewers["map"]), bare_app.tab_widget.currentIndex()
+    own = bare_app.new_data_viewer(ImageViewer, data=sji)
+    assert shared_toolbar(own) is shared
+    # a toolbar the user moved, enlarged and locked in another tab comes back so, however often it is moved
+    bare_app.new_tab()
+    bare_app.move_viewer_to_tab(own, here + 1)
+    QtWidgets.QMainWindow.addToolBar(own, Qt.BottomToolBarArea, own.toolbar)
+    own.toolbar.setIconSize(QSize(32, 32))
+    own.toolbar.setMovable(False)
+    count = own.toolbar.receivers(own.toolbar.tool_activated)
+    for _ in range(2):
+        bare_app.move_viewer_to_tab(own, here)
+        assert shared_toolbar(own) is shared
+        assert own.toolbar.iconSize().width() == 16
+        bare_app.move_viewer_to_tab(own, here + 1)
+        assert (own.toolbar.parentWidget(), own.toolbar.isEnabled(), shared_toolbar(own)) == (own, True, None)
+        assert own.toolBarArea(own.toolbar) == Qt.BottomToolBarArea
+        assert (own.toolbar.iconSize().width(), own.toolbar.isMovable()) == (32, False)
+        assert own.toolbar.receivers(own.toolbar.tool_activated) == count
+    assert own.toolbar.isVisible()
+    shared.say("the quicklook's")
+    QtWidgets.QApplication.sendEvent(own, QEvent(QEvent.Type.Enter))
+    mouse(own, "motion_notify_event", 5, 5)  # its own status bar again
+    assert own.statusBar().currentMessage().endswith(sji.main_components[0].label)
+    assert shared.readout.toolTip() == "the quicklook's"
+    # closed in the quicklook's tab, it leaves the toolbar to the panel active before it
+    bare_app.move_viewer_to_tab(own, here)
+    activate(viewers["spectrogram"])
+    activate(own)
+    own.close(warn=False)
+    qtbot.waitUntil(viewers["spectrogram"].toolbar.isVisible)
+    assert bare_app.tab().activeSubWindow() is viewers["spectrogram"].parent()
+
+
+def test_a_result_moved_to_another_tab_lets_its_closed_quicklook_s_toolbar_go(bare_app, qtbot, irispy_test_files):
+    # which stayed connected to it: each time the mouse entered its figure, the toolbar Qt had deleted raised
+    raster_map = quicklook(bare_app, sit_and_stare(irispy_test_files))["map"]
+    toolbar, here = weakref.ref(shared_toolbar(raster_map)), bare_app.tab_widget.currentIndex()
+    menu_action(raster_map, "Light curves at the point").trigger()
+    result = bare_app.viewers[-1][-1]
+    bare_app.move_viewer_to_tab(result, 0)
+    bare_app.close_tab(here, warn=False)
+    del raster_map
+    qtbot.wait(20)  # the tab is deleted
+    gc.collect()
+    assert toolbar() is None
+    result.parent().close()  # its close box, which glue-qt does not mark it closed by
+    assert result._closed
+
+
+def test_reset_session_closes_a_quicklook_without_an_error(qtbot, irispy_test_files):
+    # a toolbar put back in its closing viewer resized the canvas of the scatter layers already removed
+    glue_solar.setup()
+    app = GlueApplication()  # not given to qtbot, as Reset Session deletes it
+    app.show()
+    quicklook(app, sit_and_stare(irispy_test_files))
+    qtbot.wait(20)  # drawn
+    qtbot.addWidget(app._reset_session())
+    qtbot.wait(20)
+
+
+def test_a_panel_turned_off_leaves_the_toolbar_to_the_one_active_before(bare_app, qtbot, irispy_test_files):
+    bare_app.show()
+    viewers = quicklook(bare_app, slit_jaws(irispy_test_files))
+    first, second = viewers["sji"]
+    panels = panels_list(bare_app)
+    assert bare_app.tab().activeSubWindow() is first.parent()  # not the Panels list, no panel then marked as the active
+    activate(second)
+    activate(first)
+    tick(panels, "SJI 1400", on=False)
+    qtbot.waitUntil(lambda: not panels._timer.isActive())
+    assert bare_app.tab().activeSubWindow() is second.parent()
+    assert [viewer.toolbar.isVisible() for viewer in (first, second)] == [False, True]
+    tick(panels, "SJI 2796", on=False)  # with none left it is grayed
+    qtbot.waitUntil(lambda: not panels._timer.isActive())
+    assert not first.toolbar.isEnabled()
+    assert not second.toolbar.isEnabled()
+    tick(panels, "SJI 2796")  # the last one again, which Qt still counts as the active one
+    qtbot.waitUntil(lambda: not panels._timer.isActive())
+    assert (second.toolbar.isVisible(), second.toolbar.isEnabled()) == (True, True)
+    assert "border: 2px" in second.styleSheet()
+    tick(panels, "SJI 2796", on=False)
+    tick(panels, "SJI 1400")
+    qtbot.waitUntil(lambda: not panels._timer.isActive())
+    mouse_click(first, 5, 5)
+    assert (first.toolbar.isVisible(), first.toolbar.isEnabled()) == (True, True)
 
 
 def test_the_point_window_fits_its_columns(bare_app, qtbot, scans):
