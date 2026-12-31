@@ -295,6 +295,11 @@ def test_irispy_s_cube_of_a_raster_with_lost_exposures_keeps_its_axes(lost, cut,
     assert labels(data)[-3:] == ["Longitude", "Latitude", "Wavelength"]
 
 
+def test_irispy_s_cube_of_a_raster_with_no_pointing_at_all_opens(stack_paths):
+    # as irispy's own test file of a data gap, r00066, which has no exposure to probe from
+    assert labels(loaded(irispy_cube(stack_paths, np.zeros((3, 8)))))[0] == "Time (Utc)"
+
+
 def test_irispy_s_cube_of_a_sit_and_stare_raster_opens_a_map_of_its_exposures(irispy_test_files):
     # of one scan, as irispy reads any one file, and less than a slit pixel of drift: its map was one pixel wide
     data = loaded(irispy_cube([find_irispy_test_file(irispy_test_files, SIT_AND_STARE)])[:, :5])
