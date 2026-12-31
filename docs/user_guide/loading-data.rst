@@ -186,8 +186,8 @@ next to the ASDF file: a view reads only the parts of the files it shows.
   included. Press "Apply", and a point on one reaches the others, and one draws over another. A
   point or frame outside another dataset's times reaches nothing there, so a mosaic's tiles that
   start later draw blank at the first frame.
-- A region on a raster's map selects, on its context imager, a band across the frames taken at the
-  region's steps, not only the region's place.
+- Once linked, a region on a raster's map selects, on its context imager, a band across the frames
+  taken at the region's steps, not only the region's place.
 - "Link helioprojective coordinates" links them to IRIS data by position and nearest time. A point
   more than half a step past a scanning raster's first or last step doesn't reach it. It leaves the
   times of two DKIST datasets unlinked, so a point on one reaches the other only after "Apply".
@@ -295,8 +295,8 @@ glue's toolbar, select both datasets, then choose "Create advanced link → Astr
   frame taken at the first step gets the scan before its own, where a click on it gets its own.
 - A region on a linked SST cube selects the IRIS pixels, and another SST cube's, in the cube's scan
   nearest each frame's or scan's time; it selects nothing on a map, which has no time.
-- SST cubes are placed by their files' own pointing, which can differ from cube to cube: two cubes of
-  2024-07-05 sit 1.7 to 1.9 arcsec apart.
+- SST cubes are placed by their files' own pointing, so two cubes of one observation can sit an
+  arcsecond or two apart.
 
 The links don't allow for the Sun's rotation, 13° a day, between a map and the IRIS data. Correct the
 IRIS pointing with :ref:`"IRIS: shift pointing…" <glue_solar_users_guide_iris_pointing>`. Where data

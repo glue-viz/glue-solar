@@ -1014,8 +1014,8 @@ _ROOM = (1, 0.25, 0.5, 0.25)
 # A color bar's gap from the Image viewer's axes and width, in inches
 _BAR = (0.1, 0.15)
 # The room it takes with its ticks and unit, in inches, and more for each point of the tick labels' size: measured with
-# numbers as long as '−0.00025'
-_BAR_ROOM = (0.4, 0.085)
+# numbers as long as '−0.000100'
+_BAR_ROOM = (0.4, 0.092)
 
 
 class _ColorBarAxes(Axes):
