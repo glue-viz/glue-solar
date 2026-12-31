@@ -309,6 +309,11 @@ def _within(data):
     return [(name, wave) for name, wave in lines_of(data) if np.nanmin(wavelengths) <= wave <= np.nanmax(wavelengths)]
 
 
+def line_choices(data):
+    """The main lines within the wavelengths of ``data`` for a rest wavelength's list, as {'C II 1334.5326': 1334.5326}."""
+    return {f"{name} {wave}": wave for name, wave in _within(data)}
+
+
 def rest_wavelength(data):
     """
     The rest wavelength of the line in ``data``, in Angstrom, or None: ``meta['rest_wavelength']`` where set,
@@ -634,7 +639,7 @@ def rest_wavelength_iris(data, data_collection):
     Set ``meta['rest_wavelength']`` of ``data`` to a main line picked or a wavelength typed, or remove it for none.
     """
     _check_wavelength(data)
-    choices = {f"{name} {wave}": wave for name, wave in _within(data)}
+    choices = line_choices(data)
     rest = rest_wavelength(data)
     shown = next((text for text, wave in choices.items() if wave == rest), "" if rest is None else str(rest))
     items = list(choices) if shown in choices else [shown, *choices]

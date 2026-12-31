@@ -313,7 +313,7 @@ def test_the_maps_fit_at_the_point_is_drawn_over_its_spectrum(app, qtbot, scan_p
         head, speed, *_ = log.toPlainText().splitlines()
         assert head == f"Point in {maps.label}"
         velocity, error = maps["velocity_1"][pixel], maps["velocity_1 error"][pixel]
-        assert speed == f"velocity_1 = {velocity:.8g} ± {error:.2g} km / s"
+        assert speed == f"velocity_1 = {velocity:.8g} ± {error:.2g} km / s from {REST} Å"
         assert re.search(r"^quality = \d: ", log.toPlainText(), re.MULTILINE)
     state.x_display_unit = "km / s"
     x, y = drawn(tools)
@@ -583,6 +583,46 @@ def test_a_line_tied_by_the_separation_of_two_main_lines_is_the_second(separatio
         assert line_rests(model, 1393.76, main_lines()) == [rest, 1393.76]
 
 
+HE_I, C_II = 10830.25011, 1335.7079  # the rest wavelengths of their windows
+
+
+@pytest.mark.parametrize(
+    ("rest", "centers", "tie", "chosen", "rests"),
+    [
+        (HE_I, [HE_I, 10829.6], None, [None, HE_I], [HE_I, HE_I]),  # its second component, 18 km / s blue
+        (HE_I, [10829.09, 10829.6], None, [None, HE_I], [10829.09115, HE_I]),  # beside the weak line, which keeps its own
+        (HE_I, [10829.09, 10830.3], None, [None, 10830.3], [10829.09115, 10830.3]),
+        (C_II, [1335.2], None, [1334.5326], [1334.5326]),  # 150 km / s red, as in a flare
+        (1393.76, [1393.76, 1393.33], None, [None, 1393.33], [1393.76, 1393.33]),  # Ni II in absorption beside Si IV
+        # He I 60 km / s blue, nearer Si I 10827.09 Å: the line tied to the one chosen by the two's separation, either way
+        (HE_I, [10828.08, 10828.08 - 1.15896], 0, [HE_I, None], [HE_I, 10829.09115]),
+        (HE_I, [10828.08 - 1.15896, 10828.08], 0, [None, HE_I], [10829.09115, HE_I]),
+        # the center of one chosen that is no main line, and Ni II by its separation from Si IV as with none chosen
+        (1393.76, [1393.7, 1393.7], 0, [1393.8, None], [1393.8, 1393.8]),
+        (1393.76, [1393.76, 1393.33], 0, [1393.8, None], [1393.8, 1393.33]),
+        # three lines at one center: the one chosen for the last is that of all; and one typed for a line is not that of
+        # a line tied to another, 0.01 Å from where its tie places it
+        (1393.76, [1393.7, 1393.7, 1393.7], 0, [None, None, 1393.8], [1393.8, 1393.8, 1393.8]),
+        (1393.76, [1393.2, 1393.76, 1393.66], 1, [1393.65, None, None], [1393.65, 1393.76, 1393.76]),
+        # a rest wavelength set 0.02 Å off moves a main line chosen as the others, and no other wavelength
+        (C_II + 0.02, [1334.55, 1335.73], None, [1334.5326, None], [1334.5526, C_II + 0.02]),
+        (C_II + 0.02, [1334.55, 1335.73], None, [None, C_II + 0.02], [1334.5526, C_II + 0.02]),
+        (C_II + 0.02, [1334.55, 1335.73], None, [None, 1335.2], [1334.5526, 1335.2]),
+    ],
+)
+def test_a_rest_wavelength_chosen_is_the_line_s_and_leaves_the_others_theirs(rest, centers, tie, chosen, rests):
+    lines = [(name, air) for name, air, _ in GROUND_LINES] if rest == HE_I else main_lines()
+    speeds = [(center / rest - 1) * constants.c.to_value("km / s") for center in centers]
+    for unit, x in (("Angstrom", centers), ("km / s", speeds)):
+        fitter = GaussianConstantFitter(components=[_component(models.Gaussian1D()) for _ in centers])
+        for (leaf, _), wave in zip(fitter.components, chosen, strict=True):
+            leaf.meta["chosen_rest"] = wave
+        for line in range(len(x) if tie is None else tie + 1, len(x)):  # each line after it is tied to it
+            fitter.components[line][1]["mean"]["tie"] = (tie, x[line] - x[tie])
+        model = fitter.model_cls(**{f"mean_{line}" if len(x) > 1 else "mean": start for line, start in enumerate(x)})
+        assert line_rests(model, rest, lines, *fit_maps._to_angstrom(unit, rest)) == rests
+
+
 def test_the_profile_fit_of_a_window_maps_every_spectrum_into_one_linked_dataset(app, qtbot, scan_path, calls, once):
     [raster] = raster_data([scan_path], ["Si IV 1403"])
     collection = app.data_collection
@@ -706,7 +746,10 @@ def test_a_spectrum_with_fewer_samples_than_free_parameters_is_not_fitted(app, q
 
 
 def test_the_fit_reaches_the_window_in_angstrom_with_its_settings(app, qtbot, monkeypatch, scan_path, calls):
-    """A fit of DN / s, in nm, with a fixed background and a bound set in Settings, reaches the window in Angstrom."""
+    """
+    A fit of DN / s, in nm, with a fixed background, a bound and a rest wavelength set in Settings, reaches the window in
+    Angstrom.
+    """
     [raster] = raster_data([scan_path], ["Si IV 1403"])
     app.data_collection.append(raster)
 
@@ -717,6 +760,7 @@ def test_the_fit_reaches_the_window_in_angstrom_with_its_settings(app, qtbot, mo
         _, _, lower, upper, *_ = dialog.rows["mean_1"]
         lower.setText("140.27")
         upper.setText("140.29")
+        dialog.rests[1].setEditText("1402.7")
 
     tools = profile(app, raster, "nm")
     tools.viewer.state.layers[0].attribute = raster.id[f"{raster.main_components[0].label} DN / s"]
@@ -734,6 +778,11 @@ def test_the_fit_reaches_the_window_in_angstrom_with_its_settings(app, qtbot, mo
     assert LINE[0] <= wavelengths[0].value < wavelengths[-1].value <= LINE[1]
     assert str(call["data_unit"]) == "DN_IRIS_FUV / s"
     assert maps.get_component("integrated_intensity_1").units == str(call["data_unit"] * u.AA)
+    assert " km / s from 1402.7 Å" in tools.ui.text_log.toPlainText()
+    assert maps.label == f"{raster.label} Gaussian fit 1402.7"
+    assert maps.meta["fit_rest_wavelengths"] == [None, 1402.7]
+    velocity = (maps["mean_1"] / 1402.7 - 1) * constants.c.to_value("km / s")
+    np.testing.assert_allclose(maps["velocity_1"], velocity, atol=1e-6)
 
 
 def test_a_parameter_fitted_at_a_bound_of_0_has_quality_3(app, qtbot, monkeypatch, scan_path):

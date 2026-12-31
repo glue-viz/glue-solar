@@ -61,7 +61,7 @@ from matplotlib.colors import to_hex, to_rgb
 from matplotlib.lines import Line2D
 from matplotlib.text import Text
 from qtpy.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt
-from qtpy.QtGui import QCursor, QDesktopServices, QIcon, QKeySequence, QWheelEvent
+from qtpy.QtGui import QCursor, QDesktopServices, QFocusEvent, QIcon, QKeySequence, QWheelEvent
 from qtpy.QtTest import QTest
 from qtpy.QtWidgets import (
     QApplication,
@@ -95,7 +95,7 @@ from astropy.wcs import WCS
 from sunpy.coordinates import get_earth
 
 import glue_solar
-from glue_solar import describe, glue_patches, tools
+from glue_solar import describe, fitters, glue_patches, tools
 from glue_solar.conftest import MD5, OBS_A, find_irispy_test_file, int16_copy
 from glue_solar.fitters import (
     GaussianConstantFitter,
@@ -582,6 +582,27 @@ from glue_qt.config import keyboard_shortcut
 from glue_solar.quicklook import QuicklookImageViewer
 
 print(*(key in keyboard_shortcut.members[QuicklookImageViewer] for key in (Qt.Key_Tab, Qt.Key_Backspace)))
+
+from glue.core import Data
+from glue_qt.app.application import GlueApplication
+from glue_qt.viewers.profile import ProfileViewer
+
+from astropy.wcs import WCS
+
+app = GlueApplication()
+data = Data(label="C II", flux=[1.0, 2, 1], coords=WCS({"CTYPE1": "WAVE", "CUNIT1": "Angstrom", "CRVAL1": 1334}))
+data.meta["rest_wavelength"] = 1335.7079
+app.data_collection.append(data)
+viewer = app.new_data_viewer(ProfileViewer, data=data)
+viewer.state.x_att = data.world_component_ids[0]
+viewer.toolbar.active_tool = "profile-analysis"
+
+from glue_solar.fitters import GaussianConstantFitter, _Settings
+
+_Settings.exec_ = lambda dialog: print(*dialog.choices)
+tools = viewer.toolbar.tools["profile-analysis"]._profile_tools
+tools.fit_function = GaussianConstantFitter
+tools.ui.button_settings.click()
 """
 
 
@@ -591,9 +612,14 @@ def test_plugin_load_leaves_the_readers_libraries_to_the_first_read():
     env = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
     result = subprocess.run([sys.executable, "-c", _PLUGIN_LOAD], env=env, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr[-2000:]
-    # a map made after the plugin loaded still finds its parser, and the quicklook panels take glue-qt's Tab and
-    # Backspace
-    assert result.stdout.splitlines() == ["|", "aia-AIA 171.0 Angstrom 2011-02-15 00:00:00", "True True"]
+    # a map made after the plugin loaded still finds its parser, the quicklook panels take glue-qt's Tab and Backspace, and
+    # the first Profile viewer's Settings lists the window's main lines, though glue loads the fitter only as it opens
+    assert result.stdout.splitlines() == [
+        "|",
+        "aia-AIA 171.0 Angstrom 2011-02-15 00:00:00",
+        "True True",
+        "Automatic C II 1335.6626 C II 1335.7079",
+    ]
 
 
 def test_data_factory_claims_only_iris_files_and_aligned_aia_cutouts(iris_tree):
@@ -3905,6 +3931,85 @@ def test_a_model_saved_and_opened_again_gives_the_same_settings(qtbot, monkeypat
         opened.accept()
 
 
+def test_a_line_s_rest_wavelength_is_picked_or_typed_in_settings(app, qtbot, monkeypatch, tmp_path):
+    """
+    Settings lists the main lines within the window for each line, 'Automatic' first: a line picked by name, in any case,
+    or a wavelength typed is in the report, saved with the model and kept as components come and go; text that is no
+    positive number is refused, and the choice is gray where the window has no rest wavelength, so no velocities.
+    """
+    wcs = WCS({"CTYPE1": "WAVE", "CUNIT1": "Angstrom", "CRPIX1": 1, "CRVAL1": 1334, "CDELT1": 0.026})
+    x = 1334 + 0.026 * np.arange(90)
+    data = Data(label="C II", flux=5 + 30 * np.exp(-0.5 * ((x - 1335.2) / 0.05) ** 2), coords=wcs)
+    app.data_collection.append(data)
+    viewer = app.new_data_viewer(ProfileViewer, data=data)
+    viewer.state.x_att, viewer.state.x_display_unit = data.world_component_ids[0], "Angstrom"
+    viewer.toolbar.active_tool = "profile-analysis"
+    tools = viewer.toolbar.tools["profile-analysis"]._profile_tools
+    tools.fit_function = GaussianConstantFitter
+    tools.rng_mode.state.x_min, tools.rng_mode.state.x_max = 1334, 1336.3
+    enabled = []
+    fit_settings(monkeypatch, tools, lambda dialog: enabled.append(dialog.rests[1].isEnabled()))
+    data.meta["rest_wavelength"] = 1335.7079
+    fit_settings(monkeypatch, tools, lambda dialog: enabled.append(dialog.rests[1].isEnabled()))
+    assert enabled == [False, True]
+
+    def velocity(text):
+        fit_settings(monkeypatch, tools, lambda dialog: dialog.rests[1].setEditText(text))
+        tools.ui.text_log.clear()
+        tools.ui.button_fit.click()
+        tools.wait_for_fit()
+        qtbot.waitUntil(lambda: "center_1" in tools.text_log.toPlainText())
+        return re.search(r"([+-]\S+)(?: ± \S+)? km / s from (.*) Å", tools.text_log.toPlainText()).groups()
+
+    assert velocity("Automatic") == ("-114.00", "1335.7079")
+    assert velocity("c ii 1334.5326") == ("+149.93", "1334.5326")
+    assert velocity(" 1335 ") == ("+44.91", "1335.0")
+    assert velocity("") == ("-114.00", "1335.7079")
+
+    path = str(tmp_path / "model.json")
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (path, ""))
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (path, ""))
+    names = ["Automatic", "C II 1334.5326", "C II 1335.6626", "C II 1335.7079"]
+
+    def shown(dialog):
+        return [box.currentText() for box in dialog.rests.values()]
+
+    def change(dialog):
+        box = dialog.rests[1]
+        assert [box.itemText(index) for index in range(box.count())] == names
+        add_component(dialog, "Gaussian")
+        add_component(dialog, "Lorentzian")
+        for index, text in ((1, names[1]), (2, "1335.2"), (3, names[3])):
+            dialog.rests[index].setCurrentText(text)
+        click(dialog.table, "Remove", 1)  # the first line, those after it renumbered
+        assert shown(dialog) == ["1335.2", names[3]]
+        click(dialog, "Save…")
+        click(dialog, "Mg II two peaks")  # another model
+        assert shown(dialog) == ["Automatic"] * 2
+        click(dialog, "Open…")
+        assert shown(dialog) == ["1335.2", names[3]]
+        edit = dialog.rests[1].lineEdit()
+        QCoreApplication.sendEvent(edit, QFocusEvent(QEvent.FocusIn))  # with the focus, the box completes what is typed
+        for typed, completed in (("1335", "1335"), ("c ii 1334", "c ii 1334.5326")):  # to a line's name, not to 1335.2
+            edit.selectAll()
+            QTest.keyClicks(edit, typed)
+            assert shown(dialog) == [completed, names[3]]
+        for text, said in (("k", "could not convert string to float: 'k'"), ("0", "line 1, 0 Å, is no positive number")):
+            dialog.rests[1].setEditText(text)
+            with pytest.raises(ValueError, match=said):
+                dialog.accept()
+        with open(path) as file:
+            model = json.load(file)
+        for entry in model:
+            del entry["rest_wavelength"]  # as a file of an older version
+        with open(path, "w") as file:
+            json.dump(model, file)
+        click(dialog, "Open…")
+        assert shown(dialog) == ["Automatic"] * 2
+
+    fit_settings(monkeypatch, tools, change)
+
+
 def test_the_iris_fitter_fits_the_lines_added_in_settings(qtbot, monkeypatch):
     wcs = WCS({"CTYPE1": "WAVE", "CUNIT1": "Angstrom", "CRPIX1": 1, "CRVAL1": 1334, "CDELT1": 0.026})
     x = 1334 + 0.026 * np.arange(90)
@@ -4082,7 +4187,7 @@ def test_the_fit_tab_workarounds_install_only_where_glue_qt_needs_them():
     installed = ProfileTools._plot_fit is glue_patches._plot_fit
     assert installed == glue_patches.needs_fit_artists_workaround()  # probes glue-qt's own method
     assert not glue_patches.needs_fit_artists_workaround(glue_patches._plot_fit)
-    installed = ProfileTools._on_settings is glue_patches._on_settings
+    installed = fitters._profile_settings is glue_patches._on_settings  # what `fitters` wraps
     assert installed == (not hasattr(ProfileTools, "_get_fitter") or glue_patches.needs_fitter_settings_workaround())
     assert not glue_patches.needs_fitter_settings_workaround(glue_patches._on_settings)
     assert glue_patches.needs_fitter_settings_workaround()  # glue-qt 0.4.2's opens its own dialog for every fitter
