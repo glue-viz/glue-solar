@@ -3760,10 +3760,12 @@ def _arrange(tab, viewers):
     strip = {
         type(sub.widget()): sub for sub in tab.subWindowList() if isinstance(sub.widget(), (_PointWindow, _Panels))
     }
+    size = tab.maximumViewportSize()  # without the scroll bars, which the layout decides
+    wide = strip[_Panels].sizeHint().width() if _Panels in strip else 0
     if _PointWindow in strip:
         strip[_PointWindow].widget().refresh()  # the rows of the panels shown, which its height follows
+        strip[_PointWindow].resize(max(size.width(), 900) - wide, size.height())  # and whether its columns fit
     tall = max((sub.sizeHint().height() for sub in strip.values()), default=0)  # no scroll bar in the list
-    size = tab.maximumViewportSize()  # without the scroll bars, which the layout decides
     height, least = size.height() - tall, max(len(rows), 2)
     if height < (250 if _results(tab) else 200) * least:
         height = 250 * least
@@ -3773,7 +3775,6 @@ def _arrange(tab, viewers):
         width = max(size.width() - bar.sizeHint().width(), 900)  # beside its vertical scroll bar
     at = bar.value()
     bar.setValue(0)  # which scrolls by moving the windows
-    wide = strip[_Panels].sizeHint().width() if _Panels in strip else 0
     for kind, x, w in ((_PointWindow, 0, width - wide), (_Panels, width - wide, wide)):
         if kind in strip:
             strip[kind].setGeometry(x, height, w, tall)
@@ -3896,6 +3897,13 @@ class _PointWindow(QTableWidget):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._fit_labels()
+
+    def sizeHint(self):
+        """Its header and rows, and a scroll bar if its columns need one: Qt counts it too as long as it shows."""
+        hint, bar = super().sizeHint(), self.horizontalScrollBar()
+        if bar.isVisibleTo(self) and not bar.maximum():
+            hint -= QSize(0, bar.sizeHint().height())
+        return hint
 
     def _fit_labels(self):
         """Make the labels as wide as the widest, or as the readouts leave, elided, but not less than their header."""

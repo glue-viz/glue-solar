@@ -7620,7 +7620,7 @@ def slit_jaws(irispy_test_files):
 
 def test_a_slit_jaw_only_quicklook_turns_its_panels_on_and_off(bare_app, qtbot, irispy_test_files):
     # the Panels list, though without a raster there is no point and no Point window
-    bare_app.resize(1600, 900)  # with room for both square
+    bare_app.resize(2000, 900)  # with room for both square, on Windows too
     bare_app.show()  # which gives the images' canvases the sizes that make them square
     viewers = quicklook(bare_app, slit_jaws(irispy_test_files))
     panels = panels_list(bare_app)
