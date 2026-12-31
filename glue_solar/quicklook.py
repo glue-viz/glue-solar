@@ -3482,6 +3482,8 @@ class _Toolbar(QWidget):
         tab.layout().addWidget(self, 0, 0, Qt.AlignTop)
         tab._solar_toolbar = self
         tab.subWindowActivated.connect(self._turn_to)  # after glue-qt's own
+        # else a map covers the other panels as a spectrum maximized (`_give_options_room`) closes
+        tab.setOption(QMdiArea.DontMaximizeSubWindowOnActivation)
         self._timer = QTimer(self, singleShot=True, interval=0)  # once a closed viewer's window is gone
         self._timer.timeout.connect(self.settle)
 
@@ -3664,6 +3666,33 @@ def _dress(viewer):
     viewer.window_closed.connect(partial(setattr, viewer, "_closed", True))  # glue-qt's close box does not mark it
     viewer.parent().mdiArea()._solar_toolbar.take(viewer)
     viewer.parent().setWindowIcon(viewer.windowIcon())  # glue-solar's (`_create_menu`) on its title bar, not Qt's logo
+    if isinstance(viewer, ProfileViewer):
+        room = partial(_give_options_room, viewer)
+        viewer.toolbar.actions["profile-analysis"].triggered.connect(room)  # after glue-qt's own, which shows or hides them
+        viewer.toolbar.tools["profile-analysis"]._profile_tools.ui.tabs.currentChanged.connect(room)
+
+
+def _give_options_room(viewer, *_):
+    """
+    Maximize the window of ``viewer``, a Profile, while its 'Options' leave it no room: too narrow, its plot was 10
+    pixels wide beside four slit-jaw images; too low, its fit's report showed one line of eleven on a laptop, which
+    'Navigate' and 'Collapse' do not have, whose maps are to be watched. Then give it its place back, unless the user or
+    `_arrange` has.
+    """
+    window, tools = viewer.parent(), viewer.toolbar.tools["profile-analysis"]._profile_tools
+    if not window.isMaximized():
+        vars(viewer).pop("_solar_place", None)  # put back meanwhile
+    enlarged = hasattr(viewer, "_solar_place")  # here, not by the user
+    place = viewer._solar_place if enlarged else window.geometry()
+    cramped = tools.isVisible() and (place.width() < 600 or tools.mode == "fit" and place.height() < 450)
+    if enlarged and not cramped:
+        del viewer._solar_place
+        window.showNormal()
+        window.setGeometry(place)  # Qt's own is as large as the Options needed
+    elif cramped and not window.isMaximized():
+        tab = window.mdiArea()  # which Qt then scrolls to its top
+        viewer._solar_place = place.translated(tab.horizontalScrollBar().value(), tab.verticalScrollBar().value())
+        window.showMaximized()
 
 
 def add_result(viewer):
@@ -3740,8 +3769,8 @@ def _arrange(tab, viewers):
     leave, other windows' in fours, or a cube's ``rows``; then the results (`add_result`) in fours, and light curves
     across the width: in a third of a 1440 pixel wide window their legend and times ran over them. The rows share the
     height the Point window and Panels list below leave them, as two IRIS rows do at 1440×900 or an SST cube's three at
-    1600×1000, but where that is under 200 pixels each, or 250 with results, they are 250 and the tab scrolls. Out of
-    sight, they draw once in sight (`_draw_in_sight`).
+    1600×1000, but where that is under 200 pixels each, or 250 with results, they are 250 and the tab scrolls. One
+    maximized comes back too. Out of sight, they draw once in sight (`_draw_in_sight`).
     """
     if not all(sub.isEnabled() for sub in tab.subWindowList()):  # frames being saved, which a resize ends
         _arrange_soon(tab, 500)
@@ -3792,6 +3821,9 @@ def _arrange(tab, viewers):
             widths = [min(square, room // len(images))] * len(images)
             widths.append(width - sum(widths))
         for c, viewer in enumerate(row):
+            vars(viewer).pop("_solar_place", None)  # its place before (`_give_options_room`)
+            if viewer.parent().isMaximized():
+                viewer.parent().showNormal()
             viewer.move(sum(widths[:c]), r * height // len(rows))
             viewer.viewer_size = (widths[c], height // len(rows))
             if hasattr(viewer, "figure"):  # not a table of results

@@ -44,8 +44,9 @@ Line maps
 
 To take the velocities from a spectrum, drag a range over the line on the "Collapse" or "Fit" tab
 of a Profile viewer of the window, such as a quicklook's spectrum panel (see :ref:`The spectrum
-panel <glue_solar_users_guide_iris_spectrum_panel>`). Then open the dialog: the velocities reach the
-range's ends about a rest wavelength within it.
+panel <glue_solar_users_guide_iris_spectrum_panel>`). Then open the dialog, from the data collection if
+the panel is enlarged over the others: the velocities reach the range's ends about a rest wavelength
+within it.
 
 .. list-table::
    :header-rows: 1
