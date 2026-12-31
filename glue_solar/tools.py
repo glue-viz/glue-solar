@@ -2076,13 +2076,18 @@ class SaveSequenceTool(_SaveEntry, Tool):
                     started = movie(fps=_MOVIE_FPS)
                     started.setup(figure, os.path.join(os.path.dirname(path), f"saving_{uuid4().hex}{suffix}"))
                     writer = started  # finished once set up
-                if stamp is not None:
-                    # a raster's first and last on two lines, as one runs off a narrow map
-                    stamp.set_text(_frame_time(data, _shown_slice(state), 2).replace(" – ", " –\n"))
                 if number is not None:
                     number.set_text(f"frame {index}/{top}")
                 if bar is not None:
                     _place_scale_bar(viewer, *bar)
+                if stamp is not None:
+                    # a raster's first and last on two lines, as one runs off a narrow map
+                    stamp.set_text(_frame_time(data, _shown_slice(state), 2).replace(" – ", " –\n"))
+                    ends = [artist.get_window_extent().x0 for artist in bar or () if artist.get_visible()]
+                    # and broken after the date, then before 'UTC', where it runs off a narrow panel or under the bar
+                    for at in (r"T(?=\d)", r" (?=UTC)"):
+                        if stamp.get_window_extent().x1 > min([viewer.axes.bbox.x1, *ends]):
+                            stamp.set_text(re.sub(at, "\n", stamp.get_text()))
                 for image in viewer.axes.images:
                     if isinstance(image, BaseImageArtist):  # glue's image or density map, held 0.5 s after a resize
                         image.on_release()
