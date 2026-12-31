@@ -704,7 +704,7 @@ class GaussianConstantFitter(AstropyFitter1D):
             if rest is not None:
                 speed = constants.c.to_value(KM_S) / rests[index] * angstrom
                 velocity = speed / angstrom * (zero + angstrom * middle - rests[index])
-                text += f", {velocity:+.2f}{error(moved, speed)} {KM_S} from {rests[index]} Å"
+                text += f"\nvelocity_{index} = {velocity:+.2f}{error(moved, speed)} {KM_S} from {rests[index]} Å"
                 text += f"\nfwhm_velocity_{index} = {speed * fwhm:.2f}{error(by_fwhm, speed)} {KM_S}"
             if not np.isfinite(area):  # a Moffat's, once Settings lets its wings fall so slowly
                 text += f"\nintegrated_intensity_{index} infinite, as alpha is not above 0.5"

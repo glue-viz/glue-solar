@@ -207,14 +207,9 @@ def test_the_report_gives_a_line_as_every_spectrums_maps_do(app, qtbot, monkeypa
     report = dict(row.split(" = ") for row in tools.ui.text_log.toPlainText().splitlines() if " = " in row)
     maps = run(app, qtbot, tools)
     report = {name.strip(): value.split(" ") for name, value in report.items()}
-    velocity = report["center_1"][3:]  # after the center, '±', and its error
     assert report["integrated_intensity_1"][3:] == ["Å", "×", "DN_IRIS_FUV"]
-    for name, (value, _, error, *_), places in (
-        ("velocity_1", velocity, 2),
-        ("fwhm_velocity_1", report["fwhm_velocity_1"], 2),
-        ("integrated_intensity_1", report["integrated_intensity_1"], 3),
-        ("amplitude_0", report["amplitude_0"], 3),
-    ):
+    for name, places in (("velocity_1", 2), ("fwhm_velocity_1", 2), ("integrated_intensity_1", 3), ("amplitude_0", 3)):
+        value, _, error, *_ = report[name]
         assert float(value) == pytest.approx(maps[name][one], abs=2 * 10.0**-places), name
         assert float(error) == pytest.approx(maps[f"{name} error"][one], rel=0.06), name
 
@@ -807,7 +802,7 @@ def test_c_ii_built_in_settings_fits_one_spectrum_then_the_window(app, qtbot, mo
     assert fitted.mean_2.value - fitted.mean_0.value == pytest.approx(1.1756)
     assert [fitted.bounds[f"amplitude_{line}"] for line in (0, 1, 2)] == [(0, None)] * 3
     rests = (1334.5326, 1335.6626, 1335.7079)
-    report = re.findall(r"center_(\d) = .* km / s from (.*) Å", tools.text_log.toPlainText())
+    report = re.findall(r"\nvelocity_(\d) = .* km / s from (.*) Å", tools.text_log.toPlainText())
     assert report == [(str(line), str(rest)) for line, rest in enumerate(rests)]
     recorded = astropy.modeling.fitting.parallel_fit_dask  # one iteration each: this checks the model, not the fits
     monkeypatch.setattr(

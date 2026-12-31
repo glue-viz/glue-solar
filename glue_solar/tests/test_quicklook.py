@@ -2555,6 +2555,7 @@ def test_a_quicklook_lets_its_removed_datasets_go(bare_app, qtbot, irispy_test_f
     if left:  # its toolbar back, and the quicklook's gone
         assert (others[0].toolbar.parentWidget(), others[0].toolbar.isEnabled()) == (others[0], True)
         assert (hasattr(tab, "_solar_toolbar"), tab.viewport().y()) == (False, 0)
+        assert not tab.testOption(QtWidgets.QMdiArea.DontMaximizeSubWindowOnActivation)  # as glue's other tabs
     assert set(deleted) <= {"kept"}  # the point's and the row's
     assert not undo.isEnabled()
     assert (list(collection), list(collection.subset_groups)) == ([kept], [])
@@ -6803,6 +6804,90 @@ def test_a_profile_viewer_opens_below_the_panels(bare_app, qtbot, monkeypatch, i
     bare_app.new_tab()
     image(bare_app, raster, 0, 1).toolbar.tools["profile-viewer"].activate()
     assert not glue_solar.quicklook._results(bare_app.current_tab)
+
+
+def test_a_spectrum_fills_the_tab_while_its_options_need_the_room(bare_app, qtbot, irispy_test_files):
+    # they left its plot 10 pixels beside four slit-jaw images, and the fit's report one line on a laptop
+    raster, sji = sit_and_stare(irispy_test_files)
+    bare_app.resize(1280, 748)
+    bare_app.show()
+    viewers = quicklook(bare_app, [raster, sji])
+    settle(qtbot, point_window(bare_app))
+    spectrum, tab = viewers["spectrum"], bare_app.current_tab
+    window, tools = spectrum.parent(), spectrum.toolbar.tools["profile-analysis"]._profile_tools
+    canvas, report = spectrum.figure.canvas, tools.ui.text_log
+    options, turn_to = spectrum.toolbar.actions["profile-analysis"].trigger, tools.ui.tabs.setCurrentIndex
+
+    def places():
+        return {sub: (sub.geometry(), sub.isMaximized()) for sub in tab.subWindowList() if not sub.isHidden()}
+
+    def report_in_sight():
+        return report.viewport().height() > 12 * report.fontMetrics().lineSpacing()
+
+    # put back by its title bar, not over the others at the size Qt gives it the first time
+    options()
+    turn_to(1)
+    qtbot.waitUntil(report_in_sight)
+    window.showNormal()
+    settle(qtbot, point_window(bare_app))
+    assert not any(sub.geometry().intersects(window.geometry()) for sub in places() if sub is not window)
+    options()
+    turn_to(0)
+    # low, for the report: on the Fit tab alone, as Navigate moves the maps beside it
+    viewers["map"].move(30, 0)  # by the user
+    before = places()
+    options()
+    assert (tools.isVisible(), places()) == (True, before)
+    turn_to(1)
+    assert window.isMaximized()
+    qtbot.waitUntil(report_in_sight)
+    turn_to(0)
+    assert places() == before
+    # narrow, for the plot: on every tab
+    spectrum.viewer_size = 310, window.height()
+    before = places()
+    options()
+    assert places() == before
+    options()
+    assert window.isMaximized()
+    qtbot.waitUntil(lambda: canvas.width() > 300)
+    options()
+    assert places() == before
+    # put back by its title bar meanwhile, it stays so, as one the user maximized does
+    options()
+    window.showNormal()
+    options()
+    assert (window.isMaximized(), tools.isVisible()) == (False, False)
+    window.showMaximized()
+    options()
+    options()
+    assert window.isMaximized()
+    window.showNormal()
+    # a result opened meanwhile, as the maps of 'Fit every spectrum', has every panel in its place, and none enlarged
+    options()
+    menu_action(viewers["map"], "Row at the point").trigger()
+    after = places()
+    assert not any(maximized for _, maximized in after.values())
+    pairs = itertools.combinations([place for place, _ in after.values()], 2)
+    assert not any(one.intersects(other) for one, other in pairs)
+    window.showMaximized()  # by the user, not to come back to its place before that result
+    options()
+    assert window.isMaximized()
+    window.showNormal()
+    # in a tab scrolled, as to that result, it lies at the top, and both come back where they were
+    scroll = tab.verticalScrollBar()
+    scroll.setValue(60)
+    before = places()
+    turn_to(1)
+    options()
+    assert (window.isMaximized(), window.y()) == (True, 0)
+    options()
+    assert (places(), scroll.value()) == (before, 60)
+    # nor is the next panel maximized once it closes
+    options()
+    assert window.isMaximized()
+    spectrum.close(warn=False)
+    assert not any(maximized for _, maximized in places().values())
 
 
 def test_a_result_moved_to_another_tab_closes_after_its_first_tab(bare_app, qtbot, irispy_test_files):

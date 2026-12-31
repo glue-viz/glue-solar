@@ -253,6 +253,14 @@ glue-solar's "Main lines" and "Velocity axis" buttons (see :ref:`Viewer tools
   <glue_solar_users_guide_iris_fit_settings>` for the model, the Mg II peaks and a rest wavelength
   measured on a line.
 
+In a quicklook, a spectrum panel too small for its options is enlarged over the other panels while they
+are open: a low one on their Fit tab, so that you can read the fit's report, and one under 600 pixels
+wide, as beside four slit-jaw images, on each of their tabs. Press "Options" again to put it back. Its
+window's green or restore button puts it, and every panel, back in place with the options still open,
+which only a wide one has room for. A result that opens, such as the maps of "Fit every spectrum", puts it
+back too: press "Options" twice to enlarge it again. To move the maps from a narrow spectrum, close its
+options and click the wavelength.
+
 Keep the "x unit" at ``Angstrom``, the data's own, for Navigate and Collapse.
 
 .. _glue_solar_users_guide_iris_velocity:

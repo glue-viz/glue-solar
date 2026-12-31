@@ -196,6 +196,22 @@ def test_a_region_deleted_lets_its_removed_dataset_go_from_a_viewer_left_open(ap
         viewer.state.x_att = shown.pixel_component_ids[0]  # to which the state of the layer gone still listens
 
 
+@pytest.mark.parametrize(
+    ("kind", "limit"), [(HistogramViewer, "hist_x_max"), (ImageViewer, "x_max"), (ProfileViewer, "x_max")]
+)
+def test_a_layer_taken_off_follows_its_viewer_no_more(app, monkeypatch, kind, limit):
+    # without its worker, or an image's its region, it raised at the viewer's next change, until Python freed it
+    monkeypatch.setattr(kind, "warn", lambda *args, **kwargs: True)  # glue's 'Add large data set?'
+    data = Data(x=np.broadcast_to(np.arange(100.0), (1001, 100, 100)))  # so large that glue-qt computes on a worker
+    app.data_collection.append(data)
+    viewer = app.new_data_viewer(kind, data=data)
+    region = app.data_collection.new_subset_group("region", data.pixel_component_ids[0] > 1)
+    removed = viewer.layers[-1]  # and so not freed yet
+    app.data_collection.remove_subset_group(region)
+    assert removed not in viewer.layers
+    setattr(viewer.state, limit, getattr(viewer.state, limit) + 1)
+
+
 def test_a_region_left_lets_its_removed_dataset_go(app, qtbot):
     # glue keeps the region, which selects nothing on the data left: their links to the one removed went with it
     left, drawn = (Data(x=np.arange(16.0).reshape(4, 4), label=label) for label in ("left", "drawn"))
