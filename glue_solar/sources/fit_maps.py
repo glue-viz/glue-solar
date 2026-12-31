@@ -1,7 +1,7 @@
 """
 'Fit every spectrum' on the Fit tab of glue's Profile viewer: the viewer's last IRIS fit of a spectrum of a raster
 window fitted to every spectrum of the window, or of each scan of a stack, with astropy's ``parallel_fit_dask``,
-as irispy's ``maps_from_fit`` maps in one new dataset.
+as irispy's ``maps_from_fit`` maps in one new dataset, and their fit at the point drawn over its spectrum (`_PointFit`).
 """
 
 import html
@@ -12,7 +12,14 @@ from functools import partial
 import numpy as np
 from glue.core.component import Component
 from glue.core.hub import HubListener
-from glue.core.message import ComputationEndedMessage
+from glue.core.message import (
+    ComputationEndedMessage,
+    DataCollectionAddMessage,
+    DataCollectionDeleteMessage,
+    SubsetUpdateMessage,
+)
+from glue.utils import color2hex
+from glue.viewers.image.pixel_selection_subset_state import PixelSubsetState
 from glue_qt.utils.decorators import messagebox_on_error
 from glue_qt.viewers.profile.profile_tools import ProfileTools
 from qtpy import QtCore, QtGui, QtWidgets
@@ -77,14 +84,16 @@ def _in_angstrom(model, scale, shift):
     """
     from astropy.modeling import models
 
-    from glue_solar.fitters import _LINES, _leaves, _tie
+    from glue_solar.fitters import _leaves, _tie, roles
 
     model, compound = model.copy(), model.n_submodels > 1
     for index, leaf in enumerate(_leaves(model)):
         parameters = [getattr(model, name + (f"_{index}" if compound else "")) for name in leaf.param_names]
-        if isinstance(leaf, _LINES):
-            _, center, width = parameters
-            for parameter, offset in ((center, shift), (width, 0)):
+        if line := roles(leaf):
+            for name, parameter in zip(leaf.param_names, parameters, strict=True):
+                if line[name] in ("height", "shape"):  # not along x
+                    continue
+                offset = shift if line[name] == "center" else 0
                 parameter.value = parameter.value * scale + offset
                 parameter.bounds = tuple(
                     None if bound is None else bound * scale + offset for bound in parameter.bounds
@@ -109,19 +118,30 @@ def _in_angstrom(model, scale, shift):
 def _viewer_fit(tools):
     """
     The data of the last IRIS fit on ``tools``, a Profile viewer's Fit tab (`glue_solar.fitters._fit`), of data in its
-    collection, and the fit's model; raises why for none, or for data that is not an IRIS raster window or stack.
+    collection, and the fit's model; raises why for none, for data that is not an IRIS raster window or stack, or for a
+    Voigt line, of which irispy's ``maps_from_fit`` gives no velocity, width or intensity.
     """
-    from glue_solar.fitters import GaussianConstantFitter
+    from astropy.modeling import models
+
+    from glue_solar.fitters import GaussianConstantFitter, _leaves
 
     collection = tools.viewer.session.data_collection
     fits = [(data, model) for data, model in vars(tools).get("_iris_fits", {}).items() if data in collection]
     if not fits:
         raise ValueError(
-            f"This viewer has no IRIS fit: fit a spectrum of a raster window with '{GaussianConstantFitter.label}' "
-            "first."
+            f"This viewer has no IRIS fit: fit a spectrum of a raster window with '{GaussianConstantFitter.label}', or "
+            "another line on a constant, first."
         )
     data, model = max(fits, key=lambda fit: fit[1].meta["fitted"])
     analysis.check(data)
+    if not model.meta["converged"]:  # its line may lie on noise, where every other spectrum's would then be sought
+        raise ValueError(
+            f"The last IRIS fit of {data.label} did not converge: fit a spectrum whose line is brighter, or another range."
+        )
+    if any(isinstance(leaf, models.Voigt1D) for leaf in _leaves(model)):
+        raise ValueError(
+            "A Voigt line fits single spectra only: fit with 'Moffat + constant', whose wings vary too, to fit every one."
+        )
     return data, model
 
 
@@ -131,7 +151,7 @@ def _last_fit(data, model):
     its range, the unit of the values it fits, whether they are DN / s, and the rest wavelength of ``data``; raises why
     for one the window cannot take.
     """
-    from glue_solar.fitters import _LINES, _leaves
+    from glue_solar.fitters import _leaves, roles
 
     meta, last = model.meta, f"The last IRIS fit of {data.label}"
     if meta["function"] == "sum":
@@ -160,13 +180,15 @@ def _last_fit(data, model):
     crop, _ = analysis.window(data, (low, high), f"the range of the last IRIS fit, {low:.3f} to {high:.3f} Å")
     low, high = describe.wavelengths(data)[0][crop][[0, -1]]
     for index, leaf in enumerate(_leaves(model)):
-        if isinstance(leaf, _LINES):
-            center = getattr(model, leaf.param_names[1] + (f"_{index}" if model.n_submodels > 1 else ""))
-            if not low <= center.value <= high:  # irispy's ``starts_from_model`` takes none, once the run began
+        for name in [name for name, role in roles(leaf).items() if role == "center"]:
+            center = getattr(model, name + (f"_{index}" if model.n_submodels > 1 else ""))
+            # irispy's ``starts_from_model`` takes none, once the run began; one stopped at an end may be out by rounding
+            if not low - 1e-6 <= center.value <= high + 1e-6:
                 raise ValueError(
                     f"{last} has a line at {center.value:.3f} Å, outside the wavelengths fitted, {low:.3f} to "
                     f"{high:.3f} Å: fit again over a range with the line inside it."
                 )
+            center.value = np.clip(center.value, low, high)
             if center.bounds == (None, None) and not (center.fixed or center.tied):
                 center.bounds = low, high  # else noise is fitted by a line far outside, flagged as good
     per_second = meta["attribute"] == rate
@@ -204,6 +226,8 @@ def _fit_maps(data, model, crop, unit, per_second, rest, progress):
     from irispy.utils.fitting import maps_from_fit, starts_from_model
 
     from astropy.modeling.fitting import TRFLSQFitter, parallel_fit_dask
+
+    from glue_solar.fitters import _leaves, kinds, roles
 
     wavelengths = describe.wavelengths(data)[0][crop]
     free = sum(not (model.fixed[name] or model.tied[name]) for name in model.param_names)
@@ -246,11 +270,14 @@ def _fit_maps(data, model, crop, unit, per_second, rest, progress):
         progress.ended = True
     if progress.canceled:
         return None
-    fit = analysis.dataset(data, f"{data.label} fit {rest}")
+    lines = [kind for kind, leaf in zip(kinds(model), _leaves(model), strict=True) if roles(leaf)]
+    fit = analysis.dataset(data, f"{data.label} {' + '.join(lines or kinds(model))} fit {rest}")
     fit.meta.update(
         fit_rest_wavelength=rest,
         fit_range=(float(wavelengths[0]), float(wavelengths[-1])),
         fit_model=_model_text(model),
+        fit_components=kinds(model),  # as `_PointFit` draws them
+        fit_per_second=per_second,
     )
     # each line's maps first, as glue shows a dataset's first, then irispy's quality, then the parameters
     for name in sorted(maps, key=lambda name: name in model.param_names):
@@ -282,8 +309,11 @@ def _check_running(data):
 def _fit_every_spectrum(tools, *_):
     """
     Add `_fit_maps` of the last IRIS fit on ``tools`` (`_viewer_fit`), fitted in the background (`analysis.start`) while
-    a progress dialog shows the tasks done, its Cancel stopping the run.
+    a progress dialog shows the tasks done, its Cancel stopping the run, and open the first line's intensity, velocity
+    and width.
     """
+    from glue_solar.fitters import _leaves, roles
+
     data, model = _viewer_fit(tools)
     _check_running(data)
     model, crop, unit, per_second, rest = _last_fit(data, model)
@@ -298,8 +328,11 @@ def _fit_every_spectrum(tools, *_):
     timer.start()
     dialog.show()  # at once
     title = "Could not fit the line maps"
+    line = next((index for index, leaf in enumerate(_leaves(model)) if roles(leaf)), None)
+    names = [f"{name}_{line}" for name in ("integrated_intensity", "velocity", "fwhm_velocity")]
+    view = True if line is None else names  # irispy's names; of a background alone its first map
     analysis.start(
-        data_collection, text, title, _fit_maps, data, model, crop, unit, per_second, rest, progress, view=True
+        data_collection, text, title, _fit_maps, data, model, crop, unit, per_second, rest, progress, view=view
     )
 
 
@@ -314,39 +347,129 @@ def _refresh(tools):
     tools.button_fit_every.setToolTip(tip)
 
 
-class _Outdated(HubListener):
+class _PointFit(HubListener):
     """
-    Takes the curve of the fit on ``tools`` away once a spectrum it took (`glue_solar.fitters._fit`) changes, as where
-    the point moves, and says so over its report, which stays to be copied.
+    What the Fit tab ``tools`` shows as its viewer's spectra change, such as where the point moves. The curve of a fit
+    made there goes once a spectrum it took (`glue_solar.fitters._fit`) changes, and its report, which stays to be
+    copied, says so. In its place, or once "Fit every spectrum" ends, a spectrum of one pixel gets the curve and values
+    that the last line fit maps (`_fit_maps`) of its raster have there, with no fit, until Clear.
     """
 
     NOTE = "The spectrum has changed since this fit:"
 
     def __init__(self, tools):
-        self.tools, hub = tools, tools.viewer.session.hub
-        hub.subscribe(self, ComputationEndedMessage, handler=self.check, filter=self._of_fit)
+        # whose curve and report show: of "fit", made here, of "maps", or None; and the datasets there at the last Clear
+        self.tools, self.shown, self.cleared, hub = tools, None, set(), tools.viewer.session.hub
+        hub.subscribe(self, ComputationEndedMessage, handler=self.check, filter=self._of_viewer)
+        for message in (DataCollectionAddMessage, DataCollectionDeleteMessage):
+            hub.subscribe(self, message, handler=self.check)
+        # drawn in the subset's color, which a session gives it after its spectrum
+        hub.subscribe(self, SubsetUpdateMessage, handler=self.check, filter=lambda message: message.attribute == "style")
+        tools.viewer._layer_artist_container.on_changed(self.check)  # a layer added or removed, held weakly
         tools.viewer.window_closed.connect(lambda: hub.unsubscribe_all(self))
 
-    def _of_fit(self, message):
-        return message.sender in self.tools._fitted
+    def _of_viewer(self, message):
+        return message.sender in self.tools.viewer.layers
 
-    def check(self, message=None):
-        fitted = self.tools._fitted
-        for layer in self.tools.viewer.layers:
-            if layer not in fitted or not layer.state.visible:
+    def clear(self):
+        self.shown, self.cleared = None, {data.uuid for data in self.tools.viewer.session.data_collection}
+
+    def _changed(self, layers, kick):
+        """Whether the spectrum of any of ``layers`` that the last fit made here took has changed since."""
+        for layer in layers:
+            if layer not in self.tools._fitted:
                 continue
             now = layer.state._profile_cache
-            if now is None and message is None:  # emptied by glue as the point moved: this comes back once computed
+            if now is None and kick:  # emptied by glue as the point moved: this comes back once computed
                 layer._worker.work_queue.put(False)
-            elif now is not None and not all(map(partial(np.array_equal, equal_nan=True), fitted[layer], now)):
-                break
-        else:
+            elif now is not None and not all(
+                map(partial(np.array_equal, equal_nan=True), self.tools._fitted[layer], now)
+            ):
+                return True
+        return False
+
+    def check(self, message=None):
+        tools, log = self.tools, self.tools.ui.text_log
+        layers = [layer for layer in tools.viewer.layers if layer.state.visible]
+        of_maps = {layer: maps for layer in layers if (maps := self._maps(layer)) is not None}
+        ended = any(maps is getattr(message, "data", None) for maps in of_maps.values())  # their run, just now
+        if self.shown == "fit" and not ended and not self._changed(layers, kick=message is None):
             return
-        self.tools._clear_fit()
-        self.tools.canvas.draw_idle()
-        log = self.tools.ui.text_log
-        if log.toPlainText() and not log.toPlainText().startswith(self.NOTE):
+        if self.shown is None and not of_maps:
+            return
+        tools._clear_fit()
+        if of_maps:
+            row = log.verticalScrollBar().value() if self.shown == "maps" else 0  # of the value watched while clicking
+            log.setLineWrapMode(QtWidgets.QTextEdit.NoWrap)
+            _original_report_fit(tools, "".join(self._draw(layer, maps) for layer, maps in of_maps.items()))
+            log.moveCursor(QtGui.QTextCursor.Start)  # else a Fit tab opened later, as a session's, shows its end
+            log.verticalScrollBar().setValue(row)
+        elif self.shown == "maps":  # of a pixel no longer shown
+            log.clear()
+        elif log.toPlainText():
             QtGui.QTextCursor(log.document()).insertHtml(f"<i>{self.NOTE}</i><br>")
+        self.shown = "maps" if of_maps else None
+        tools.canvas.draw_idle()
+
+    def _maps(self, layer):
+        """The last line fit maps since Clear of the raster whose spectrum at one pixel ``layer`` shows, or None."""
+        collection, raster = self.tools.viewer.session.data_collection, layer.layer.data
+        point = getattr(layer.layer, "subset_state", None)
+        if not isinstance(point, PixelSubsetState) or raster not in collection:
+            return None
+        if not describe.same_file(point.reference_data, raster) or any(s.start is None for s in point.slices[:-1]):
+            return None  # another raster's point, or a click the coordinator has yet to give its other axes
+        cid = raster.main_components[0]
+        if layer.state.attribute.label not in (cid.label, f"{cid.label} DN / s"):  # as `_last_fit`
+            return None
+        for data in reversed(collection):
+            made_from = getattr(data.coords, "follows", ())[:1]
+            if raster.uuid in made_from and "fit_components" in data.meta and data.uuid not in self.cleared:
+                return data
+        return None
+
+    def _draw(self, layer, maps):
+        """Draw the fit ``maps`` have at the pixel of ``layer`` over its spectrum, if any, and return its report."""
+        from irispy.utils.fitting import FitQualityFlag
+
+        from glue_solar.fitters import GaussianConstantFitter, of_kinds
+
+        tools, state, raster = self.tools, layer.state, layer.layer.data
+        pixel = tuple(layer.layer.subset_state.slices[:-1])
+        numbers = [cid for cid in maps.main_components if maps.get_kind(cid) == "numerical"]
+        values = {cid.label: maps[cid, pixel].item() for cid in numbers}
+        units = {cid.label: maps.get_component(cid).units or "" for cid in numbers}
+        text = f"<b><font color='{color2hex(state.color)}'>{html.escape(layer.layer.label)}</font></b>"
+        text += f" in {html.escape(maps.label)}<pre>"
+        for name, value in values.items():
+            if name == "quality":
+                text += f"quality = {value}: {FitQualityFlag(value).description}\n"
+            elif np.isfinite(value) and not name.endswith(" error"):
+                error = values.get(f"{name} error", np.nan)
+                text += f"{name} = {value:.8g}{f' ± {error:.2g}' if np.isfinite(error) else ''} {units[name]}\n"
+        model = of_kinds(maps.meta["fit_components"])
+        parameters = [values.get(name, np.nan) for name in model.param_names]  # none by a name the user changed
+        # glue empties the cache of a spectrum it leaves drawn as another layer comes, goes or moves
+        x, wavelengths = (state._profile_cache or layer.plot_artist.get_data())[0], describe.wavelengths(raster)[0]
+        if len(x) == len(wavelengths) and np.isfinite(parameters).all():
+            model.parameters, factor = parameters, 1
+            if maps.meta["fit_per_second"] != state.attribute.label.endswith(" DN / s"):
+                seconds = analysis.read(raster, pixel, slice(None), True)[1].ravel()
+                factor = seconds if maps.meta["fit_per_second"] else 1 / seconds
+            normalize = state.normalize_values if tools.viewer.state.normalize else np.asarray
+            curves = GaussianConstantFitter().plot(
+                (model, None),
+                tools.axes,
+                wavelengths,
+                alpha=state.alpha,
+                linewidth=state.linewidth * 0.5,  # as glue-qt
+                color=state.color,
+                normalize=lambda y: normalize(y * factor),
+            )
+            for curve in curves:
+                curve.set_xdata(x)  # the same samples, in the viewer's own unit
+            tools._fit_artists.extend(curves)
+        return text + "</pre>"
 
 
 _original_enable = ProfileTools.enable
@@ -359,7 +482,8 @@ def _enable(self):
     button.clicked.connect(partial(_fit_every_spectrum, self))
     row = next(row for row in self.ui.findChildren(QtWidgets.QHBoxLayout) if row.indexOf(self.ui.button_fit) >= 0)
     row.insertWidget(row.indexOf(self.ui.button_fit) + 1, button)
-    self._fitted, self._outdated = {}, _Outdated(self)  # the hub holds its listeners weakly
+    self._fitted, self._point_fit = {}, _PointFit(self)  # the hub holds its listeners weakly
+    self.ui.button_clear.clicked.connect(self._point_fit.clear)
     _refresh(self)
 
 
@@ -378,7 +502,8 @@ def _report_fit(self, report):
         self._clear_fit()
     self.ui.text_log.setLineWrapMode(QtWidgets.QTextEdit.WidgetWidth if failed else QtWidgets.QTextEdit.NoWrap)
     _original_report_fit(self, report)
-    QtCore.QTimer.singleShot(0, self._outdated.check)  # once drawn: a spectrum may have changed as it was fitted
+    self._point_fit.shown = "fit"
+    QtCore.QTimer.singleShot(0, self._point_fit.check)  # once drawn: a spectrum may have changed as it was fitted
     _refresh(self)
 
 

@@ -25,6 +25,7 @@ from glue.core.roi import RectangularROI, XRangeROI
 from glue.core.state import GlueSerializer, GlueUnSerializer
 from glue.core.subset import roi_to_subset_state
 from glue.utils import unbroadcast
+from glue.viewers.image.pixel_selection_subset_state import PixelSubsetState
 from glue.viewers.image.state import AggregateSlice
 from glue.viewers.profile.state import ProfileViewerState
 from glue_qt.app.application import GlueApplication
@@ -453,6 +454,33 @@ def test_a_session_restores_an_analysis_s_maps_titled_by_quantity(app, qtbot, mo
     assert (layer.cmap, layer.percentile) == (gray.cmap, 99)
     gray.attribute = gray.layer.id["velocity"]
     assert (gray.cmap.name, gray.v_min) == ("RdBu_r", pytest.approx(-gray.v_max))
+
+
+def test_a_restored_session_draws_the_fit_of_line_fit_maps_at_the_point(app, qtbot, monkeypatch, tmp_path, scan_path):
+    """From what the maps' meta and components hold, on a quicklook's spectrum panel, as before it was saved."""
+    [raster] = raster_data([scan_path], ["Si IV 1403"])
+    maps = analysis.dataset(raster, "maps")
+    maps.meta.update(fit_components=["Polynomial, degree 2", "Moffat"], fit_per_second=False)
+    values = {"c0_0": 3, "c1_0": 0, "c2_0": 0, "amplitude_1": 40, "x_0_1": 1402.8, "gamma_1": 0.3, "alpha_1": 2}
+    step = np.arange(raster.shape[0])[:, None]
+    for name, value in values.items():  # the height that of its step
+        maps.add_component(np.full(raster.shape[:2], float(value)) + step * (name == "amplitude_1"), name)
+    app.data_collection.extend([raster, maps])
+    quicklook(app, [raster])
+    app.save_session(str(tmp_path / "fit.glu"))
+    restored = restore(qtbot, monkeypatch, tmp_path / "fit.glu", show=True)
+    panel = next(viewer for viewer in restored.viewers[-1] if isinstance(viewer, ProfileViewer))
+    tools = panel.toolbar.tools["profile-analysis"]._profile_tools
+    qtbot.waitUntil(lambda: len(tools._fit_artists) == 2)
+    wavelengths, group = describe.wavelengths(raster)[0], coordinator(restored.data_collection).group
+    for step in (group.subset_state.slices[0].start, 5):  # as restored, then clicked
+        group.subset_state = PixelSubsetState(
+            restored.data_collection[0], [slice(step, step + 1), slice(60, 61), slice(None)]
+        )
+        curve = 3 + (40 + step) / (1 + ((wavelengths - 1402.8) / 0.3) ** 2) ** 2
+        np.testing.assert_allclose(tools._fit_artists[0].get_ydata(), curve)
+    restored.data_collection.remove(restored.data_collection["maps"])
+    assert tools._fit_artists == []
 
 
 def test_a_session_restores_a_profile_along_the_last_axis_in_its_unit(app, qtbot, monkeypatch, tmp_path):

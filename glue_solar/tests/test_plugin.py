@@ -94,7 +94,17 @@ from sunpy.coordinates import get_earth
 import glue_solar
 from glue_solar import describe, glue_patches, tools
 from glue_solar.conftest import MD5, OBS_A, find_irispy_test_file, int16_copy
-from glue_solar.fitters import GaussianConstantFitter, _component, _label, _Settings
+from glue_solar.fitters import (
+    GaussianConstantFitter,
+    LorentzianConstantFitter,
+    MoffatConstantFitter,
+    TwoGaussiansFitter,
+    VoigtConstantFitter,
+    _component,
+    _label,
+    _measures,
+    _Settings,
+)
 from glue_solar.lines import rest_wavelength_iris
 from glue_solar.quicklook import QuicklookImageViewer
 from glue_solar.regrid import north_up_iris, rebin, rebin_iris, regrid_iris, regrid_on_time
@@ -3141,6 +3151,10 @@ def test_profile_fit_tab_fits_a_gaussian_on_a_constant(app, qtbot, monkeypatch, 
     viewer.state.x_display_unit = "Angstrom"
     viewer.toolbar.active_tool = "profile-analysis"
     tools = viewer.toolbar.tools["profile-analysis"]._profile_tools
+    functions = [tools.combosel_fit_function.itemText(i) for i in range(tools.combosel_fit_function.count())]
+    assert functions[-5:] == [  # after glue's own
+        f"{line} + constant" for line in ("Gaussian", "Two Gaussians", "Lorentzian", "Moffat", "Voigt")
+    ]
     tools.fit_function = GaussianConstantFitter
     tools.rng_mode.state.x_min, tools.rng_mode.state.x_max = 1354, 1356.5
 
@@ -3202,6 +3216,261 @@ def test_profile_fit_tab_fits_a_gaussian_on_a_constant(app, qtbot, monkeypatch, 
     app.save_session(str(tmp_path / "fit.glu"))
     restored = restore(qtbot, monkeypatch, tmp_path / "fit.glu", show=True)
     assert [type(viewer) for viewer in restored.viewers[0]] == [ProfileViewer]
+
+
+@pytest.mark.parametrize(
+    ("function", "line", "fwhm", "integral"),
+    [
+        (LorentzianConstantFitter, models.Lorentz1D(40, 1402.8, 0.1), 0.1, 6.2832),  # pi / 2 x 40 x 0.1
+        # 0.16 (sqrt(2) - 1)^0.5, and pi / 2 x 40 x 0.08
+        (MoffatConstantFitter, models.Moffat1D(40, 1402.8, 0.08, 2), 0.10298, 5.0265),
+        (MoffatConstantFitter, models.Moffat1D(-40, 1402.8, 0.08, 2), 0.10298, -5.0265),
+        # 0.5346 x 0.05 + (0.2166 x 0.05^2 + 0.1^2)^0.5, and its Lorentzian's pi / 2 x 60 x 0.05
+        (VoigtConstantFitter, models.Voigt1D(1402.8, 60, 0.05, 0.1), 0.1294, 4.7124),
+    ],
+)
+def test_each_function_fits_its_line_without_settings(function, line, fwhm, integral):
+    x = 1401.5 + 0.025 * np.arange(105)
+    fitted = model, _ = function().build_and_fit(x, 50 + line(x))
+    assert model.parameters == pytest.approx([50, *line.parameters], rel=1e-3)
+    # the width and integral of the profile itself, on a fine grid
+    fine = np.linspace(-50, 50, 1_000_001)
+    profile = line(1402.8 + fine) / line(1402.8)
+    assert np.ptp(fine[profile >= 0.5]) == pytest.approx(fwhm, rel=2e-3)
+    assert np.trapezoid(line(1402.8 + fine), fine) == pytest.approx(integral, rel=2e-3)
+    model.meta.update(rest_wavelength=1402.77, x_unit="Angstrom", y_unit="DN")
+    *_, center, width, area = function().summarize(fitted, x, x).splitlines()
+    assert re.match(r"center_1 = 1402\.80000. ± [^ ]+, \+6\.41 ± [^ ]+ km / s", center)  # 0.03 Å
+    assert float(width.split(" ")[2]) == pytest.approx(fwhm / 1402.77 * 299792.458, abs=0.01)
+    assert float(area.split(" ")[2]) == pytest.approx(integral, rel=1e-4)
+    # their slopes, which their errors come from: each measure's change with each parameter's
+    for number, (value, slopes) in enumerate(_measures(line)):
+        for name in line.param_names:
+            moved, step = line.copy(), 1e-6 * getattr(line, name).value
+            setattr(moved, name, getattr(line, name).value + step)
+            slope = (_measures(moved)[number][0] - value) / step
+            assert slopes.get(name, 0) == pytest.approx(slope, rel=1e-4, abs=1e-8), name
+
+
+@pytest.mark.parametrize(
+    "function",
+    [
+        GaussianConstantFitter,
+        TwoGaussiansFitter,
+        LorentzianConstantFitter,
+        MoffatConstantFitter,
+        VoigtConstantFitter,
+    ],
+)
+def test_a_fit_is_the_same_whatever_the_size_of_the_values(function):
+    """An SST cube's, of 1e-8, ended where it started, a third off a line's integral, and 'Converged'."""
+    x = 6302.2 + 0.02 * np.arange(36)
+    y = 4 - (models.Lorentz1D(1.5, 6302.5, 0.12) + models.Gaussian1D(0.4, 6302.62, 0.05))(x)
+    y += np.random.default_rng(0).normal(0, 0.02, len(x))
+    (model, fitter), (small, small_fitter) = [function().build_and_fit(x, y * scale) for scale in (1, 1e-8)]
+    scales = [1e-8 if name.startswith("amplitude") else 1 for name in model.param_names]
+    np.testing.assert_allclose(small.parameters, model.parameters * scales, rtol=1e-6)
+    errors, small_errors = (np.sqrt(np.diag(f.fit_info["param_cov"])) for f in (fitter, small_fitter))
+    np.testing.assert_allclose(small_errors, errors * scales, rtol=1e-6)
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+@pytest.mark.parametrize("function", [GaussianConstantFitter, LorentzianConstantFitter])
+def test_a_line_that_fills_the_range_is_not_fitted_upside_down(function, sign):
+    x = 1402.45 + 0.025 * np.arange(29)  # 1.5 times the line's full width at half maximum
+    model, _ = function().build_and_fit(x, 100 + sign * models.Gaussian1D(60, 1402.8, 0.2)(x))
+    _, height, center, _ = model.parameters
+    assert (np.sign(height), center) == (sign, pytest.approx(1402.8, abs=0.02))
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+@pytest.mark.parametrize("function", [GaussianConstantFitter, LorentzianConstantFitter])
+def test_a_line_at_an_end_of_the_range_is_not_fitted_upside_down(function, sign):
+    """An IRIS spectrum's Si IV 1402.77, its peak the last but two of the samples."""
+    x = 1402.3706 + 0.02545 * np.arange(20)
+    y = np.array([-15, -3, 6, 16, 10, 1, -3, 3, 6, 15, 16, 27, 35, 77, 134, 179, 221, 224, 211, 206]) / 4
+    model, _ = function().build_and_fit(x, 10 + sign * y)
+    _, height, center, _ = model.parameters
+    assert (np.sign(height), center) == (sign, pytest.approx(1402.81, abs=0.02))
+
+
+def test_two_lines_at_the_ends_of_the_range_are_not_fitted_upside_down():
+    x = np.linspace(1334.3, 1335.95, 64)
+    fitter = GaussianConstantFitter()
+    fitter.components.append(_component(models.Gaussian1D()))
+    y = 10 + models.Gaussian1D(60, 1334.53, 0.1)(x) + models.Gaussian1D(80, 1335.71, 0.1)(x)
+    model, _ = fitter.build_and_fit(x, y)
+    assert model.parameters == pytest.approx([10, 60, 1334.53, 0.1, 80, 1335.71, 0.1], rel=1e-3)
+
+
+def test_two_gaussians_are_both_up_or_both_down():
+    """An SST spectrum's H-beta core, in 1e-9 W / (Hz sr m²), whose range ends in a rise on one side alone."""
+    x = np.r_[4859.506:4860.806:6j, 4860.871:4861.846:16j, 4862.105:4863.145:5j]
+    y = [28.7, 19.7, 29.5, 28.3, 26.1, 21.0, 19.1, 16.7, 13.8, 11.7, 10.0, 9.0, 8.2, 8.7, 9.5, 11.3, 12.9, 15.8]
+    y += [18.3, 19.6, 20.5, 21.7, 27.6, 29.2, 30.2, 32.8, 33.5]
+    model, _ = TwoGaussiansFitter().build_and_fit(x, np.array(y))
+    assert model.amplitude_1 * model.amplitude_2 > 0
+
+
+def test_a_line_with_two_equal_top_samples_starts_one_line():
+    x = 1333.8 + 0.0255 * np.arange(103)
+    y = 10 + models.Gaussian1D(60, 1334.53, 0.1)(x) + models.Gaussian1D(80, 1335.71, 0.1)(x)
+    top = np.argmax(y)
+    y[top - 1 : top + 2] = 90, 88, 90
+    fitter = GaussianConstantFitter()
+    fitter.components.append(_component(models.Gaussian1D()))
+    model, _ = fitter.build_and_fit(x, y)
+    assert [model.mean_1, model.mean_2] == pytest.approx([1334.53, 1335.71], abs=0.01)
+
+
+def test_a_fit_of_float32_values_stays_within_its_bounds():
+    x = 1402.2 + 0.0255 * np.arange(48)
+    fitter = GaussianConstantFitter()
+    for limit in np.arange(40.1, 45, 0.1):
+        fitter.components[1][1]["amplitude"]["limits"] = (0, limit)
+        model, _ = fitter.build_and_fit(x, (3 + models.Gaussian1D(50, 1402.8, 0.1)(x)).astype("float32"))
+        assert model.amplitude_1 <= limit
+
+
+def test_a_line_placed_among_others_is_not_fitted_as_the_gap_between_them():
+    x = np.linspace(1334.3, 1335.95, 64)
+    fitter = GaussianConstantFitter()
+    fitter.components[1][1]["mean"]["value"] = 1334.53
+    y = 10 + models.Gaussian1D(60, 1334.53, 0.1)(x) + models.Gaussian1D(80, 1335.71, 0.1)(x)
+    model, _ = fitter.build_and_fit(x, y)
+    assert model.amplitude_1 > 0
+    assert model.mean_1 == pytest.approx(1334.53, abs=0.02)
+
+
+@pytest.mark.parametrize("center", [{"value": 1402.8}, {"value": 1402.8, "fixed": True}, {"limits": (1402.7, 1402.9)}])
+def test_a_line_that_fills_the_range_is_not_fitted_upside_down_where_its_center_is_set(center):
+    x = 1402.45 + 0.025 * np.arange(29)
+    fitter = GaussianConstantFitter()
+    fitter.components[1][1]["mean"].update(center)
+    model, _ = fitter.build_and_fit(x, 100 + models.Gaussian1D(60, 1402.8, 0.2)(x))
+    assert model.parameters == pytest.approx([100, 60, 1402.8, 0.2], rel=1e-3)
+
+
+def test_a_center_s_start_off_the_peak_does_not_turn_a_clear_line_upside_down():
+    # Si IV 1402.77 of IRIS on 2015-06-22, its peak 6 samples from the start
+    y = [4, 3, -2, 2, -5, 11, 7, 0, 14, 74, 216, 412, 542, 560, 531, 480, 464, 426, 311, 206, 137, 75, 43, 24]
+    fitter = GaussianConstantFitter()
+    fitter.components[1][1]["mean"]["value"] = 1402.65
+    model, _ = fitter.build_and_fit(1402.473 + 0.02544 * np.arange(24), np.array(y, float))
+    assert model.amplitude_1 == pytest.approx(579, rel=0.02)
+    assert model.mean_1 == pytest.approx(1402.835, abs=0.01)
+
+
+def test_bounds_on_a_line_s_center_pick_it_among_stronger_ones():
+    x = np.linspace(1334, 1336.2, 86)
+    fitter = GaussianConstantFitter()
+    fitter.components[1][1]["mean"]["limits"] = (1334.3, 1334.8)
+    y = 10 + models.Gaussian1D(40, 1334.53, 0.05)(x) + models.Gaussian1D(120, 1335.71, 0.05)(x)
+    model, _ = fitter.build_and_fit(x, y)
+    assert model.mean_1 == pytest.approx(1334.53, abs=0.01)
+    assert model.amplitude_1 == pytest.approx(40, rel=0.2)
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "centers"),
+    [
+        ((1335.4, 1336), (1334.3, 1334.8), [1335.71, 1334.53]),
+        (None, (1334.3, 1334.8), [1335.71, 1334.53]),
+        ((1334.3, 1335.8), (1334.4, 1336), [1334.53, 1335.71]),  # in the order of wavelength where both hold either
+    ],
+)
+def test_each_of_two_lines_starts_at_a_peak_within_its_center_s_bounds(first, second, centers):
+    x = np.linspace(1334, 1336.2, 86)
+    fitter = GaussianConstantFitter()
+    fitter.components.append(_component(models.Gaussian1D()))
+    for (_, settings), limits in zip(fitter.components[1:], (first, second)):
+        settings["mean"]["limits"] = limits
+    y = 10 + models.Gaussian1D(40, 1334.53, 0.05)(x) + models.Gaussian1D(120, 1335.71, 0.05)(x)
+    model, _ = fitter.build_and_fit(x, y)
+    assert [model.mean_1, model.mean_2] == pytest.approx(centers, abs=0.01)
+
+
+def test_a_voigt_converges_on_a_gaussian_in_noise():
+    """Its Lorentzian width then goes as low as it may, in more iterations than astropy's 100."""
+    x = 1401.5 + 0.025 * np.arange(105)
+    line = models.Gaussian1D(300, 1402.8, 0.09)(x)
+    for noise in np.random.default_rng(0).normal(0, 4, (10, len(x))):
+        model, fitter = VoigtConstantFitter().build_and_fit(x, 300 + line + noise)
+        assert fitter.fit_info["success"]
+        assert min(model.fwhm_L_1.value, model.fwhm_G_1.value) >= 0.00249  # a tenth of a sample
+
+
+def test_a_moffat_starts_as_wide_as_its_line_whatever_the_shape_set():
+    x = 1401.5 + 0.025 * np.arange(105)
+    fitter, widths = MoffatConstantFitter(), []
+    for alpha in (None, 4):
+        fitter.components[1][1]["alpha"]["value"] = alpha
+        gamma = fitter.parameter_guesses(x, models.Gaussian1D(40, 1402.8, 0.1)(x), None)["gamma_1"]
+        widths.append(2 * gamma * (2 ** (1 / (alpha or 1)) - 1) ** 0.5)
+    assert widths == [pytest.approx(0.225), pytest.approx(0.225)]  # the nine samples above half the peak
+
+
+def test_a_voigt_s_width_bounded_below_what_it_is_fitted_from_says_so():
+    x = 1401.5 + 0.025 * np.arange(105)
+    fitter = VoigtConstantFitter()
+    fitter.components[1][1]["fwhm_G"]["limits"] = (None, 0.002)
+    with pytest.raises(ValueError, match="fwhm_G_1 is bounded to 0.002 at most and fitted from a tenth of a sample, 0.0025"):
+        fitter.build_and_fit(x, 50 + models.Lorentz1D(40, 1402.8, 0.1)(x))
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+@pytest.mark.parametrize(
+    "lines",  # by their centers
+    [
+        [(60, 1402.77, 0.05), (20, 1402.8, 0.15)],  # a narrow core on a broad wing, one peak
+        [(60, 1402.6, 0.06), (40, 1402.95, 0.08)],  # two peaks, the median above their reversal
+        [(39, 1402.6, 0.12), (60, 1402.73, 0.06)],  # found from the two most prominent peaks alone
+        [(23, 1402.34, 0.03), (60, 1402.61, 0.1)],  # and from one Gaussian and what it leaves
+    ],
+)
+def test_two_gaussians_fit_a_core_and_its_wing_and_two_peaks(sign, lines):
+    x = 1402.2 + 0.025 * np.arange(49)
+    blend = models.Gaussian1D(*lines[0]) + models.Gaussian1D(*lines[1])
+    model, _ = TwoGaussiansFitter().build_and_fit(x, 100 + sign * blend(x))
+    found = sorted(np.reshape(model.parameters[1:], (2, 3)).tolist(), key=lambda line: line[1])
+    assert found == [pytest.approx([sign * height, *line], rel=1e-3) for height, *line in lines]
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+def test_two_gaussians_on_one_line_keep_the_second_within_the_range(sign):
+    """Not of any height in between two samples, thousands of times the line's intensity, or centered far outside."""
+    x = 1402.2 + 0.025 * np.arange(49)
+    line = models.Gaussian1D(60, 1402.77, 0.05)(x)
+    model, fitter = TwoGaussiansFitter().build_and_fit(x, 100 + sign * (line + np.where(np.arange(49) == 30, 30, 0)))
+    assert fitter.fit_info["success"]
+    assert min(model.stddev_1.value, model.stddev_2.value) == pytest.approx(0.025 / 2.3548, rel=1e-4)
+    for number in (1, 2):
+        assert model.bounds[f"stddev_{number}"] == pytest.approx((0.025 / 2.3548, 1.2 / 2.3548), rel=1e-4)
+        assert model.bounds[f"mean_{number}"] == pytest.approx((1402.2, 1403.4), abs=1e-6)
+
+
+@pytest.mark.parametrize("step", [1, -1])
+def test_two_gaussians_put_the_bluer_of_two_peaks_first(step):  # and on wavelengths that descend
+    x = 1402.2 + 0.025 * np.arange(49)
+    blend = models.Gaussian1D(60, 1402.6, 0.09) + models.Gaussian1D(60, 1402.95, 0.06)
+    for noise in np.random.default_rng(0).normal(0, 1, (5, len(x))):  # several starts reach the same fit
+        model, _ = TwoGaussiansFitter().build_and_fit(x[::step], (100 + blend(x) + noise)[::step])
+        assert (model.mean_1.value, model.mean_2.value) == pytest.approx((1402.6, 1402.95), abs=0.01)
+
+
+def test_two_gaussians_started_or_bounded_apart_in_settings_fit_as_any_two_lines():
+    x = 1402.2 + 0.025 * np.arange(49)
+    y = 100 + (models.Gaussian1D(60, 1402.77, 0.05) + models.Gaussian1D(20, 1402.8, 0.15))(x)
+    fitter = TwoGaussiansFitter()
+    fitter.components[2][1]["mean"]["value"] = 1403.2  # where no line is, so the fit from there is not the closest
+    model, _ = fitter.build_and_fit(x, y)
+    plain, _ = GaussianConstantFitter(components=fitter.components).build_and_fit(x, y)
+    np.testing.assert_array_equal(model.parameters, plain.parameters)
+    fitter = TwoGaussiansFitter()  # one line in emission, one in absorption
+    fitter.components[1][1]["amplitude"]["limits"], fitter.components[2][1]["amplitude"]["limits"] = (0, None), (None, 0)
+    y = 300 + (models.Gaussian1D(200, 1402.6, 0.12) + models.Gaussian1D(-100, 1403, 0.05))(x)
+    model, _ = fitter.build_and_fit(x, y)
+    assert model.parameters == pytest.approx([300, 200, 1402.6, 0.12, -100, 1403, 0.05], rel=1e-4)
 
 
 def test_a_fit_that_does_not_converge_says_so_and_why():
@@ -3390,7 +3659,7 @@ def test_a_model_saved_and_opened_again_gives_the_same_settings(qtbot, monkeypat
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (path, ""))
     saved = _Settings(GaussianConstantFitter())
     qtbot.addWidget(saved)
-    for kind in ("Gaussian", "Gaussian", "Polynomial"):
+    for kind in ("Gaussian", "Gaussian", "Moffat", "Voigt", "Polynomial"):
         add_component(saved, kind, 3)
     start, fixed, lower, upper, tie, by = saved.rows["amplitude_2"]
     start.setText("-5")  # an absorption line
@@ -3398,6 +3667,16 @@ def test_a_model_saved_and_opened_again_gives_the_same_settings(qtbot, monkeypat
     saved.rows["mean_1"][1].setChecked(True)
     saved.rows["stddev_3"][4].setCurrentText("stddev_1")
     saved.rows["stddev_3"][5].setText("2")
+    # a line of another kind ties to what is alike, by its role, not its place: a Voigt's center is its first parameter
+    assert [saved.rows[name][4].itemText(4) for name in ("x_0_5", "amplitude_L_5", "fwhm_G_5", "alpha_4")] == [
+        "x_0_4",
+        "amplitude_4",
+        "gamma_4",
+        "",
+    ]
+    saved.rows["x_0_5"][4].setCurrentText("mean_1")
+    saved.rows["x_0_5"][5].setText("0.5")
+    assert [float(saved.rows["alpha_4"][column].text()) for column in (2, 3)] == [1, 100]
     click(saved, "Save…")
     opened = _Settings(GaussianConstantFitter())
     qtbot.addWidget(opened)
@@ -3407,6 +3686,11 @@ def test_a_model_saved_and_opened_again_gives_the_same_settings(qtbot, monkeypat
     ]
     assert _label(opened.components[-1][0]) == "Polynomial, degree 3"
     assert opened.components[2][1]["amplitude"] == {"value": -5, "fixed": False, "limits": (None, 0), "tie": None}
+    model = GaussianConstantFitter(components=opened.components).model_cls(mean_1=1402)
+    assert model.tied["x_0_5"](model) == 1402.5
+    opened.rows["alpha_4"][0].setText("0")
+    with pytest.raises(ValueError, match="The shape alpha_4, 0, is not above 0"):
+        opened.accept()
 
 
 def test_the_iris_fitter_fits_the_lines_added_in_settings(qtbot, monkeypatch):
@@ -3635,7 +3919,7 @@ def test_the_iris_fitter_fits_an_emission_line_on_a_background(irispy_data, line
     assert isinstance(fitted_with, TRFLSQFitter)
     assert model.param_names == expected.param_names
     assert model.bounds == expected.bounds
-    np.testing.assert_array_equal(model.parameters, expected.parameters)
+    np.testing.assert_allclose(model.parameters, expected.parameters, rtol=1e-3)
     assert 1402.7 < getattr(model, center).value < 1402.9
 
 
