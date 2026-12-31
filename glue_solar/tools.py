@@ -1011,9 +1011,11 @@ class PhysicalAspectTool(Tool):
 
 # glue's margins of a viewer's axes, in inches: left, right, bottom and top (`glue.viewers.matplotlib.mpl_axes`)
 _ROOM = (1, 0.25, 0.5, 0.25)
-# A color bar's gap from the Image viewer's axes and width, and the room it takes with its ticks and unit, in inches
+# A color bar's gap from the Image viewer's axes and width, in inches
 _BAR = (0.1, 0.15)
-_BAR_ROOM = 1
+# The room it takes with its ticks and unit, in inches, and more for each point of the tick labels' size: measured with
+# numbers as long as '−0.000100'
+_BAR_ROOM = (0.4, 0.092)
 
 
 class _ColorBarAxes(Axes):
@@ -1074,6 +1076,12 @@ class ColorBarTool(Tool):
     def __init__(self, viewer):
         super().__init__(viewer)
         self.bar = None  # made at the first press
+        self.room = 0  # what it takes of the axes' margins now, in inches
+        viewer.state.add_callback("y_ticklabel_size", self._make_room)
+
+    def close(self):
+        self.viewer.state.remove_callback("y_ticklabel_size", self._make_room)
+        super().close()
 
     @property
     def checked(self):
@@ -1093,10 +1101,17 @@ class ColorBarTool(Tool):
             self.bar.yaxis.tick_right()
             self.bar.yaxis.set_label_position("right")
             update_appearance_from_settings(self.bar)  # glue's colors for its axes
-        shown = not self.bar.get_visible()
-        self.bar.set_visible(shown)
+        self.bar.set_visible(not self.bar.get_visible())
+        self._make_room()
+
+    def _make_room(self, *_):
+        room = _BAR_ROOM[0] + _BAR_ROOM[1] * self.viewer.state.y_ticklabel_size if self.checked else 0
+        if room == self.room:
+            return
+        axes = self.viewer.axes
         left, right, bottom, top = axes.resizer.margins  # glue's, in inches
-        axes.resizer.margins = [left, right + (_BAR_ROOM if shown else -_BAR_ROOM), bottom, top]
+        axes.resizer.margins = [left, right + room - self.room, bottom, top]
+        self.room = room
         canvas = self.viewer.figure.canvas  # glue places the axes and fits their aspect at a resize
         canvas.callbacks.process("resize_event", ResizeEvent("resize_event", canvas))
 

@@ -170,6 +170,7 @@ class LineTool(Tool):
         return [(", ".join(names), xs) for names, xs in labels]
 
     def refresh(self, *_):
+        """Draw the lines and names of `positions` in place of those drawn before, no name over another."""
         for artist in self.artists:
             artist.remove()
         self.artists = []
@@ -408,6 +409,7 @@ class ClockTicks(Locator):
         return (times - self.start) / self.unit
 
     def text(self, value, _position):
+        """The label of the tick at ``value``: its clock time, with seconds between close ticks, or midnight's date."""
         time = str(np.datetime64(round(value * self.unit + self.start), "s"))
         if time[11:] == "00:00:00":  # the day it starts, as the axis's label names the first alone
             return time[5:10]
@@ -567,6 +569,7 @@ class VelocityTool(Tool, HubListener):
         self.refresh()
 
     def refresh(self, *_):
+        """Draw the top axis from the data's rest wavelength as it is now, or remove it where it has no place."""
         state, axes = self.viewer.state, self.viewer.axes
         rest = None if state.reference_data is None else _doppler_rest(state.reference_data, state.x_att)
         self._rest = rest

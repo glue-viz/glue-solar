@@ -1246,15 +1246,22 @@ def test_a_color_bar_gives_the_unit_of_its_limits(app):
     app.data_collection.append(data)
     viewer = app.new_data_viewer(ImageViewer, data=data)
     viewer.state.show_axes = False  # as a quicklook's, which leaves the bar its own room alone
-    viewer.toolbar.actions["solar:color_bar"].trigger()
+    button = viewer.toolbar.actions["solar:color_bar"]
+    button.trigger()
     canvas, layer = viewer.figure.canvas, viewer.state.layers[0]
     label = viewer.toolbar.tools["solar:color_bar"].bar.yaxis.label
     layer.attribute = data.id["shift"]
-    for low, high in ((-47, 47), (0, 125000), (-0.0021, 0.0021)):  # with ticks as long as '−0.0025'
-        layer.v_min, layer.v_max = low, high
-        canvas.draw()
-        assert label.get_text() == "m"
-        assert label.get_window_extent().x1 <= viewer.figure.bbox.x1
+    for size in (8, 16, 24, 8):  # of the tick labels, whose room was that of 8 points at any size
+        viewer.state.y_ticklabel_size = size
+        for low, high in ((-47, 47), (0, 125000), (-0.00021, 0.00021)):  # with ticks as long as '−0.00025'
+            layer.v_min, layer.v_max = low, high
+            canvas.draw()
+            assert label.get_text() == "m"
+            assert label.get_window_extent().x1 <= viewer.figure.bbox.x1
+    button.trigger()
+    viewer.state.y_ticklabel_size = 16
+    assert viewer.axes.get_position().bounds == pytest.approx((0, 0, 1, 1))  # no room for a hidden one
+    button.trigger()
     layer.v_min, layer.v_max = 0, 4e-8
     canvas.draw()
     assert label.get_text() == "1e−8 m"  # the ticks' power of ten, which had no room above the bar
@@ -3450,6 +3457,19 @@ def test_a_line_with_two_equal_top_samples_starts_one_line():
     fitter.components.append(_component(models.Gaussian1D()))
     model, _ = fitter.build_and_fit(x, y)
     assert [model.mean_1, model.mean_2] == pytest.approx([1334.53, 1335.71], abs=0.01)
+
+
+def test_a_script_constrains_a_fit_as_glue_s_own():
+    x = 1402.2 + 0.0255 * np.arange(48)
+    fitter = GaussianConstantFitter(mean_1=1402.85)
+    fitter.set_constraint("mean_1", fixed=True)
+    fitter.set_constraint("amplitude_1", limits=(0, 40))
+    assert fitter.constraints["mean_1"] == {"value": 1402.85, "fixed": True, "limits": None}
+    model, _ = fitter.build_and_fit(x, 3 + models.Gaussian1D(50, 1402.8, 0.1)(x))
+    assert model.mean_1 == 1402.85
+    assert model.amplitude_1 <= 40
+    with pytest.raises(KeyError, match="mean"):  # the name of a line alone, not of one of a sum
+        fitter.set_constraint("mean", fixed=True)
 
 
 def test_a_fit_of_float32_values_stays_within_its_bounds():

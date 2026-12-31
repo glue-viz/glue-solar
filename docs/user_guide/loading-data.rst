@@ -186,8 +186,11 @@ next to the ASDF file: a view reads only the parts of the files it shows.
   included. Press "Apply", and a point on one reaches the others, and one draws over another. A
   point or frame outside another dataset's times reaches nothing there, so a mosaic's tiles that
   start later draw blank at the first frame.
+- Once linked, a region on a raster's map selects, on its context imager, a band across the frames
+  taken at the region's steps, not only the region's place.
 - "Link helioprojective coordinates" links them to IRIS data by position and nearest time. A point
-  more than half a step past a scanning raster's first or last step doesn't reach it.
+  more than half a step past a scanning raster's first or last step doesn't reach it. It leaves the
+  times of two DKIST datasets unlinked, so a point on one reaches the other only after "Apply".
 - "Mosaic…", in a mosaic tile's right-click menu, adds the tiles stitched into one image, north up,
   at the sliders of the first Image viewer of a tile, and opens it. A session saves its values,
   which makes it large.
@@ -285,10 +288,15 @@ glue's toolbar, select both datasets, then choose "Create advanced link → Astr
 
 - A region on a raster map or a map selects, in each slit-jaw frame, the pixels inside it at that
   frame's own pointing.
-- A region on a slit-jaw image carries over only in a quicklook, placed with the pointing of the
-  frame shown.
+- A region on a slit-jaw image, AIA cutout or SOT cube carries over only in a quicklook, placed with
+  the pointing of the frame shown.
+- A region on a stack's map outside a quicklook reaches each slit-jaw frame at the scan whose middle
+  step is nearest in time; it selects nothing on a map, which has no time. For a raster of 4 steps, a
+  frame taken at the first step gets the scan before its own, where a click on it gets its own.
 - A region on a linked SST cube selects the IRIS pixels, and another SST cube's, in the cube's scan
   nearest each frame's or scan's time; it selects nothing on a map, which has no time.
+- SST cubes are placed by their files' own pointing, so two cubes of one observation can sit an
+  arcsecond or two apart.
 
 The links don't allow for the Sun's rotation, 13° a day, between a map and the IRIS data. Correct the
 IRIS pointing with :ref:`"IRIS: shift pointing…" <glue_solar_users_guide_iris_pointing>`. Where data
