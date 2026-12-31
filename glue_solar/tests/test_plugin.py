@@ -59,8 +59,8 @@ from matplotlib.backends.backend_qt import NavigationToolbar2QT
 from matplotlib.colors import to_hex, to_rgb
 from matplotlib.lines import Line2D
 from matplotlib.text import Text
-from qtpy.QtCore import QCoreApplication, QEvent, Qt
-from qtpy.QtGui import QCursor, QDesktopServices, QIcon, QKeySequence
+from qtpy.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt
+from qtpy.QtGui import QCursor, QDesktopServices, QIcon, QKeySequence, QWheelEvent
 from qtpy.QtTest import QTest
 from qtpy.QtWidgets import (
     QApplication,
@@ -72,6 +72,7 @@ from qtpy.QtWidgets import (
     QListWidget,
     QMessageBox,
     QPushButton,
+    QSlider,
     QStatusBar,
     QToolBar,
     QWidget,
@@ -239,6 +240,41 @@ def test_the_observation_browser_opens_from_the_first_button_of_glue_s_toolbar(a
         assert toolbar.widgetForAction(first).toolButtonStyle() == Qt.ToolButtonTextBesideIcon
         # Qt adds the status bar at its first message, which moved the panels once laid out
         assert window.findChildren(QStatusBar, options=Qt.FindDirectChildrenOnly)
+
+
+def test_glue_s_window_can_be_as_short_as_a_laptop_s_screen(app, qtbot, first_window):
+    # its side panels kept it over 800 pixels tall with an Image viewer open, its lower end below the screen's edge
+    for window in (app, first_window):
+        window.data_collection.append(data := Data(label="scans", x=np.zeros((3, 4, 5, 6))))
+        window.show()
+        window.new_data_viewer(ImageViewer, data=data)
+        panels = window._ui.data_plot_splitter
+        window.resize(1280, 500)
+        QApplication.processEvents()  # Qt grows a window to its least size later
+        assert window.height() == 500
+        area = panels.parent().parent()
+        bar = area.verticalScrollBar()
+        qtbot.waitUntil(lambda: bar.maximum() > 0)
+        assert bar.maximum() + area.viewport().height() == panels.minimumSizeHint().height()  # to their lower end
+        assert area.viewport().width() == panels.width() >= panels.minimumSizeHint().width()  # with no side cut
+        assert area.focusPolicy() == Qt.NoFocus  # a click beside a control took the keyboard from the viewer
+        # the wheel scrolls it, where it changed the slice as its slider came under the mouse
+        slider = panels.findChildren(QSlider)[0]
+        slider.setValue(1)
+        at = QPointF(slider.rect().center())
+        turn = (at, slider.mapToGlobal(at), QPoint(), QPoint(0, -120), Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
+        event, widget = QWheelEvent(*turn), slider
+        event.ignore()
+        while not event.isAccepted():  # Qt hands a parent only what a real wheel sends
+            QApplication.sendEvent(widget, event)
+            widget = widget.parent()
+        assert slider.value() == 1
+        assert bar.value() > 0
+        window.resize(1280, 1400)
+        qtbot.waitUntil(lambda: bar.maximum() == 0)
+        assert panels.height() == area.height()
+        QApplication.sendEvent(slider, QWheelEvent(*turn))
+        assert slider.value() != 1  # with nothing to scroll, as before
 
 
 def test_reset_session_asks_before_it_closes_everything(app, first_window, monkeypatch):

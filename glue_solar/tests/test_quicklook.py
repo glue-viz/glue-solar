@@ -7812,7 +7812,7 @@ def test_panels_out_of_sight_draw_once_in_sight(bare_app, qtbot, monkeypatch, ir
     names = [*THREE, "O I 1356"]  # three other windows, in two rows of four panels
     rasters = raster_data([find_irispy_test_file(irispy_test_files, SNS.format("raster_t000_r00000"))], names)
     sji = image_data(find_irispy_test_file(irispy_test_files, SNS.format("SJI_1400_t000")))
-    bare_app.resize(1600, 600)
+    bare_app.resize(1600, 820)
     bare_app.show()  # the other windows' second row below the tab's view
     viewers = with_windows(qtbot, quicklook(bare_app, [*rasters, sji], window=names))
     every = glue_solar.quicklook._viewers(viewers)
