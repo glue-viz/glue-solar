@@ -444,6 +444,8 @@ class _PointFit(HubListener):
         numbers = [cid for cid in maps.main_components if maps.get_kind(cid) == "numerical"]
         values = {cid.label: maps[cid, pixel].item() for cid in numbers}
         units = {cid.label: maps.get_component(cid).units or "" for cid in numbers}
+        rests = maps.meta.get("fit_rest_wavelengths", ())  # none in an older session
+        rests = {f"velocity_{index}": rest for index, rest in enumerate(rests)}
         text = f"<b><font color='{color2hex(state.color)}'>{html.escape(layer.layer.label)}</font></b>"
         text += f" in {html.escape(maps.label)}<pre>"
         for name, value in values.items():
@@ -451,7 +453,8 @@ class _PointFit(HubListener):
                 text += f"quality = {value}: {FitQualityFlag(value).description}\n"
             elif np.isfinite(value) and not name.endswith(" error"):
                 error = values.get(f"{name} error", np.nan)
-                text += f"{name} = {value:.8g}{f' ± {error:.2g}' if np.isfinite(error) else ''} {units[name]}\n"
+                text += f"{name} = {value:.8g}{f' ± {error:.2g}' if np.isfinite(error) else ''} {units[name]}"
+                text += f" from {rests[name]} Å\n" if name in rests else "\n"
         model = of_kinds(maps.meta["fit_components"])
         parameters = [values.get(name, np.nan) for name in model.param_names]  # none by a name the user changed
         # glue empties the cache of a spectrum it leaves drawn as another layer comes, goes or moves

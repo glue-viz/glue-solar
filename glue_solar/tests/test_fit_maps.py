@@ -313,7 +313,7 @@ def test_the_maps_fit_at_the_point_is_drawn_over_its_spectrum(app, qtbot, scan_p
         head, speed, *_ = log.toPlainText().splitlines()
         assert head == f"Point in {maps.label}"
         velocity, error = maps["velocity_1"][pixel], maps["velocity_1 error"][pixel]
-        assert speed == f"velocity_1 = {velocity:.8g} ± {error:.2g} km / s"
+        assert speed == f"velocity_1 = {velocity:.8g} ± {error:.2g} km / s from {REST} Å"
         assert re.search(r"^quality = \d: ", log.toPlainText(), re.MULTILINE)
     state.x_display_unit = "km / s"
     x, y = drawn(tools)

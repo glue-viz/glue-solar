@@ -155,14 +155,14 @@ Three of its maps open side by side, those of the model's first line: ``integrat
 and brighter than any line. On a stack, the three change scan together, whichever you move, but not
 with the raster.
 
-To judge the fits, click any pixel of a panel or a map: a spectrum panel of the window then draws the
-fit of that pixel over its spectrum, each line dashed, as "Fit" does, and its report area lists the
-maps' values there. Both come from the maps, so nothing is fitted again, and follow the point and its
-scan, in DN or DN / s and in any x unit. A pixel with no fit, ``quality`` 1, has no curve, nor has
-the mean spectrum of a region. Of several fits of a window, the last added counts. To compare, press
-"Fit": your new fit shows until the point moves. "Clear" hides the maps' curves in that viewer until
-the next "Fit every spectrum", and removing the dataset takes its curves away. They come back with a
-saved session.
+To judge the fits, click any pixel of a panel or a map: a spectrum panel of the window then draws the fit
+of that pixel over its spectrum, each line dashed, as "Fit" does, and its report area lists the maps'
+values there, each velocity with the rest wavelength it is from. Both come from the maps, so nothing is
+fitted again, and follow the point and its scan, in DN or DN / s and in any x unit. A pixel with no fit,
+``quality`` 1, has no curve, nor has the mean spectrum of a region. Of several fits of a window, the last
+added counts. To compare, press "Fit": your new fit shows until the point moves. "Clear" hides the maps'
+curves in that viewer until the next "Fit every spectrum", and removing the dataset takes its curves
+away. They come back with a saved session.
 
 A script of your own that starts glue needs Python's ``if __name__ == "__main__":`` guard, as the
 fits run in processes that import it.
