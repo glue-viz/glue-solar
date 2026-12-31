@@ -894,9 +894,12 @@ def _read_logged_windows_together(session):
 
 
 def _from_folder(path, folder):
-    """``path`` relative to ``folder``, or absolute where Windows has no path to it, from another drive."""
+    """
+    ``path`` relative to ``folder``, with forward slashes, as a session names it (`load_log_gluestate`), or absolute
+    where Windows has no path to it, from another drive.
+    """
     try:
-        return os.path.relpath(path, folder)
+        return os.path.relpath(path, folder).replace(os.sep, "/")
     except ValueError:
         return os.path.abspath(path)
 

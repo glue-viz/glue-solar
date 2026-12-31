@@ -1516,8 +1516,9 @@ def load_log_gluestate(self, context):
     """
     glue's ``LoadLog.__gluestate__``, saving the file's absolute path where it has none relative to the session's
     folder, as Windows has none from one drive to another: glue-core raises ``os.path.relpath``'s ValueError there, so
-    a session with relative paths, the type its Export Session dialog starts with, was not saved. A fault of glue-core
-    to report (report candidate).
+    a session with relative paths, the type its Export Session dialog starts with, was not saved. A relative path is
+    saved with forward slashes, which Windows reads too: no other system opened a session with its backslashes. Faults
+    of glue-core to report (report candidate).
     """
     if not context.absolute_paths:
         try:
@@ -1528,7 +1529,10 @@ def load_log_gluestate(self, context):
                 return _original_load_log_gluestate(self, context)
             finally:
                 context.absolute_paths = False
-    return _original_load_log_gluestate(self, context)
+    record = _original_load_log_gluestate(self, context)
+    if not context.absolute_paths:
+        record["path"] = record["path"].replace(os.sep, "/")
+    return record
 
 
 LoadLog.__gluestate__ = load_log_gluestate

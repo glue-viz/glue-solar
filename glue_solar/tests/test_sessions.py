@@ -530,12 +530,11 @@ def test_a_session_refers_to_the_files_the_browser_loads_and_opens_after_they_mo
     records = json.loads((tmp_path / "first" / "session.glu").read_text())
     logs = [(record["path"], dict(*record["kwargs"])) for record in records.values() if "LoadLog" in record["_type"]]
     files = [f"{stem}_raster_t000_r0000{r}.fits" for r in range(2)]
-    # glue writes each path with the system's separator
-    raster = os.path.join("data", f"{MD5}{stem}_raster", files[0])
+    raster = f"data/{MD5}{stem}_raster/{files[0]}"
     assert sorted(logs, key=str) == sorted(
         [
-            (os.path.join("data", f"{MD5}{stem}_SJI_1400_t000.fits.gz"), {}),
-            (os.path.join("data", f"{MD5}{stem}_SDO", f"{stem.replace('iris', 'aia')}_171.fits"), {}),
+            (f"data/{MD5}{stem}_SJI_1400_t000.fits.gz", {}),
+            (f"data/{MD5}{stem}_SDO/{stem.replace('iris', 'aia')}_171.fits", {}),
             (raster, {"files": files, "windows": ["C II 1336"], "stack": True}),
             (raster, {"files": files, "windows": ["Mg II k 2796"], "stack": True}),
         ],
@@ -574,6 +573,25 @@ def test_a_session_refers_to_the_files_the_browser_loads_and_opens_after_they_mo
     # and a session saved from the restored one refers to them alike
     restored.save_session(str(tmp_path / "moved" / "again.glu"), absolute_paths=False)
     assert json.loads((tmp_path / "moved" / "again.glu").read_text()).keys() == records.keys()
+
+
+def test_a_session_saved_on_windows_opens_on_other_systems(app, qtbot, monkeypatch, tmp_path, stack_paths):
+    # its relative paths held Windows' backslashes, which no other system reads as folders
+    (tmp_path / "first").mkdir()
+    (tmp_path / "second").mkdir()
+    paths = [shutil.copy(path, tmp_path / name) for path, name in zip(stack_paths, ("first", "second"))]
+    with monkeypatch.context() as windows:
+        relpath = os.path.relpath
+        windows.setattr(os.path, "relpath", lambda *args: relpath(*args).replace("/", "\\"))
+        windows.setattr(os, "sep", "\\")
+        app.data_collection.extend(raster_data(paths, ["Si IV 1403"], stack=True))
+        app.save_session(str(tmp_path / "session.glu"), absolute_paths=False)
+    records = json.loads((tmp_path / "session.glu").read_text())
+    [log] = [record for record in records.values() if "LoadLog" in record["_type"]]
+    names = [os.path.basename(path) for path in paths]
+    assert (log["path"], dict(*log["kwargs"])["files"]) == (f"first/{names[0]}", [names[0], f"../second/{names[1]}"])
+    [data] = restore(qtbot, monkeypatch, tmp_path / "session.glu").data_collection
+    assert data.shape == app.data_collection[0].shape
 
 
 @pytest.mark.parametrize("missing", ["later scan", "table"])
