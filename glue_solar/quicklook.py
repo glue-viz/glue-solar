@@ -3852,7 +3852,7 @@ def _sync_text(status):
     return "NO MATCH" + ("" if np.isnat(value) else f" Δt = {value / np.timedelta64(1, 's'):+z.1f} s")
 
 
-_POINT_COLUMNS = ("Dataset", "Pixel", "Position", "Time", "Exposure", "Value", "Time sync")
+_POINT_COLUMNS = ("Dataset", "Pixel", "Position", "Time [UTC]", "Exposure", "Value", "Time sync")
 # the Position column's coordinates, in this order whatever the dataset's own
 _POSITION = ("custom:pos.helioprojective.lon", "custom:pos.helioprojective.lat", "em.wl")
 
@@ -3875,7 +3875,7 @@ class _PointWindow(QTableWidget):
         # the width left to the time sync, which Qt keeps at the default at least: 32 pixels more than "step 4" takes
         self.horizontalHeader().setDefaultSectionSize(self.horizontalHeader().minimumSectionSize())
         self.horizontalHeader().setStretchLastSection(True)
-        self.setTextElideMode(Qt.ElideMiddle)  # on one line, keeping their ends, such as 'scan 0' or 'stack'
+        self.setTextElideMode(Qt.ElideRight)  # on one line, keeping their starts, which tell them apart: 'SJI 1400'
         self.setWordWrap(False)
         self.setSizeAdjustPolicy(QAbstractScrollArea.AdjustToContents)
         # a click or a slider step changes several panels, then syncs the time: one refresh for all
@@ -3970,7 +3970,7 @@ class _PointWindow(QTableWidget):
         return [
             ", ".join(f"{name} {index}" for name, index in zip(names, pixel)),
             " ".join(position),
-            "" if time is None else _time_text(data[time, pixel]),
+            "" if time is None else _time_text(data[time, pixel]).removesuffix(" UTC"),  # in the header
             "" if exposure is None else _seconds_text(data[exposure, pixel]),
             "" if layer is None else _value_text(data[layer.attribute, tuple(slice(i, i + 1) for i in pixel)]),
             sync,

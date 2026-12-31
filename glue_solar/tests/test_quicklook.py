@@ -6294,7 +6294,7 @@ def read_at(data, names, pixel, sync):
         data.label,
         ", ".join(f"{name} {index}" for name, index in zip(names, pixel)),
         " ".join(position),
-        f"{np.datetime_as_string(data[data.id['Time'], pixel], unit='ms')} UTC",
+        str(np.datetime_as_string(data[data.id['Time'], pixel], unit="ms")),
         f"{data[data.id['Exposure time'], pixel]:.4g} s",
         f"{data[data.main_components[0], pixel]:.6g}",
         sync,
@@ -6317,7 +6317,7 @@ def test_the_point_window_reads_the_raster_at_the_point(bare_app, qtbot, scans, 
     window = point_window(bare_app)
     assert window.parentWidget().windowTitle() == "Point"
     header = [window.horizontalHeaderItem(column).text() for column in range(window.columnCount())]
-    assert header == ["Dataset", "Pixel", "Position", "Time", "Exposure", "Value", "Time sync"]
+    assert header == ["Dataset", "Pixel", "Position", "Time [UTC]", "Exposure", "Value", "Time sync"]
     # below the panels, overlapping none
     place = window.parentWidget().geometry()
     assert not [viewer for viewer in bare_app.viewers[-1] if viewer.parentWidget().geometry().intersects(place)]
@@ -8412,7 +8412,8 @@ def test_the_point_window_fits_its_columns(bare_app, qtbot, scans):
     assert window.columnWidth(0) == window.sizeHintForColumn(0) < window.viewport().width() // 3
     window.item(0, 0).setText(f"{scans[0].label} " * 10)  # a label too wide for the window
     window.parentWidget().resize(900, window.parentWidget().height())
-    # the readouts whole, and the label in the width they leave, elided in the middle
+    # the readouts whole, and the start of the label, which tells slit-jaw images of a day apart, in the width they leave
+    assert window.textElideMode() == Qt.ElideRight
     assert [column for column in range(1, 7) if window.columnWidth(column) < window.sizeHintForColumn(column)] == []
     assert 0 < window.columnWidth(0) < window.sizeHintForColumn(0)
     window.refresh()
