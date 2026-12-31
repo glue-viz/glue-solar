@@ -3545,6 +3545,31 @@ def test_bounds_ties_and_a_sloped_background_fit_the_same_in_metres():
     assert "center_1 = 1.4026" in GaussianConstantFitter().summarize(fits[1], x * 1e-10, y)  # not 0.000000
 
 
+@pytest.mark.parametrize("velocity", [-38, -12, 22, 50])
+def test_a_shifted_blend_tied_by_its_centers_is_fitted_where_it_is(velocity):
+    """
+    The guide's C II recipe. 22 km / s to the red of the start, the blend's weak line had two samples of the strong
+    one's wing to start from and ended a tenth of a sample wide: 'Converged', the velocity 12 of its errors off. At -38
+    the first fit does not converge, and its warning is not the kept one's.
+    """
+    x = 1334.1 + 0.02596 * np.arange(81)
+    rests, shift = (1334.5326, 1335.6626, 1335.7079), 1334.5326 * velocity / 299792.458
+    y = 5 + sum(a * np.exp(-0.5 * ((x - c - shift) / 0.119) ** 2) for a, c in zip((283, 46, 390), rests, strict=True))
+    y += np.random.default_rng(2).normal(0, 0.5, len(x))
+    fitter = iris_fitter(models.Const1D(), *(models.Gaussian1D() for _ in rests))
+    fitter.components[1][1]["mean"]["value"] = 1334.53
+    fitter.components[2][1]["mean"]["tie"], fitter.components[3][1]["mean"]["tie"] = (1, 1.13), (1, 1.1753)
+    for _, settings in fitter.components[1:]:
+        settings["amplitude"]["limits"] = (0, None)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        model, astropy_fitter = fitter.build_and_fit(x, y)
+    assert astropy_fitter.fit_info["success"]
+    assert model.mean_1.value == pytest.approx(rests[0] + shift, abs=1e-3)
+    assert model.stddev_2.value == pytest.approx(0.119, rel=0.2)
+    assert fitter.components[1][1]["mean"]["value"] == 1334.53  # Settings' start stays
+
+
 @pytest.mark.parametrize("sign", [1, -1])
 @pytest.mark.parametrize("function", [GaussianConstantFitter, LorentzianConstantFitter])
 def test_a_line_that_fills_the_range_is_not_fitted_upside_down(function, sign):
