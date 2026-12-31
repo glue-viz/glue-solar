@@ -115,8 +115,8 @@ def line_rests(model, rest, lines, scale=1, shift=0):
     (`~glue_solar.lines.lines_of`): one of the ion of ``rest``, the window's, within 200 km / s, such as Mg II h beside
     k, or another's within 50, where the center is farther from ``rest`` than a second component of its line may be
     shifted, 200 km / s, or 40 for a neutral atom's, of the low atmosphere, such as O I beside C I. Else it is ``rest``.
-    Another ion's main line about as near ``rest`` as that, such as Ni II 1393.33 Å beside Si IV, cannot be told from
-    such a component: a center is of one, as of any main line, where it is tied to another line's by their separation. A
+    A main line about as near ``rest`` as that, such as Ni II 1393.33 Å beside Si IV or He I 10829.09 Å beside 10830.25,
+    cannot be told from such a component: a center is of one, as of any main line, where it is tied to another line's by their separation. A
     ``rest`` set within 50 km / s of a main line is that line's on the file's wavelengths, and moves the others by as
     many Angstrom, as 'IRIS: Mg II features…' does h.
     """
@@ -127,9 +127,10 @@ def line_rests(model, rest, lines, scale=1, shift=0):
     def may_be(center, line):
         name, wave = line
         if name.split()[:2] == ion:
-            # the nearer of the ion's lines, but in a blend: else C II 1334.53 Å shifted 64 km / s to the red, as in a
-            # flare, is 1335.71 Å's, and Fe I 6302.49 Å 7 km / s to the blue is 6301.50 Å's
-            return abs(center - wave) < abs(center - rest) and abs(wave - rest) > 0.1 and speed(center, wave) <= 200
+            # the nearer of the ion's lines: else C II 1334.53 Å shifted 64 km / s to the red, as in a flare, is
+            # 1335.71 Å's, and Fe I 6302.49 Å 7 km / s to the blue is 6301.50 Å's; but not one as near ``rest`` as its
+            # own shifted components, of a blend or He I 10829.09 Å, 32 km / s from 10830.25 Å
+            return abs(center - wave) < abs(center - rest) and speed(wave, rest) > reach and speed(center, wave) <= 200
         return speed(center, rest) > reach and speed(center, wave) <= 50
 
     (name, own), ion, reach = _nearest(rest, lines), None, 200
