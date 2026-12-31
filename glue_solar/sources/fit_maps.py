@@ -482,6 +482,8 @@ _original_enable = ProfileTools.enable
 
 def _enable(self):
     """glue-qt's Fit tab, with 'Fit every spectrum' beside Fit, as glue-qt has no hook for a fitter's actions."""
+    import glue_solar.fitters  # noqa: F401, its `_on_settings`, which this connects before glue asks for the fitters
+
     _original_enable(self)
     button = self.button_fit_every = QtWidgets.QToolButton(text="Fit every spectrum")
     button.clicked.connect(partial(_fit_every_spectrum, self))

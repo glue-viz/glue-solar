@@ -207,7 +207,8 @@ glue's own "Gaussian" and "Polynomial" take no "Fit every spectrum".
 **Building the model.** "Settings" on the "Fit" tab lists the components of the function picked, such
 as a constant background and a Gaussian. Pick a Gaussian, a Lorentzian, a Moffat, a Voigt, or a
 constant, linear or polynomial background (with its degree) and press "Add"; "Remove" drops one. Each
-parameter has a start (blank: from the data), "Fixed", and a lower and an upper bound, either alone. A
+parameter has a start (blank: from the data), "Fixed", and a lower and an upper bound, either alone. Each
+line has :ref:`its rest wavelength <glue_solar_users_guide_iris_fit_rest_wavelengths>` beside its name. A
 line's parameter can be "Tied to" the same parameter of a line above it, or to the like one of a line
 of another kind, such as a Gaussian's ``stddev`` to a Lorentzian's ``fwhm``. A tied amplitude or width
 is that parameter times the ratio (blank: the same). A tied center is that line's plus the
@@ -234,8 +235,9 @@ absorption, and the closer fit kept; how far each fit's center is from its start
 counts too. Give the amplitude a lower bound of 0 for emission alone. The fit can be made with the x
 unit in Å or ``km / s``, the starts, bounds and separations then in it.
 
-**Saving a model.** "Save…" in Settings writes the components and every start, "Fixed", bound and
-tie to a file, and "Open…" reads one back. Its values are in the x unit it was made in.
+**Saving a model.** "Save…" in Settings writes the components and every start, "Fixed", bound, tie
+and rest wavelength to a file, and "Open…" reads one back. Its values are in the x unit it was made in, its
+rest wavelengths in Å.
 
 **Mg II.** Mg II k and h are each double-peaked. Drag the Fit range over one line's core, about
 ±40 km / s, and fit "Two Gaussians + constant", or press "Mg II two peaks" in Settings, which keeps
@@ -257,26 +259,27 @@ velocity is from, in the report and then in every spectrum of the maps:
   blend, taken as the stronger, 1335.7079 Å;
 - else the window's, as for a line that is not a main line.
 
-The maps keep the rest wavelengths of the fit they start from. "Fit" at another point picks them again, so where
-a line there is shifted past halfway to the next one, its report can name another than the maps do.
+"from" in the report says which one it is. To choose it yourself, press "Settings": beside each line, "Rest
+wavelength [Å]" is "Automatic", as above, until you pick one of the window's main lines from its list or type
+a wavelength. Press "OK", then "Fit" again; "Fit every spectrum" takes it from that fit. The other lines keep
+theirs, but one tied to it by the separation of two main lines is measured from the second. The choice is gray
+where the window has no rest wavelength, and so no velocities. Choose where the center alone cannot tell a line
+from its neighbor:
 
-Ni II 1393.33 and Fe II 1392.817 Å, within 250 km / s of Si IV 1393.76 Å, could be shifted components of
-it, so in ``Si IV 1394`` they are measured from it. To have one from its own, tie its center to the Si IV
-line's by the separation of the two, -0.43 Å for Ni II, as the C II example above ties its blend.
+- C II 1334.53 Å more than 130 km / s to the red, as in a flare, is taken for 1335.71 Å;
+- Ni II 1393.33 and Fe II 1392.817 Å are taken for shifted components of Si IV 1393.76 Å;
+- Fe XXI 1354.08 Å in ``O I 1356`` more than 50 km / s to the blue or 23 to the red, as in a flare, is taken
+  for O I or C I;
+- He I 10830.25 Å (in air) more than 40 km / s to the blue, as in an eruption, is taken for the weak line at
+  10829.09 Å or for Si I 10827.09 Å. So is a second component of it more than 16 km / s to the blue: of the
+  lines you fit, only the one nearest 10830.25 Å is measured from it, and another nearer 10829.09 Å from that one.
 
-The weak He I 10829.09 Å (in air) is only 32 km / s from He I 10830.25 Å. Of the lines you fit, the one
-nearest 10830.25 Å is measured from it, and another nearer 10829.09 Å from that one. So a second component
-of 10830.25 Å shifted more than 16 km / s to the blue is taken for the weak line, and the weak line shifted
-as much to the red for 10830.25 Å, unless you tie its center to the other's by -1.159 Å. He I shifted more
-than 40 km / s to the blue, as in an eruption, is taken for the weak line or, from 60, for Si I 10827.09 Å.
-"from" in the report says which line it is.
-
-Fe XXI 1354.08 Å in ``O I 1356`` is measured from its own rest wavelength only within 50 km / s to the
-blue and 23 to the red, where C I 1354.2889 Å is nearer. For its flows in a flare, set the window's rest
-wavelength to 1354.08 Å: its components are then its own from 480 km / s to the blue to 280 to the red.
+The maps keep the rest wavelengths of the fit they start from. "Fit" at another point picks those left
+"Automatic" again, so its report can name another line than the maps do.
 
 A rest wavelength set with "Set rest wavelength…" is that of the main line within 50 km / s of it, and the
-other main lines move by as many Å, as the file's wavelengths are then off for them all.
+other main lines move by as many Å, as the file's wavelengths are then off for them all. So does a main line
+you choose, while any other wavelength is taken as you type it.
 
 **Rest wavelength from a measured line.** Level 2 wavelengths can be off by 5 to 10 km / s, and the
 FUV and NUV drift apart. Measure the offset in a quicklook's spectrum panel, on a line nearly at

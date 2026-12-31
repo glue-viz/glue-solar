@@ -19,7 +19,7 @@ from glue.core.link_manager import is_convertible_to_single_pixel_cid
 from glue_qt.utils.decorators import messagebox_on_error
 from glue_qt.viewers.profile.profile_tools import ProfileTools
 from matplotlib.colors import to_hex, to_rgb
-from qtpy import QtWidgets
+from qtpy import QtCore, QtWidgets
 from scipy import signal, special
 
 import astropy.units as u
@@ -28,7 +28,7 @@ from astropy.modeling import fitting, models
 
 from glue_solar import describe
 from glue_solar.glue_patches import _get_fitter
-from glue_solar.lines import KM_S, _doppler_rest, lines_of
+from glue_solar.lines import KM_S, _doppler_rest, line_choices, lines_of
 from glue_solar.sources.loaders.lazy import at_ceiling
 
 _KINDS = {
@@ -119,6 +119,9 @@ def line_rests(model, rest, lines, scale=1, shift=0):
     such a component: a center is of one, as of any main line, where it is tied to another line's by their separation. A
     ``rest`` set within 50 km / s of a main line is that line's on the file's wavelengths, and moves the others by as
     many Angstrom, as 'IRIS: Mg II features…' does h.
+
+    One chosen in Settings (`_Settings`), a component's ``meta['chosen_rest']``, takes the place of the rule's: a main
+    line's, moved as the others, or any other as typed. It changes that of no other component but one tied to it.
     """
 
     def speed(wave, other):
@@ -135,23 +138,26 @@ def line_rests(model, rest, lines, scale=1, shift=0):
             return abs(center - wave) < abs(center - rest) and abs(wave - rest) > 0.1 and speed(center, wave) <= 200
         return speed(center, rest) > reach and speed(center, wave) <= 50
 
-    (name, own), ion, reach = _nearest(rest, lines), None, 200
+    leaves, (name, own), ion, reach = _leaves(model), _nearest(rest, lines), None, 200
+    chosen = [leaf.meta.get("chosen_rest") or 0 for leaf in leaves]  # 0 for none, where no line is
     if speed(rest, own) <= 50:
         ion = name.split()[:2]  # 'Mg II' of 'Mg II k'
         reach = 40 if ion[-1] == "I" else 200
-        lines = [(name, rest if wave == own else round(wave + rest - own, 6)) for name, wave in lines]
+        moved = {wave: rest if wave == own else round(wave + rest - own, 6) for _, wave in lines}
+        lines = [(name, moved[wave]) for name, wave in lines]
+        chosen = [moved.get(wave, wave) for wave in chosen]
 
     def at(wave):
-        """The main line at ``wave``, to half a blend's width, else None."""
-        line = min((wave for _, wave in lines), key=lambda line: abs(line - wave))
+        """The main line at ``wave``, or the one chosen there, to half a blend's width, else None."""
+        line = min((*chosen, *(wave for _, wave in lines)), key=lambda line: abs(line - wave))
         return line if abs(line - wave) < 0.02 else None
 
     apart = [line for line in lines if line[0].split()[:2] == ion or speed(line[1], rest) > 1.25 * reach]
-    leaves, rests = _leaves(model), []
+    rests = []
     names = [_name(_of_role(leaf, "center"), index, leaves) if roles(leaf) else None for index, leaf in enumerate(leaves)]
     centers = [name and scale * getattr(model, name).value + shift for name in names]
     first = min(filter(None, centers), key=lambda center: abs(center - rest), default=None)
-    for name, center in zip(names, centers, strict=True):
+    for name, center, picked in zip(names, centers, chosen, strict=True):
         line = None
         if name:
             near = [line for line in apart if may_be(center, line)]
@@ -159,12 +165,14 @@ def line_rests(model, rest, lines, scale=1, shift=0):
             if args := getattr(model.tied[name], "args", None):  # `_tie`'s, to a line above
                 other = int(args[0].rpartition("_")[2])
                 apart_by = center - centers[other]
-                if tied := at(rests[other] + apart_by):
+                if target := at(picked - apart_by):
+                    rests[other] = target
+                elif tied := at(chosen[other] + apart_by) or at(rests[other] + apart_by):
                     line = tied
                 elif target := at(line - apart_by):  # tied the other way round, as Si IV to Ni II 1393.33 Å
                     rests[other] = target
         rests.append(line)
-    return rests
+    return [picked or line for picked, line in zip(chosen, rests, strict=True)]
 
 
 def _component(leaf):
@@ -245,13 +253,15 @@ class _Settings(QtWidgets.QDialog):
     The IRIS fitter's Settings, glue-qt's dialog for a fitter's ``settings_widget`` (`glue_patches._on_settings`):
     its components, added and removed, and each parameter's start, Fixed, either bound and, for a line, a tie to a line
     above it: its amplitude or width that line's times the ratio, blank for 1, or its center that line's plus the
-    separation, in the x unit; "Mg II two peaks" sets the components to two lines on a constant; "Save…"
-    and "Open…" write and read them as JSON.
+    separation, in the x unit; each line's rest wavelength, 'Automatic' for the rule's (`line_rests`), else a main line
+    of the window or one typed; "Mg II two peaks" sets the components to two lines on a constant; "Save…" and "Open…"
+    write and read them as JSON.
     """
 
     def __init__(self, fitter, parent=None):
         super().__init__(parent)
         self.fitter, self.components, self.table = fitter, copy.deepcopy(fitter.components), None
+        self.choices = {"Automatic": None, **(fitter.line_choices or {})}  # of each line's rest wavelength
         self.setWindowTitle(f"{fitter.label} settings")
         self.kind, self.degree, add = QtWidgets.QComboBox(), QtWidgets.QSpinBox(), QtWidgets.QPushButton("Add")
         mg_ii = QtWidgets.QPushButton("Mg II two peaks")
@@ -292,10 +302,24 @@ class _Settings(QtWidgets.QDialog):
         grid = QtWidgets.QGridLayout(self.table)
         for column, title in enumerate(["", "Start", "Fixed", "Lower", "Upper", "Tied to", "Ratio or separation"]):
             grid.addWidget(QtWidgets.QLabel(title), 0, column)
-        self.rows = {}  # each parameter's widgets, by its name in the model
+        self.rows, self.rests = {}, {}  # each parameter's widgets, by its name in the model, and each line's, by index
         for index, (leaf, settings) in enumerate(self.components):
             row = grid.rowCount()
-            grid.addWidget(QtWidgets.QLabel(f"<b>{index}: {_label(leaf)}</b>"), row, 0, 1, 6)
+            grid.addWidget(QtWidgets.QLabel(f"<b>{index}: {_label(leaf)}</b>"), row, 0, 1, 3 if roles(leaf) else 6)
+            if roles(leaf):
+                rest, chosen = QtWidgets.QComboBox(editable=True), leaf.meta.get("chosen_rest")
+                shown = next((text for text, wave in self.choices.items() if wave == chosen), str(chosen))
+                items = list(self.choices) if shown in self.choices else [*self.choices, shown]
+                rest.addItems(items)
+                rest.setCurrentIndex(items.index(shown))
+                rest.setEnabled(self.fitter.line_choices is not None)
+                rest.setToolTip(
+                    "What this line's velocity is from. Automatic: the main line its center is of; else pick a main line"
+                    " of the window, or type a wavelength"
+                )
+                grid.addWidget(QtWidgets.QLabel("Rest wavelength [Å]"), row, 3, 1, 2, QtCore.Qt.AlignRight)
+                grid.addWidget(rest, row, 5)
+                self.rests[index] = rest
             remove = QtWidgets.QPushButton("Remove")
             remove.clicked.connect(functools.partial(self._remove, index))
             grid.addWidget(remove, row, 6)
@@ -324,7 +348,11 @@ class _Settings(QtWidgets.QDialog):
 
     def _read(self):
         """Set ``components`` from the rows; raises for a field that is not a number."""
-        for index, (_, settings) in enumerate(self.components):
+        for index, (leaf, settings) in enumerate(self.components):
+            if rest := self.rests.get(index):
+                # the main line named, in capitals or not, as the box completes what is typed
+                text = rest.itemText(rest.findText(rest.currentText().strip(), QtCore.Qt.MatchFixedString))
+                leaf.meta["chosen_rest"] = self.choices[text] if text in self.choices else _number(rest.lineEdit())
             for name in settings:
                 start, fixed, lower, upper, tie, by = self.rows[_name(name, index, self.components)]
                 limits = _number(lower), _number(upper)
@@ -354,7 +382,12 @@ class _Settings(QtWidgets.QDialog):
         path, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Save the model", "", "Model (*.json)")
         if path:
             model = [
-                {"kind": _kind(leaf), "degree": getattr(leaf, "degree", None), "parameters": settings}
+                {
+                    "kind": _kind(leaf),
+                    "degree": getattr(leaf, "degree", None),
+                    "rest_wavelength": leaf.meta.get("chosen_rest"),
+                    "parameters": settings,
+                }
                 for leaf, settings in self.components
             ]
             with open(path, "w") as file:
@@ -370,6 +403,7 @@ class _Settings(QtWidgets.QDialog):
             for entry in model:
                 cls = _KINDS[entry["kind"]]
                 leaf, settings = _component(cls(entry["degree"]) if cls is models.Polynomial1D else cls())
+                leaf.meta["chosen_rest"] = entry.get("rest_wavelength")  # none in a file of an older version
                 for name in settings:  # a parameter the file lacks raises
                     saved = entry["parameters"][name]
                     settings[name] = {
@@ -399,6 +433,9 @@ class _Settings(QtWidgets.QDialog):
         if not self.components:
             raise ValueError("Add a component to fit.")
         for index, (leaf, settings) in enumerate(self.components):
+            chosen = leaf.meta.get("chosen_rest")
+            if chosen is not None and not 0 < chosen < np.inf:
+                raise ValueError(f"The rest wavelength of line {index}, {chosen:g} Å, is no positive number.")
             for name, setting in settings.items():
                 full, (lower, upper) = _name(name, index, self.components), setting["limits"] or (None, None)
                 if (role := roles(leaf).get(name)) in _POSITIVE:  # as `fit` keeps it
@@ -431,6 +468,7 @@ class GaussianConstantFitter(AstropyFitter1D):
     fitting_cls = fitting.TRFLSQFitter
     settings_widget = _Settings  # glue-qt's Settings, with `glue_patches._on_settings`
     lines = ("Gaussian",)  # of `_KINDS`, at first
+    line_choices = None  # the window's main lines, for its Settings (`_on_settings`)
 
     def __init__(self, **params):
         self.components = [_component(_KINDS[kind]()) for kind in ("Constant", *self.lines)]
@@ -880,6 +918,22 @@ def _fit(self, fitter, xlim=None):
 
 
 ProfileTools._fit = _fit
+
+_profile_settings = ProfileTools._on_settings
+
+
+def _on_settings(self):
+    """
+    The picked fitter's Settings, given the main lines of the viewer's window, its reference data, to pick a line's rest
+    wavelength from, or None for one without a rest wavelength, of whose lines a fit gives no velocity.
+    """
+    data = self.viewer.state.reference_data
+    known = data is not None and _doppler_rest(data, self.viewer.state.x_att) is not None
+    _get_fitter(self, self.fit_function).line_choices = line_choices(data) if known else None
+    _profile_settings(self)
+
+
+ProfileTools._on_settings = _on_settings
 
 
 def setup():
