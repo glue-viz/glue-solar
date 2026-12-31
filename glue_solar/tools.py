@@ -2459,7 +2459,7 @@ def _play_key(session):
     time = [slider for each, slider in sliders.items() if master is None or each.state.reference_data is master]
     if time and not playing:
         next((slider for slider in time if hasattr(slider, "_solar_loop")), time[0]).button_forw.click()
-    elif not playing:
+    elif not playing and master is None:  # under a master the panel pressed may have its own slider of time
         _no_time(viewer)
 
 

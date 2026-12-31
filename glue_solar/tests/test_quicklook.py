@@ -5227,6 +5227,15 @@ def test_space_plays_the_time_master_round_its_loop(bare_app, qtbot, monkeypatch
     frame = sji_viewer.state.slices[0]
     shown = space(viewers["spectrogram"], sji_viewer, 3)
     assert shown == [(frame + 1 + i) % sji.shape[0] for i in range(len(shown))]
+    # the raster leading with its spectrogram off, no panel is left to play: Space says nothing of the slit-jaw panel,
+    # which has its slider of time
+    lead(viewers["map"])
+    tick(panels_list(bare_app), viewers["spectrogram"].state.title, on=False)
+    qtbot.wait(20)
+    bare_app.statusBar().clearMessage()
+    press(sji_viewer, Qt.Key_Space)
+    assert bare_app.statusBar().currentMessage() == ""
+    assert not sji_viewer.options_widget().slice_helper._sliders[0]._play_timer.isActive()
     # a stack's map and spectrogram both have its scan slider: pressed on the map, Space plays the one with a loop
     viewers = quicklook(bare_app, [scans[1]])
     type_in_dialog(monkeypatch, "1 2")
