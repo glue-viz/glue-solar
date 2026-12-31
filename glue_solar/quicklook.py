@@ -3842,11 +3842,13 @@ def _value_text(value):
         return str(value)
 
 
-def _sync_text(status):
-    """A `Coordinator.time_status` as the Frame time readout gives it."""
+def _sync_text(status, data):
+    """A `Coordinator.time_status` of ``data`` as the Frame time readout gives it."""
     kind, value = status
+    if kind == "master" and value is None:
+        return "leads time"  # those it leads give their offset from it
     if kind == "master":
-        return "leads time" if value is None else f"step {value}"  # those it leads give their offset from it
+        return f"{'exposure' if data.ndim == 3 and describe.is_sit_and_stare(data) else 'step'} {value}"
     if kind == "match":
         return f"Δt {value / np.timedelta64(1, 's'):+z.1f} s"
     if kind == "clicked":  # the slit passed the place clicked at the master's time
@@ -3949,7 +3951,7 @@ class _PointWindow(QTableWidget):
             return ["no match", "", "", "", "", ""]
         viewer = next((v for v in viewers if not describe.spectral_axes(data) & _shown(v.state)), viewers[0])
         status = self.coordinator.time_status(viewer)
-        sync = "" if status is None else _sync_text(status)
+        sync = "" if status is None else _sync_text(status, data)
         pixel = None if point is None else self._pixel(point, data, viewer)
         if pixel is None:
             return ["", "", "", "", "", sync]

@@ -564,7 +564,7 @@ class FrameTimeTool(Tool, HubListener):
         if self.coordinator.outside_raster(self.viewer):
             text += " · outside raster FOV"
         if status is not None:
-            text += f" · {_sync_text(status)}"
+            text += f" · {_sync_text(status, data)}"
         exposure = data.find_component_id("Exposure time")
         if exposure is not None:  # last, as a narrow panel cuts the end
             seconds = unbroadcast(data[exposure, view])  # one per frame, as the time

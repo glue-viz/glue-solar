@@ -103,9 +103,9 @@ def lead(viewer):
     coordinator(viewer._data).lead(viewer.state.reference_data)
 
 
-def leads(step=None):
+def leads(index=None, name="step"):
     """The time sync of the dataset that leads the time, as the Frame time readout and the Point window give it."""
-    return "leads time" if step is None else f"step {step}"
+    return "leads time" if index is None else f"{name} {index}"
 
 
 class SubsetUpdates(HubListener):
@@ -1772,7 +1772,7 @@ def test_a_raster_point_move_leaves_the_slit_jaw_layers_alone(bare_app, qtbot, m
     monkeypatch.setattr(ImageSubsetLayerArtist, "update", counted)
     for exposure in (1, 2, 3):
         viewers["spectrogram"].state.slices = (exposure, *viewers["spectrogram"].state.slices[1:])
-        qtbot.waitUntil(lambda exposure=exposure: f"step {exposure}" in readout(viewers["spectrogram"]))
+        qtbot.waitUntil(lambda exposure=exposure: f"exposure {exposure}" in readout(viewers["spectrogram"]))
     qtbot.wait(20)
     # glue updates, and redraws, a hidden layer at every move of its subset
     assert [state for state in updated if state is sji_viewer.state] == []
@@ -1975,7 +1975,7 @@ def test_a_raster_master_moves_the_slit_jaw_images(bare_app, qtbot, irispy_test_
     for step in (93, 35, 0, 186, 1):
         viewers["spectrogram"].state.slices = (step, *viewers["spectrogram"].state.slices[1:])
         matched.append(check_follower(bare_app, qtbot, raster_time(raster, (step,)), sji, sji_viewer))
-        assert leads(step) in readout(viewers["spectrogram"])
+        assert leads(step, "exposure") in readout(viewers["spectrogram"])
     assert matched == [False, True, True, True, True]
     heard = []
     coordinator(bare_app.data_collection).add_listener(lambda *args: heard.append(args))
@@ -2462,7 +2462,7 @@ def test_time_sync_without_a_raster_point(bare_app, qtbot, irispy_test_files):
     viewers["spectrogram"].state.slices = (186, *viewers["spectrogram"].state.slices[1:])
     expected = expected_nearest(raster_time(raster, (186,)), sji[sji.id["Time"]][:, 0, 0])
     qtbot.waitUntil(lambda: sji_viewer.state.slices[0] == expected)
-    assert leads(186) in readout(viewers["spectrogram"])
+    assert leads(186, "exposure") in readout(viewers["spectrogram"])
     for step in range(0, 187, 11):  # one cached pair, whichever exposure
         viewers["spectrogram"].state.slices = (step, *viewers["spectrogram"].state.slices[1:])
         qtbot.wait(5)
@@ -2708,8 +2708,8 @@ def test_the_exposure_s_subset_goes_with_the_light_curves_it_marks(bare_app, qtb
 
 @pytest.mark.parametrize(("ms", "offset"), [(-49, "+0.0 s"), (0, "+0.0 s"), (-51, "-0.1 s"), (3251, "+3.3 s")])
 def test_a_time_offset_that_rounds_to_zero_has_no_minus_sign(ms, offset):
-    assert _sync_text(("match", np.timedelta64(ms, "ms"))) == f"Δt {offset}"
-    assert _sync_text(("no match", np.timedelta64(ms, "ms"))) == f"NO MATCH Δt = {offset}"
+    assert _sync_text(("match", np.timedelta64(ms, "ms")), None) == f"Δt {offset}"
+    assert _sync_text(("no match", np.timedelta64(ms, "ms")), None) == f"NO MATCH Δt = {offset}"
 
 
 def test_each_follower_viewer_reads_its_own_frame(bare_app, qtbot, irispy_test_files):
@@ -2861,7 +2861,7 @@ def test_slit_jaw_panels(bare_app, qtbot, tmp_path, monkeypatch, irispy_test_fil
     group.subset_state = SubsetState()  # another selection replaces the point, and the label goes
     qtbot.waitUntil(lambda: "outside SJI FOV" not in readout(sji_viewer))
     group.subset_state = PixelSubsetState(raster, [slice(0, 1), *point.slices[1:]])
-    qtbot.waitUntil(lambda: leads(0) in readout(spectrogram))
+    qtbot.waitUntil(lambda: leads(0, "exposure") in readout(spectrogram))
     sji_viewer.state.slices = (n - 1, 0, 0)  # the first exposure is off the last frame
     assert coord.point_on(sji_viewer)[0] < -0.5 - 2
     assert "outside SJI FOV" in readout(sji_viewer)
@@ -2926,7 +2926,7 @@ def test_slit_and_point_on_a_slit_jaw_image(bare_app, qtbot, irispy_test_files):
     # the raster point follows the time master into the frame it matches
     for step in (1, 186):
         viewers["spectrogram"].state.slices = (step, *viewers["spectrogram"].state.slices[1:])
-        qtbot.waitUntil(lambda step=step: f"step {step}" in readout(viewers["spectrogram"]))
+        qtbot.waitUntil(lambda step=step: f"exposure {step}" in readout(viewers["spectrogram"]))
         qtbot.waitUntil(lambda: " · Δt " in readout(sji_viewer))
         frame = sji_viewer.state.slices[0]
         where = coord.point_on(sji_viewer)
@@ -4475,7 +4475,7 @@ def test_what_moves_on_a_sit_and_stare(bare_app, qtbot, irispy_test_files):
         "sji0": (f1400[150], None, None),
         "sji1": (f2796[150], None, None),
     }
-    assert leads(150) in readout(viewers["spectrogram"])
+    assert leads(150, "exposure") in readout(viewers["spectrogram"])
     assert event(lambda: select_point(viewers["wavelength"], 7, 150)) == {"map": (None, None, 7)}
     # SJI 2796 moved by code keeps its frame until the next sync
     assert event(lambda: slide(viewers["sji"][1], 0, 0)) == {"sji1": (0, None, None)}
@@ -4488,7 +4488,7 @@ def test_what_moves_on_a_sit_and_stare(bare_app, qtbot, irispy_test_files):
         "sji0": (f1400[186], None, None),
         "sji1": (f2796[186], None, None),
     }
-    assert leads(186) in readout(viewers["spectrogram"])
+    assert leads(186, "exposure") in readout(viewers["spectrogram"])
     assert event(lambda: slide(viewers["wavelength"], 1, 25)) == {"wavelength": (None, 25, None)}
     # until the next click
     assert event(lambda: select_point(viewers["map"], 3, 12)) == {
@@ -4541,13 +4541,13 @@ def test_closing_the_slit_jaw_master_makes_the_raster_master_again(bare_app, qtb
     }
     # closing it moves nothing; the raster is master again, and SJI 2796 follows its exposure slider
     assert event(lambda: viewers["sji"][0].close(warn=False)) == {}
-    assert leads(exposure) in readout(viewers["spectrogram"])
+    assert leads(exposure, "exposure") in readout(viewers["spectrogram"])
     assert event(lambda: slide(viewers["spectrogram"], 0, 186)) == {
         "point": (label, (186, slit, None)),
         "spectrogram": (186, None, None),
         "sji1": (nearest_frame(sjis[1], times[186]), None, None),
     }
-    assert leads(186) in readout(viewers["spectrogram"])
+    assert leads(186, "exposure") in readout(viewers["spectrogram"])
 
 
 def type_in_dialog(monkeypatch, typed, tick=False, every=1):
@@ -4777,7 +4777,7 @@ def test_go_to_utc_without_an_exposure_slider(bare_app, qtbot, monkeypatch, iris
     assert changes(bare_app, qtbot, viewers, menu_action(sji_viewer, "Go to UTC…").trigger) == {
         "sji0": (nearest_frame(sji, times[100]), None, None)
     }
-    assert leads(100) in readout(viewers["map"])
+    assert leads(100, "exposure") in readout(viewers["map"])
 
 
 def play(qtbot, viewer, button, frames):
