@@ -6802,7 +6802,7 @@ def test_a_profile_viewer_opens_below_the_panels(bare_app, qtbot, monkeypatch, i
 def test_a_spectrum_fills_the_tab_while_its_options_need_the_room(bare_app, qtbot, irispy_test_files):
     # they left its plot 10 pixels beside four slit-jaw images, and the fit's report one line on a laptop
     raster, sji = sit_and_stare(irispy_test_files)
-    bare_app.resize(1440, 900)
+    bare_app.resize(1280, 748)
     bare_app.show()
     viewers = quicklook(bare_app, [raster, sji])
     settle(qtbot, point_window(bare_app))
@@ -6814,14 +6814,26 @@ def test_a_spectrum_fills_the_tab_while_its_options_need_the_room(bare_app, qtbo
     def places():
         return {sub: (sub.geometry(), sub.isMaximized()) for sub in tab.subWindowList() if not sub.isHidden()}
 
+    def report_in_sight():
+        return report.viewport().height() > 12 * report.fontMetrics().lineSpacing()
+
+    # put back by its title bar, not over the others at the size Qt gives it the first time
+    options()
+    turn_to(1)
+    qtbot.waitUntil(report_in_sight)
+    window.showNormal()
+    settle(qtbot, point_window(bare_app))
+    assert not any(sub.geometry().intersects(window.geometry()) for sub in places() if sub is not window)
+    options()
+    turn_to(0)
     # low, for the report: on the Fit tab alone, as Navigate moves the maps beside it
-    viewers["map"].move(30, 40)  # by the user
+    viewers["map"].move(30, 0)  # by the user
     before = places()
     options()
     assert (tools.isVisible(), places()) == (True, before)
     turn_to(1)
     assert window.isMaximized()
-    qtbot.waitUntil(lambda: report.viewport().height() > 12 * report.fontMetrics().lineSpacing())
+    qtbot.waitUntil(report_in_sight)
     turn_to(0)
     assert places() == before
     # narrow, for the plot: on every tab

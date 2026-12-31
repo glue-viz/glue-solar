@@ -3671,6 +3671,16 @@ def _dress(viewer):
         room = partial(_give_options_room, viewer)
         viewer.toolbar.actions["profile-analysis"].triggered.connect(room)  # after glue-qt's own, which shows or hides them
         viewer.toolbar.tools["profile-analysis"]._profile_tools.ui.tabs.currentChanged.connect(room)
+        viewer.parent().windowStateChanged.connect(partial(_lay_out_restored, ref(viewer)))  # else it is kept once closed
+
+
+def _lay_out_restored(viewer, _, state):
+    """
+    Lay the panels out again once the user puts back ``viewer``, a reference to one enlarged by `_give_options_room`, by
+    its title bar: at the size Qt gives it, that of its options, it lay over those beside it.
+    """
+    if hasattr(viewer(), "_solar_place") and not state & Qt.WindowMaximized:
+        _arrange_soon(viewer().parent().mdiArea())
 
 
 def _give_options_room(viewer, *_):
