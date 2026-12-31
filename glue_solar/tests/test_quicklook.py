@@ -38,8 +38,8 @@ from matplotlib.backend_bases import KeyEvent, MouseEvent
 from matplotlib.figure import Figure
 from matplotlib.text import Text
 from qtpy import QtWidgets, sip
-from qtpy.QtCore import QEventLoop, QPoint, Qt, QTimer
-from qtpy.QtGui import QFontInfo
+from qtpy.QtCore import QEventLoop, QPoint, QPointF, Qt, QTimer
+from qtpy.QtGui import QFontInfo, QWheelEvent
 from qtpy.QtTest import QTest
 
 import astropy.units as u
@@ -72,6 +72,7 @@ from glue_solar.sources.iris import export_ecsv, link_iris, shift_pointing_iris
 from glue_solar.sources.loaders.iris import _RUNNING, image_data, keep_hpc_linked, raster_data
 from glue_solar.sources.moments import line_moments
 from glue_solar.tests.helpers import (
+    check_labels,
     count_tick_work,
     inversions,
     linked_data,
@@ -284,8 +285,9 @@ def test_the_menus_offer_what_can_act_on_the_data(bare_app, scans, irispy_test_f
         assert viewers["map"].toolbar.tools[tool_id].tool_id == tool_id
     point = ["Clear point", POINT_CURVES]
     blink = ["Set blink partner here"]  # and "Blink" once a partner is set
-    view = ["Hide axes", "Per-frame limits", "Physical aspect", "Color bar", "Cursor readout"]
-    banded = ["Frame time", *view[:2], "Wavelength band…", *view[2:]]
+    view = ["Hide axes", "Per-frame limits", "Color bar", "Cursor readout"]
+    sky = [*view[:2], "Physical aspect", *view[2:]]  # not along a sit-and-stare raster's exposures or a wavelength
+    banded, sky_banded = (["Frame time", *entries[:2], "Wavelength band…", *entries[2:]] for entries in (view, sky))
 
     def overlaid(entries):
         """``entries`` with "Raster overlays", offered where a raster of the viewer's observation is loaded."""
@@ -301,16 +303,16 @@ def test_the_menus_offer_what_can_act_on_the_data(bare_app, scans, irispy_test_f
     # data's first axis has one
     on_map = [*time, POINT_CURVES, *cuts, *on_raster, "Clear point", *blink, *overlaid(banded)]
     assert offered(viewers["map"]) == on_map
-    for panel, analyses in ((viewers["spectrogram"], on_raster), (viewers["sji"][0], on_sji)):
-        shown = [POINT_CURVES, *analyses, "Clear point", *blink, *overlaid(["Frame time", *view])]
+    for panel, analyses, own in ((viewers["spectrogram"], on_raster, view), (viewers["sji"][0], on_sji, sky)):
+        shown = [POINT_CURVES, *analyses, "Clear point", *blink, *overlaid(["Frame time", *own])]
         assert offered(panel) == [*time, "Loop…", *shown]
     shown = [POINT_CURVES, *on_raster, "Clear point", *blink, *overlaid(["Frame time", *view])]
     assert offered(viewers["wavelength"]) == [*time, *shown]
     stack_map, scan_map = image(bare_app, stack, 1, 2), image(bare_app, scan, 0, 1)
-    assert offered(stack_map) == [*time, "Loop…", *point, *blink, *overlaid(banded)]
-    assert offered(scan_map) == [*time, *point, *blink, *overlaid(banded)]
+    assert offered(stack_map) == [*time, "Loop…", *point, *blink, *overlaid(sky_banded)]
+    assert offered(scan_map) == [*time, *point, *blink, *overlaid(sky_banded)]
     # no raster of its observation on a SOT cube
-    assert offered(image(bare_app, sot, 2, 1)) == [*time, "Loop…", *point, *blink, "Frame time", *view]
+    assert offered(image(bare_app, sot, 2, 1)) == [*time, "Loop…", *point, *blink, "Frame time", *sky]
     # nothing of an observation or a time on a plain array
     assert offered(plain) == ["Clear point", *blink, *view]
     menu_action(plain, "Set blink partner here").trigger()
@@ -662,7 +664,7 @@ def test_the_quicklook_axes_give_their_units(bare_app, qtbot, irispy_test_files)
     menu_action(viewers["map"], POINT_CURVES).trigger()
     plot = bare_app.viewers[-1][-1]
     qtbot.waitUntil(lambda: bool(markers(bare_app)))  # glue labels the plot again as the exposure's subset joins
-    assert (plot.state.x_axislabel, plot.state.y_axislabel) == ("Time", "DN / s")
+    assert (plot.state.x_axislabel, plot.state.y_axislabel) == ("Time from 2021-09-05", "DN / s")
 
 
 def test_the_quicklook_panels_status_lines_are_short(bare_app, irispy_test_files):
@@ -1459,6 +1461,14 @@ class NumericalChanges(HubListener):
         hub.subscribe(self, NumericalDataChangedMessage, handler=lambda message: self.changed.append(message.data))
 
 
+@pytest.mark.parametrize("size", [(2.7, 1.4), (3.1, 1.6), (3.6, 2.1), (11, 2), (14, 9)])  # inches
+def test_the_spectrum_panel_s_labels_fit(bare_app, irispy_test_files, size):
+    spectrum = quicklook(bare_app, sit_and_stare(irispy_test_files))["spectrum"]
+    spectrum.state.x_min, spectrum.state.x_max = 1391.1, 1406.2  # as wide as Mg II k's, with ticks such as '1392.5'
+    spectrum.state.y_axislabel = "Data values [DN_IRIS_NUV]"
+    assert len(check_labels(spectrum, *size)) >= (1 if size[0] < 3 else 2)
+
+
 def test_light_curves_at_the_point(bare_app, qtbot, tmp_path, irispy_test_files):
     file = find_irispy_test_file(irispy_test_files, SNS.format("raster_t000_r00000"))
     c_ii, mg_ii = raster_data([file], ["C II 1336", "Mg II k 2796"])
@@ -1584,6 +1594,24 @@ def test_light_curves_at_the_point(bare_app, qtbot, tmp_path, irispy_test_files)
     bare_app.data_collection.remove(mg_ii)
     qtbot.waitUntil(lambda: follower._synced not in coord._listeners)
     assert [curve for curve, *_ in follower.curves] == [curves[2]]
+
+
+def test_the_light_curves_have_clock_times_that_fit(bare_app, irispy_test_files):
+    raster, sji = sit_and_stare(irispy_test_files)
+    menu_action(quicklook(bare_app, [raster, sji])["map"], POINT_CURVES).trigger()
+    plot = bare_app.viewers[-1][-1]
+    times = raster[raster.id["Time"]][:, 0, 0]
+    assert plot.state.x_axislabel == f"Time from {times[0].astype('datetime64[D]')}"
+    start = times[0].astype("datetime64[m]")
+    plot.state.x_min, plot.state.x_max = start, start + np.timedelta64(134, "m")  # an observation's
+    for size, step in (((2.9, 1.5), 60), ((4.4, 2.1), 30), ((10.8, 1.9), 10)):  # a small plot, then as below the panels
+        shown = check_labels(plot, *size)
+        clock = [f"{start + np.timedelta64(minute, 'm')}"[11:] for minute in range(135)]
+        assert shown == [time for time in clock if int(time[-2:]) % step == 0]
+        # the curves' names only where they do not hide the axis's
+        assert plot.axes.get_legend().get_visible() == (size[0] > 3)
+    plot.state.x_max = start + np.timedelta64(20, "s")
+    assert check_labels(plot, 10.8, 1.9)[1] == f"{start + np.timedelta64(2, 's')}"[11:]
 
 
 def test_light_curves_at_a_stack_point(bare_app, qtbot, monkeypatch, scans):
@@ -3877,6 +3905,32 @@ def test_the_browser_and_the_data_action_open_the_chosen_observation(qtbot, monk
     quicklook_cube(app.data_collection[keys.index(second)], app.data_collection)
     assert app.tab_count == tabs + 1
     assert describe.observation_key(app.viewers[-1][0].state.reference_data) == second
+
+
+@pytest.mark.parametrize("path", ["browser", "action", "startup"])
+def test_observations_of_different_days_opened_together_say_so_once(
+    qtbot, monkeypatch, tmp_path, irispy_test_files, path
+):
+    # linked by sky position, they show another place on the Sun at the same one, which nothing said
+    from glue.core.data_factories import load_data
+
+    from glue_solar.sources.iris import iris_quicklook, quicklook_cube
+
+    paths = [find_irispy_test_file(irispy_test_files, name) for name in (SCAN, SNS.format("raster_t000_r00000"))]
+    app = bare_app_for(qtbot, monkeypatch)
+    collection, message = app.data_collection, app.statusBar().currentMessage
+    if path == "browser":
+        browse(qtbot, app, monkeypatch, copy_files(tmp_path / "two", paths), [0, 1])
+    else:
+        collection.extend([data for each in paths for data in load_data(str(each))])
+        quicklook_cube(collection[0], collection) if path == "action" else iris_quicklook(app.session, collection)
+    said, labels = message().split(": ", 1)
+    assert said == "Linked by sky position but taken 2716 days apart, while the Sun turns 13° a day"
+    first, last = labels.removesuffix(".").split(" and ")
+    assert {first, last} <= {data.label for data in collection}
+    assert ("2014-03-29" in first, "2021-09-05" in last) == (True, True)
+    quicklook_cube(collection[0], collection)  # linked already
+    assert message() == ""
 
 
 def test_startup_shows_the_first_raster_file(qtbot, monkeypatch, irispy_test_files):
@@ -6443,6 +6497,46 @@ def test_slit_jaw_images_alone_show_the_whole_of_their_frames(bare_app, irispy_t
         assert min(state.x_max - columns, state.y_max - rows) >= -0.51
 
 
+def test_the_wheel_over_a_panel_scrolls_a_quicklook_s_tab(bare_app, qtbot, irispy_test_files):
+    # the panels cover the tab, and macOS shows a scroll bar only as something scrolls: the lower rows were out of reach
+    raster, sji = sit_and_stare(irispy_test_files)
+    bare_app.data_collection.extend([raster, sji])
+    bare_app.resize(1440, 900)
+    bare_app.show()
+
+    def wheel(widget, delta, phase=Qt.NoScrollPhase):
+        """A mouse's step over ``widget``, or a trackpad's, up its parents until one takes it, as Qt sends a real one."""
+        pixels = QPoint(0, 0 if phase == Qt.NoScrollPhase else delta)
+        taken = False
+        while widget is not None and not taken:
+            at = QPointF(widget.rect().center())
+            event = QWheelEvent(at, at, pixels, QPoint(0, delta), Qt.NoButton, Qt.NoModifier, phase, False)
+            taken = QtWidgets.QApplication.sendEvent(widget, event) and event.isAccepted()  # by none that is disabled
+            widget = widget.parentWidget()
+
+    plain = bare_app.new_data_viewer(ImageViewer, data=raster)
+    plain.viewer_size = (600, 2000)
+    bar = bare_app.tab().verticalScrollBar()
+    qtbot.waitUntil(lambda: bar.maximum() > 0)
+    bar.setValue(0)
+    wheel(plain.figure.canvas, -120)
+    assert bar.value() == 0  # glue-qt's own choice, in a tab without a quicklook
+    viewers = quicklook(bare_app, [raster, sji])
+    panel = viewers["map"]
+    menu_action(panel, "Light curves at the point").trigger()
+    curves, bar = bare_app.viewers[-1][-1], bare_app.tab().verticalScrollBar()
+    qtbot.waitUntil(lambda: bar.maximum() > 0)
+    canvases = [viewer.figure.canvas for viewer in (panel, viewers["spectrum"], curves)]
+    for widget in (*canvases, panel.toolbar, panel.statusBar(), panel.parent()):
+        bar.setValue(0)
+        wheel(widget, -120)
+        assert bar.value() > 0
+        bar.setValue(0)
+        for phase, delta in ((Qt.ScrollBegin, 0), (Qt.ScrollUpdate, -30), (Qt.ScrollMomentum, -10), (Qt.ScrollEnd, 0)):
+            wheel(widget, delta, phase)
+        assert bar.value() > 0
+
+
 def test_results_open_in_rows_of_their_own_below_the_panels(bare_app, qtbot, irispy_test_files):
     # each opened over the panels, a line map over the spectrum
     raster, sji = sit_and_stare(irispy_test_files)
@@ -6603,6 +6697,91 @@ def test_a_stacks_line_maps_open_at_the_scan_shown(bare_app, scans):
     assert [viewer.state.slices for viewer in maps] == [(2, 0, 0)] * 2
     # the column at the point, a step wide, was a band of its color over the velocities
     assert [[layer.layer.label for layer in viewer.state.layers[1:]] for viewer in maps] == [["Point"]] * 2
+
+
+def test_the_maps_of_an_analysis_of_a_stack_change_scan_together(bare_app, qtbot, monkeypatch, tmp_path, scans):
+    from matplotlib import rcParams
+
+    # each kept to its own scan slider, so the velocity beside an intensity was of another scan
+    _, stack = scans
+    panels, collection = quicklook(bare_app, [stack]), bare_app.data_collection
+
+    def opened(names):
+        before = list(bare_app.viewers[-1])
+        collection.append(moments := line_moments(stack, 1334.53))
+        analysis.view(collection, moments, names=names)
+        return [viewer for viewer in bare_app.viewers[-1] if viewer not in before]
+
+    def shown(viewers):
+        return [viewer.state.slices[0] for viewer in viewers]
+
+    def slider(viewer):
+        return viewer.options_widget().slice_helper._sliders[0]
+
+    maps, others = opened(["intensity", "velocity", "width"]), opened(None)  # and a second run's, of the same data
+    slide(others[0], 0, 1)
+    assert (shown(maps), shown(others)) == ([0, 0, 0], [1, 1])
+    maps[1].state.layers[0].attribute = maps[1].state.reference_data.id["centroid"]
+    for viewer, scan in zip(maps, (2, 1, 2), strict=True):  # whichever is moved
+        slide(viewer, 0, scan)
+        assert shown(maps) == [scan] * 3
+    assert (shown(others), panels["map"].state.slices[0]) == ([1, 1], 0)  # not the raster
+    slide(panels["map"], 0, 1)
+    qtbot.wait(20)
+    assert shown(maps) == [2, 2, 2]  # nor they it
+    # one played, then another played in its place, which would move them twice as fast
+    for viewer in maps[:2]:
+        slider(viewer).button_forw.click()
+    assert [slider(viewer)._play_timer.isActive() for viewer in maps] == [False, True, False]
+    seen = play(qtbot, maps[2], "button_forw", 4)
+    assert (seen[:4], len(set(shown(maps)))) == ([0, 1, 2, 0], 1)
+    # Space on one, or saving its frames, stops the other that plays
+    slider(maps[1]).button_forw.click()
+    press(maps[0], Qt.Key_Space)
+    assert not any(slider(viewer)._play_timer.isActive() for viewer in maps)
+    slider(maps[1]).button_forw.click()
+    type_in_dialog(monkeypatch, "0 2")
+    monkeypatch.setitem(rcParams, "savefig.directory", str(tmp_path))
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", lambda *args: (str(tmp_path / "map.png"), ""))
+    save = maps[0].toolbar.widgetForAction(maps[0].toolbar.actions["save"]).menu()
+    next(entry for entry in save.actions() if entry.text() == "Save frames or movie…").trigger()
+    assert not slider(maps[1])._play_timer.isActive()
+    qtbot.waitUntil(saved)
+    assert len(list(tmp_path.glob("map_*.png"))) == 3
+    # one opened by hand compares two scans, and one that shows the scans along x or is closed is left alone
+    own = image(bare_app, maps[0].state.reference_data, 1, 2)
+    maps[1].state.x_att = maps[1].state.reference_data.pixel_component_ids[0]
+    slide(maps[1], 1, 3)
+    maps[2].close(warn=False)
+    left = shown(maps)[2]
+    slide(maps[0], 0, 0)
+    slide(maps[0], 0, 1)
+    assert (shown(maps)[2], shown([own])) == (left, [0])
+    assert maps[0].state.slices[1:] == (0, 0)
+
+    # restored, the second run's too
+    bare_app.save_session(str(tmp_path / "maps.glu"))
+    restored = restore(qtbot, monkeypatch, tmp_path / "maps.glu")
+    second = restored.data_collection[-1]
+    others = [viewer for viewer in restored.viewers[-1] if viewer.state.reference_data is second]
+    assert shown(others) == [1, 1]
+    slide(others[1], 0, 2)
+    assert shown(others) == [2, 2]
+
+
+def test_a_step_of_a_stacks_line_map_leaves_the_slit_jaw_image_leading_the_time(bare_app, qtbot, scans):
+    # its slider gave the lead back to the raster, at whose time the slit-jaw image then was again
+    _, stack = scans
+    times = stack[stack.id["Time"]][:, 2, 0, 0]
+    viewers = quicklook(bare_app, [stack, slit_jaw(times, stack)])
+    collection, [sji_viewer] = bare_app.data_collection, viewers["sji"]
+    collection.append(moments := line_moments(stack, 1334.53))
+    velocity = analysis.view(collection, moments)
+    for viewer, button in ((sji_viewer, "button_last"), (velocity, "button_next")):
+        getattr(viewer.options_widget().slice_helper._sliders[0], button).click()
+        qtbot.waitUntil(lambda: not coordinator(collection)._timer.isActive())
+    assert [viewer.state.slices[0] for viewer in (velocity, sji_viewer)] == [1, 2]
+    assert coordinator(collection)._master(describe.observation_key(stack)) is sji_viewer.state.reference_data
 
 
 def test_other_windows_open_once_ticked_below_rows_that_keep_the_strip_in_sight(bare_app, qtbot, irispy_test_files):

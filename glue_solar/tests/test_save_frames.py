@@ -6,6 +6,7 @@ import time
 
 import numpy as np
 import pytest
+from glue.core.data import Data
 from glue.viewers.image.frb_artist import FRBArtist
 from glue_qt.viewers.image import ImageViewer
 from matplotlib import animation, rcParams
@@ -17,7 +18,7 @@ from qtpy.QtGui import QCloseEvent
 
 import glue_solar
 from glue_solar.conftest import find_irispy_test_file
-from glue_solar.quicklook import Coordinator, add_result, coordinator, quicklook
+from glue_solar.quicklook import Coordinator, QuicklookImageViewer, add_result, coordinator, quicklook
 from glue_solar.sources.loaders.iris import image_data
 from glue_solar.tests.helpers import resized
 from glue_solar.tests.test_lazy import SJI
@@ -56,6 +57,22 @@ def save(monkeypatch, viewer, path, typed="0 4", tick=False):
     monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", lambda *args: (str(path), ""))
     button = viewer.toolbar.widgetForAction(viewer.toolbar.actions["save"])
     next(action for action in button.menu().actions() if action.text() == "Save frames or movie…").trigger()
+
+
+@pytest.mark.parametrize("cls", [ImageViewer, QuicklookImageViewer])
+def test_the_entry_is_offered_only_with_a_slider(app, cls):
+    # a map is one frame: chosen there, the entry said 'The viewer has no slider.'
+    cube, one, still = (Data(label=str(shape), flux=np.ones(shape)) for shape in ((3, 4, 5), (1, 4, 5), (4, 5)))
+    app.data_collection.extend([cube, one, still])
+    viewer = app.new_data_viewer(cls, data=cube)
+    viewer.add_data(one)
+    viewer.add_data(still)
+    menu = viewer.toolbar.widgetForAction(viewer.toolbar.actions["save"]).menu()
+    for data in (cube, one, cube, still):
+        viewer.state.reference_data = data
+        menu.aboutToShow.emit()  # as it opens
+        shown = "Save frames or movie…" in [entry.text() for entry in menu.actions() if entry.isVisible()]
+        assert shown == (data is cube)
 
 
 def test_each_frame_is_the_image_at_its_index_just_after_a_resize(viewer, qtbot, monkeypatch, tmp_path):

@@ -83,7 +83,7 @@ from astropy.wcs.wcsapi import HighLevelWCSWrapper
 from sunpy.coordinates import get_earth
 
 from glue_solar import describe
-from glue_solar.glue_patches import _takes, actions_on
+from glue_solar.glue_patches import _takes, actions_on, stop_playing
 from glue_solar.lines import KM_S, _icon, rest_wavelength
 from glue_solar.quicklook import (
     PERCENTILE,
@@ -111,7 +111,7 @@ from glue_solar.quicklook import (
 from glue_solar.sources import analysis
 from glue_solar.sources.dkist import DKISTData, _frame_axis, _held_axes, _slit, _SlitPlace, _time_axes
 from glue_solar.sources.iris import _write_ecsv
-from glue_solar.sources.loaders.iris import _HPC, _axes_of
+from glue_solar.sources.loaders.iris import _HPC, _axes_of, one_observer
 from glue_solar.sources.loaders.lazy import RawComponent
 
 _WATCHED = ("reference_data", "x_att", "y_att", "slices")
@@ -570,6 +570,8 @@ class FrameTimeTool(Tool, HubListener):
 
     def _lead(self, *_):
         self.coordinator.lead(self.viewer.state.reference_data)
+        for other in self.coordinator.beside(self.viewer):  # or two that play would each move both
+            stop_playing(other, 0)
 
     def _synced(self, key, time, exposure):
         if not _off(self.viewer):  # a quicklook panel turned off, refreshed once on
@@ -652,6 +654,15 @@ def _layer_value(layer, x, y):
     return layer.get_sliced_data(bounds=bounds)[tuple(index)]
 
 
+def _unit(data, attribute):
+    """
+    The unit of ``attribute`` of ``data``, or an empty string: glue keeps one for `Data` alone, and a path's diagram has
+    the values of the dataset it crosses.
+    """
+    data = getattr(data, "original_data", data)
+    return data.get_component(attribute).units or "" if isinstance(data, Data) else ""
+
+
 @viewer_tool
 class CursorReadoutTool(Tool):
     """
@@ -731,7 +742,8 @@ class CursorReadoutTool(Tool):
         band = any(getattr(s, "function", None) is _band_mean for s in state.slices)
         # a narrow panel's frame time cuts off the end: the value first, and the attribute, which seldom changes, last
         name = attribute.label if data is state.reference_data else image.label
-        return f"{_value_text(value)}{' (band)' if band else ''} | {text} | {name}"
+        unit = _unit(data, attribute)
+        return f"{_value_text(value)}{f' {unit}' if unit else ''}{' (band)' if band else ''} | {text} | {name}"
 
 
 @viewer_tool
@@ -900,8 +912,8 @@ class BandTool(Tool):
 def _sky_coords(viewer):
     """
     The WCSAxes longitude and latitude, of any celestial frame, of the Image viewer's displayed axes, or None unless
-    the axes show these two alone and neither is the exposures of a sit-and-stare raster, which the pointing and the
-    solar rotation move by a fraction of a slit pixel.
+    these are the two axes' own coordinates in glue and neither is the exposures of a sit-and-stare raster, which the
+    pointing and the solar rotation move by a fraction of a slit pixel.
     """
     state = viewer.state
     data = state.reference_data
@@ -909,8 +921,12 @@ def _sky_coords(viewer):
         return None
     if describe.is_sit_and_stare(data) and 0 in (state.x_att.axis, state.y_att.axis):  # an index, as its ticks show
         return None
-    angles = {coord.coord_type: coord for coord in viewer.axes.coords if coord.coord_index is not None}
-    if sorted(angles) != ["latitude", "longitude"]:  # also no wavelength or time beside them
+    # each axis's own: a wavelength or time where the axis is one, and an angle where a DKIST raster scans, though its
+    # time varies along it too (`_glue_order`)
+    coords = list(viewer.axes.coords)[::-1]
+    shown = (coords[state.x_att.axis], coords[state.y_att.axis])
+    angles = {coord.coord_type: coord for coord in shown if coord.coord_index is not None}
+    if sorted(angles) != ["latitude", "longitude"]:
         return None
     return angles["longitude"], angles["latitude"]
 
@@ -938,7 +954,8 @@ def _arcsec_ratio(viewer):
 class PhysicalAspectTool(Tool):
     """
     glue's 'Square Pixels' scaled by `_arcsec_ratio`, so an arcsec spans as far along x as y (#103): through glue's
-    private aspect hooks, glue keeps it through resizes, zooms and slices. Square pixels off the sky.
+    private aspect hooks, glue keeps it through resizes, zooms and slices. Not offered off the sky, where one that is on
+    already gives square pixels.
     """
 
     icon = "glue_move_x"
@@ -964,6 +981,10 @@ class PhysicalAspectTool(Tool):
     def checked(self):
         """Whether the image shows in its proportions on the sky, as the View menu entry's check mark says."""
         return self.ratio is not None
+
+    def offered(self):
+        """Whether the axes shown have an aspect on the sky, or it is on, which the View menu checks."""
+        return self.checked or _arcsec_ratio(self.viewer) is not None
 
     def _limits(self):
         state = self.viewer.state
@@ -1022,9 +1043,9 @@ class PhysicalAspectTool(Tool):
 
 # glue's margins of a viewer's axes, in inches: left, right, bottom and top (`glue.viewers.matplotlib.mpl_axes`)
 _ROOM = (1, 0.25, 0.5, 0.25)
-# A color bar's gap from the Image viewer's axes and width, and the room it takes with its ticks, in inches
+# A color bar's gap from the Image viewer's axes and width, and the room it takes with its ticks and unit, in inches
 _BAR = (0.1, 0.15)
-_BAR_ROOM = 0.9
+_BAR_ROOM = 1
 
 
 class _ColorBarAxes(Axes):
@@ -1060,6 +1081,13 @@ class _ColorBarAxes(Axes):
             low, high = self.yaxis.get_major_locator().nonsingular(low, high)
         image.set_extent((0, 1, low, high))
         self.tick_params(labelsize=state.y_ticklabel_size)
+        # the unit of its limits, close by the ticks, after their power of ten, which matplotlib puts above the axes: a
+        # quicklook's panel has no room there
+        unit = artist.state.attribute_display_unit or _unit(artist.layer, artist.state.attribute)
+        formatter = self.yaxis.get_major_formatter()
+        formatter.format_ticks(self.get_yticks())
+        self.yaxis.get_offset_text().set_visible(False)
+        self.set_ylabel(f"{formatter.get_offset()} {unit}".strip(), labelpad=1, fontsize=state.y_ticklabel_size)
         super().draw(renderer)
 
 
@@ -1095,6 +1123,7 @@ class ColorBarTool(Tool):
             self.bar.imshow(np.zeros((1, 1, 4)), origin="lower", aspect="auto", interpolation="nearest")
             self.bar.set_xticks([])
             self.bar.yaxis.tick_right()
+            self.bar.yaxis.set_label_position("right")
             update_appearance_from_settings(self.bar)  # glue's colors for its axes
         shown = not self.bar.get_visible()
         self.bar.set_visible(shown)
@@ -1919,13 +1948,13 @@ def _reused(viewer):
 @messagebox_on_error("Could not place the path on other data")
 def _reuse_path(viewer):
     """
-    Diagrams of `_reused`'s path on each ticked dataset it can be placed in by longitude and latitude (`_on_sky`), each
-    in a new viewer and linked to it sample by sample (#200).
+    Diagrams of `_reused`'s path on each ticked dataset it can be placed in by helioprojective longitude and latitude
+    (`_on_sky`), those seen from the same place, each in a new viewer and linked to it sample by sample (#200).
     """
     path, collection = _reused(viewer), viewer.session.data_collection
+    if describe.hpc(path.original_data) is None:  # a synoptic map's are heliographic
+        raise ValueError(f"{path.label} has no helioprojective longitude and latitude to place its path by.")
     table = _path_table(path)
-    if "lon" not in table.colnames:
-        raise ValueError(f"{path.label} has no helioprojective coordinates to place its path by.")
     time = _time_component(path)
     at = np.asarray(path[time, (0,) * (path.ndim - 1) + (slice(None),)]) if time is not None else np.array([], "M8")
     when = next(iter(at[~np.isnat(at)]), None)
@@ -1934,10 +1963,12 @@ def _reuse_path(viewer):
         (data, placed)
         for data in collection
         if isinstance(data, Data) and data is not path.original_data and data.ndim >= 3
-        if (placed := _on_sky(data, *sky)) is not None
+        if (placed := _on_sky(data, *sky)) is not None and one_observer(data, path.original_data)
     ]
     if not offered:
-        raise ValueError("No other 3D or 4D dataset has helioprojective coordinates to place the path in.")
+        raise ValueError(
+            "No other 3D or 4D dataset has helioprojective coordinates, seen from the same place, to place the path in."
+        )
     dialog = QtWidgets.QDialog(viewer, windowTitle="Path on other data")
     form = QtWidgets.QFormLayout(dialog)
     form.addRow(QtWidgets.QLabel(f"Diagrams of the path of {path.label} on:"))
@@ -2516,12 +2547,10 @@ def _place_scale_bar(viewer, line, label):
         label.set_text(f"{length}{sign}")
 
 
-class _ScriptTool(PythonExportTool):
+class _SaveEntry:
     """
-    glue's 'Save Python script to reproduce plot', out of the save menu where glue-core 1.28.0's script stops with an
-    error: at a colormap matplotlib lacks, as those of IRIS and AIA, a wavelength band (`BandTool`), an axis label of
-    two lines, the limits of a time axis, a subset's profile, as the point's spectrum, or a histogram of IRIS counts left
-    in their file.
+    An entry of glue's save menu, shown while it is `offered`, as glue-qt 0.4.2 hides no entry of a menu by its tool's
+    ``enabled`` (`_ToolMenu`).
     """
 
     def __init__(self, viewer):
@@ -2531,14 +2560,25 @@ class _ScriptTool(PythonExportTool):
     def _watch_menu(self):
         toolbar = self.viewer.toolbar
         menu = toolbar.widgetForAction(toolbar.actions["save"]).menu()
-        # hidden itself, as glue-qt 0.4.2 hides no entry of a menu by its tool's ``enabled`` (`_ToolMenu`)
         self._entry = next(entry for entry in menu.actions() if entry.text() == self.action_text)
         menu.aboutToShow.connect(self._offer)
 
     def _offer(self):
+        self._entry.setVisible(self.offered())
+
+
+class _ScriptTool(_SaveEntry, PythonExportTool):
+    """
+    glue's 'Save Python script to reproduce plot', out of the save menu where glue-core 1.28.0's script stops with an
+    error: at a colormap matplotlib lacks, as those of IRIS and AIA, a wavelength band (`BandTool`), an axis label of
+    two lines, the limits of a time axis, a subset's profile, as the point's spectrum, or a histogram of IRIS counts left
+    in their file.
+    """
+
+    def offered(self):
         viewer, state = self.viewer, self.viewer.state
         drawn = [layer.state for layer in viewer.layers if layer.enabled and layer.visible]
-        runs = not (
+        return not (
             "\n" in f"{state.x_axislabel}{state.y_axislabel}"
             or any(isinstance(at, AggregateSlice) for at in getattr(state, "slices", None) or ())
             or any(isinstance(end, np.datetime64) for end in (state.x_min, state.y_min))
@@ -2548,14 +2588,13 @@ class _ScriptTool(PythonExportTool):
             or isinstance(viewer, HistogramViewer)
             and any(isinstance(layer.layer.data.get_component(state.x_att), RawComponent) for layer in drawn)
         )
-        self._entry.setVisible(runs)
 
 
 viewer_tool.members[PythonExportTool.tool_id] = _ScriptTool  # glue refuses to register a second tool of one name
 
 
 @viewer_tool
-class SaveSequenceTool(Tool):
+class SaveSequenceTool(_SaveEntry, Tool):
     """
     Save the figure at each index of one slider as PNG frames, an MP4 (where ffmpeg is) or a GIF, which glue lacks
     (#145, #265): a frame a turn of the event loop, after the time sync, so glue stays usable, with the viewer grayed
@@ -2566,6 +2605,10 @@ class SaveSequenceTool(Tool):
     tool_id = "solar:save_sequence"
     action_text = "Save frames or movie…"
     tool_tip = "Save the image at each index of a slider as PNG files or a movie"
+
+    def offered(self):
+        """Whether the viewer has a slider, which a map has not."""
+        return any(slider is not None for slider in self.viewer.options_widget().slice_helper._sliders)
 
     @messagebox_on_error("Could not save the frames or movie")
     def activate(self):
@@ -2620,7 +2663,7 @@ class SaveSequenceTool(Tool):
         if slider is _first_slider(viewer):
             sync.lead(data)  # as playing it does, or the time sync would put it back at each frame
         master = sync._master(describe.observation_key(data)) if describe.timed(data) else None
-        masters = [] if master is None else sync._viewers_of(master)
+        masters = sync.beside(viewer) if master is None else sync._viewers_of(master)
         for each in [s for _, s in sliders] + [_first_slider(v) for v in masters if isinstance(v, ImageViewer)]:
             if each is not None and each._play_timer.isActive():
                 each.button_stop.click()
@@ -3001,7 +3044,7 @@ def _play_key(session):
     viewer's, or pause any of these playing.
     """
     viewer, sync, master = _pressed(session)
-    viewers = dict.fromkeys([viewer, *([] if master is None else sync._viewers_of(master))])
+    viewers = dict.fromkeys([viewer, *(sync.beside(viewer) if master is None else sync._viewers_of(master))])
     sliders = {each: _first_slider(each) for each in viewers if isinstance(each, ImageViewer)}
     sliders = {each: slider for each, slider in sliders.items() if slider is not None}
     playing = [slider for slider in sliders.values() if slider._play_timer.isActive()]

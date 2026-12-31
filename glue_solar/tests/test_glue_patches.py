@@ -5,8 +5,15 @@ import re
 import sys
 
 import numpy as np
+import pytest
+from glue.core import Data
+from glue.core.link_helpers import LinkSame
+from glue.core.roi import RectangularROI
+from glue.core.subset import RoiSubsetState
+from glue.viewers.image.frb_artist import FRBArtist
 from glue_qt.app.application import GlueLogger
 from glue_qt.utils.threading import Worker
+from glue_qt.viewers.image import ImageViewer
 from qtpy import QtWidgets
 from qtpy.QtCore import QThread
 
@@ -83,3 +90,34 @@ def test_a_nan_pixel_is_nan_on_each_axis_it_reaches_beside_a_lookup_table():
     assert np.isfinite(wcs.pixel_to_world_values(2.0, 2.0, 1.0)).all()
     assert np.isnan(wcs.pixel_to_world_values(2.0, 2.0, np.nan)).all()
     np.testing.assert_array_equal(np.isnan(wcs.pixel_to_world_values(np.nan, 2.0, 1.0)), [True, True, False])
+
+
+def test_an_image_has_a_sample_a_pixel_of_the_screen_and_of_a_saved_file_unless_links_place_them(app, tmp_path):
+    # glue's have 72 an inch, one to 2.8 pixels of a Retina screen each way; through links each sample costs a transform,
+    # and the nine tiles of a VBI mosaic took 6 s a draw
+    image, linked = (Data(label=name, values=np.random.random((100, 100))) for name in ("image", "linked"))
+    app.data_collection.extend([image, linked])
+    app.data_collection.add_link([LinkSame(*pair) for pair in zip(image.pixel_component_ids, linked.pixel_component_ids)])
+    y, x = image.pixel_component_ids
+    app.data_collection.new_subset_group("region", RoiSubsetState(x, y, RectangularROI(10, 60, 10, 60)))
+    viewer = app.new_data_viewer(ImageViewer, data=image)
+    viewer.figure.canvas._set_device_pixel_ratio(2)  # a high-resolution screen's
+    size = viewer.axes.get_position().size * viewer.figure.get_size_inches()
+
+    def samples():
+        """How many the image and each region's mask have along x and y, as last drawn."""
+        shapes = [artist.get_array().shape[1::-1] for artist in viewer.axes.images if isinstance(artist, FRBArtist)]
+        return [pytest.approx(shape, abs=1) for shape in shapes]
+
+    viewer.figure.canvas.draw()
+    assert samples() == [tuple(size * 200)] * 2
+    viewer.figure.savefig(tmp_path / "plot.png", dpi=150)
+    assert samples() == [tuple(size * 150)] * 2
+    viewer.figure.savefig(tmp_path / "plot.pdf", dpi=150)  # whose figure has 72 points an inch
+    assert samples() == [tuple(size * 150)] * 2
+    viewer.add_data(linked)
+    viewer.figure.canvas.draw()
+    assert samples() == [tuple(size * 72), tuple(size * 200), tuple(size * 72)]  # its region's mask the last
+    viewer.state.layers[-2].visible = False
+    viewer.figure.canvas.draw()
+    assert samples()[0] == tuple(size * 200)

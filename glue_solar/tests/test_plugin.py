@@ -29,6 +29,7 @@ from glue.config import (
 )
 from glue.core import Data
 from glue.core.component import DerivedComponent
+from glue.core.data_derived import IndexedData
 from glue.core.data_factories import load_data
 from glue.core.fitters import PolynomialFitter
 from glue.core.link_helpers import LinkSame
@@ -796,9 +797,11 @@ def test_cursor_readout_shows_position_and_value(app, qtbot, irispy_test_files):
     name = viewer.layers[0].state.attribute
     where = viewer.axes.format_coord(event.xdata, event.ydata)
     # the value first, which a narrow panel's frame time does not cut off, and the attribute last
-    assert message == f"{float(sji[name, (0, 20, 10)]):.6g} | {where} | {name.label}"
+    unit = sji.get_component(name).units
+    assert unit
+    assert message == f"{float(sji[name, (0, 20, 10)]):.6g} {unit} | {where} | {name.label}"
     viewer.state.slices = (5, 0, 0)
-    assert tool.describe(10, 20).startswith(f"{float(sji[name, (5, 20, 10)]):.6g} | ")
+    assert tool.describe(10, 20).startswith(f"{float(sji[name, (5, 20, 10)]):.6g} {unit} | ")
     assert tool.describe(-3, 20) == viewer.axes.format_coord(-3, 20)  # outside the image: position only
     status = viewer.statusBar().currentMessage
     qtbot.waitUntil(lambda: status() == tool.describe(event.xdata, event.ydata) != message)  # under the still mouse
@@ -953,8 +956,8 @@ def test_toolbar_menus_hold_the_mouse_modes_and_display_tools(app, qtbot, monkey
     toolbar.active_tool = "image:point_selection"
     pixel = toolbar.active_tool
     for tool_id in ImageViewer.subtools["solar:view"]:
-        if tool_id in ("solar:raster_overlays", "solar:field_of_view", "solar:dkist_footprints"):
-            continue  # offered with data of the viewer's observation or DKIST data, as their tests check
+        if tool_id in ("solar:physical_aspect", "solar:raster_overlays", "solar:field_of_view", "solar:dkist_footprints"):
+            continue  # offered on the sky, or with data of the viewer's observation or DKIST data, as their tests check
         tool, entry = toolbar.tools[tool_id], toolbar.actions[tool_id]
         assert entry.isCheckable()
         for _ in range(2):
@@ -1194,6 +1197,48 @@ def test_color_bar_draws_glues_colors_and_is_saved(app, monkeypatch, tmp_path):
     assert viewer.axes.get_window_extent().width > beside
 
 
+def test_a_color_bar_gives_the_unit_of_its_limits(app):
+    data = Data(label="map", shift=np.linspace(-1, 1, 12).reshape(3, 4), ratio=np.ones((3, 4)))
+    data.get_component("shift").units = "m"
+    app.data_collection.append(data)
+    viewer = app.new_data_viewer(ImageViewer, data=data)
+    viewer.state.show_axes = False  # as a quicklook's, which leaves the bar its own room alone
+    viewer.toolbar.actions["solar:color_bar"].trigger()
+    canvas, layer = viewer.figure.canvas, viewer.state.layers[0]
+    label = viewer.toolbar.tools["solar:color_bar"].bar.yaxis.label
+    layer.attribute = data.id["shift"]
+    for low, high in ((-47, 47), (0, 125000), (-0.0021, 0.0021)):  # with ticks as long as '−0.0025'
+        layer.v_min, layer.v_max = low, high
+        canvas.draw()
+        assert label.get_text() == "m"
+        assert label.get_window_extent().x1 <= viewer.figure.bbox.x1
+    layer.v_min, layer.v_max = 0, 4e-8
+    canvas.draw()
+    assert label.get_text() == "1e−8 m"  # the ticks' power of ten, which had no room above the bar
+    layer.v_min, layer.v_max = -0.0021, 0.0021
+    layer.attribute_display_unit = "cm"  # to which glue converts the limits
+    canvas.draw()
+    assert (label.get_text(), layer.v_max) == ("cm", pytest.approx(0.21))
+    layer.attribute = data.id["ratio"]
+    canvas.draw()
+    assert label.get_text() == ""
+
+
+def test_a_path_s_diagram_has_the_unit_of_the_data_it_crosses(app):
+    cube = Data(label="cube", flux=np.arange(24.0).reshape(2, 3, 4))
+    cube.get_component("flux").units = "DN"
+    [_, y, x] = cube.pixel_component_ids
+    path = tools.PathData(cube, x, np.array([0.0, 1, 2]), y, np.array([0.0, 1, 2]), label="path")
+    for data, unit in ((path, "DN"), (IndexedData(cube, (1, None, None)), "")):  # for which glue keeps no unit
+        app.data_collection.append(data)
+        viewer = app.new_data_viewer(ImageViewer, data=data)
+        viewer.toolbar.actions["solar:color_bar"].trigger()
+        viewer.figure.canvas.draw()
+        assert viewer.toolbar.tools["solar:color_bar"].bar.get_ylabel() == unit
+        value = viewer.toolbar.tools["solar:cursor_readout"].describe(1, 1).split(" | ")[0]
+        assert value == f"{data[cube.id['flux'], (1, 1)]:.6g} {unit}".rstrip()
+
+
 def generated_map():
     """A raster map of 30 steps of 2″ along a slit of 300 pixels of 0.33″, rolled by 10°."""
     wcs = WCS(naxis=2)
@@ -1345,7 +1390,7 @@ def test_physical_aspect_is_the_same_all_along_a_raster(app, irispy_test_files):
 
 
 @pytest.mark.parametrize("case", ["sit-and-stare exposures", "slit-jaw x–t", "no WCS"])
-def test_physical_aspect_gives_square_pixels_off_the_sky(app, irispy_test_files, case):
+def test_physical_aspect_is_not_offered_off_the_sky(app, irispy_test_files, case):
     def bundled(name):
         return find_irispy_test_file(irispy_test_files, name)
 
@@ -1361,10 +1406,18 @@ def test_physical_aspect_gives_square_pixels_off_the_sky(app, irispy_test_files,
     viewer = app.new_data_viewer(ImageViewer, data=data)
     state = viewer.state
     state.x_att, state.y_att = data.pixel_component_ids[x], data.pixel_component_ids[y]
-    state.aspect = "auto"
-    viewer.toolbar.actions["solar:physical_aspect"].trigger()
-    assert state.aspect == "equal"
-    assert (state.y_max - state.y_min) / (state.x_max - state.x_min) == pytest.approx(viewer.axes_ratio, rel=1e-3)
+    menu, entry = viewer.toolbar.tools["solar:view"], viewer.toolbar.actions["solar:physical_aspect"]
+    menu._check()  # as it opens
+    assert not entry.isVisible()
+    if case == "slit-jaw x–t":  # an image, but off the sky again while it is on: square pixels, until switched off
+        state.y_att = data.pixel_component_ids[1]
+        menu._check()
+        assert entry.isVisible()
+        entry.trigger()
+        state.y_att = data.pixel_component_ids[0]
+        menu._check()
+        assert entry.isVisible()
+        assert (state.y_max - state.y_min) / (state.x_max - state.x_min) == pytest.approx(viewer.axes_ratio, rel=1e-3)
 
 
 @pytest.mark.parametrize("source", ["synoptic map", "raster"])
@@ -2006,6 +2059,38 @@ def test_a_path_is_drawn_on_every_viewer_of_its_image_and_placed_on_other_data(a
     # deleting the diagram removes its path
     app.data_collection.remove(next(data for data in app.data_collection if data.label == path.label))
     assert [_paths_drawn(restored) for restored in shown] == [[], [], []]
+
+
+def test_a_path_goes_on_other_data_of_its_own_frame_alone(app, monkeypatch):
+    # the longitude and latitude of a synoptic map, angles at the Sun's center, taken as helioprojective, put its path at
+    # a meaningless place on helioprojective data, as did those of data seen from another place, without a word
+    frame, sky = ("", "", 1, 1, 0), [("HPLN-TAN", "arcsec", 20, 20, 0), ("HPLT-TAN", "arcsec", 20, 15, 0)]
+    carrington = [("CRLN-CAR", "deg", 1, 20, 180), ("CRLT-CAR", "deg", 1, 15, 0)]
+    stonyhurst = [("HGLN-CAR", "deg", 1, 20, 0), ("HGLT-CAR", "deg", 1, 15, 0)]
+    kinds = {"earth": sky, "stereo": sky, "carrington": carrington, "stonyhurst": stonyhurst, "beside": sky}
+    cubes = {label: _sky_cube(label, (3, 30, 40), [*axes, frame]) for label, axes in kinds.items()}
+    cubes["stereo"].coords.wcs.aux.hgln_obs = 90
+    app.data_collection.extend(cubes.values())
+    offered = []
+
+    def cancel(dialog):
+        offered.extend(tick.text() for tick in dialog.findChildren(QCheckBox))
+        return QDialog.Rejected
+
+    monkeypatch.setattr(QDialog, "exec", cancel)
+    for label in ("carrington", "stonyhurst"):
+        viewer = app.new_data_viewer(ImageViewer, data=cubes[label])
+        _draw_path(viewer, [3, 30], [5, 25])
+        with pytest.raises(ValueError, match=f"{label} .* has no helioprojective longitude and latitude to place"):
+            tools._reuse_path(viewer)
+        assert offered == []
+    viewer = app.new_data_viewer(ImageViewer, data=cubes["earth"])
+    _draw_path(viewer, [3, 30], [5, 25])
+    tools._reuse_path(viewer)
+    assert offered == ["beside"]
+    app.data_collection.remove(cubes["beside"])
+    with pytest.raises(ValueError, match="No other 3D or 4D dataset has helioprojective coordinates, seen from the same"):
+        tools._reuse_path(viewer)
 
 
 def test_a_path_on_an_sst_cube_has_its_sky_coordinates(app, monkeypatch, tmp_path):
@@ -2722,7 +2807,8 @@ def test_axis_labels_on_their_coordinates_draw_as_glues(app, qtbot, tmp_path, ir
             with pytest.MonkeyPatch.context() as patch:
                 patch.setattr(ImageViewer, "update_x_axislabel", updates[0])
                 patch.setattr(ImageViewer, "update_y_axislabel", updates[1])
-                sessions.append(GlueApplication.restore_session(str(tmp_path / "labels.glu")))
+                # not shown, as the first would draw once more as the second opens, for a rounding error's difference
+                sessions.append(GlueApplication.restore_session(str(tmp_path / "labels.glu"), show=False))
             qtbot.addWidget(sessions[-1])
         glues, ours = (session.viewers[0][0] for session in sessions)  # swapped and styled
         assert drawn_labels(ours) == drawn_labels(glues)

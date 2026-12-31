@@ -75,7 +75,8 @@ _ARRIVING = set()
 # astropy's errors of a FITS file part-written, as by a Globus transfer this glue did not start, or corrupt: a header
 # cut short, an HDU not yet there, values cut short
 _UNREADABLE = OSError, IndexError, ValueError
-# Set while glue computes an Image buffer of a DKIST dataset's values (`DKISTData.compute_fixed_resolution_buffer`)
+# Set while glue computes an Image buffer of a DKIST dataset's values or of a subset of it
+# (`DKISTData.compute_fixed_resolution_buffer`)
 _EXACT = contextvars.ContextVar("exact", default=False)
 
 
@@ -461,11 +462,12 @@ class DKISTData(Data):
         return super().get_data(cid, view=view)
 
     def compute_fixed_resolution_buffer(self, *args, **kwargs):
-        # an Image buffer of its values reads only the pixels glue samples (`get_data`), where glue reads their bounding
-        # box of a DaskComponent (glue-core 1.28.0's fixed_resolution_buffer.py:286-296): 500 files of a ViSP map whose
-        # view samples 34
-        exact = self._files is not None and kwargs.get("subset_state") is None
-        token = _EXACT.set(exact and kwargs.get("target_cid") is self.main_components[0])
+        # an Image buffer of its values or of a subset reads only the pixels glue samples (`get_data`), where glue reads
+        # their bounding box of a DaskComponent (glue-core 1.28.0's fixed_resolution_buffer.py:286-296): 500 files of a
+        # ViSP map whose view samples 34, and all 4096 x 4096 pixels of a VBI tile, each through the link to the tile a
+        # region was drawn on, 25 s a tile and frame
+        exact = kwargs.get("subset_state") is not None or kwargs.get("target_cid") is self.main_components[0]
+        token = _EXACT.set(self._files is not None and exact)
         try:
             return super().compute_fixed_resolution_buffer(*args, **kwargs)
         finally:
@@ -1180,7 +1182,7 @@ class _Recenter(HubListener):
 class _BoxRead(type):
     """
     glue's test of a DaskComponent in an Image buffer, whose pixels glue reads as their bounding box, false while
-    `_EXACT`, for a DKIST dataset's values.
+    `_EXACT`, for a DKIST dataset's values and subsets.
     """
 
     def __instancecheck__(cls, component):

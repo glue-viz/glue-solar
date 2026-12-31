@@ -24,7 +24,7 @@ from astropy.wcs.wcsapi import HighLevelWCSWrapper
 
 from glue_solar import describe
 from glue_solar.glue_patches import _application, export_fits, layer_action
-from glue_solar.quicklook import PERCENTILE, _pick_sjis, _pick_windows, coordinator, quicklook
+from glue_solar.quicklook import PERCENTILE, _pick_sjis, _pick_windows, add_note, coordinator, quicklook
 from glue_solar.regrid import _NorthUp
 from glue_solar.sources import analysis
 from glue_solar.sources.bursts import _shift_events
@@ -33,6 +33,7 @@ from glue_solar.sources.loaders.iris import (
     _HPC,
     QtIRISImporter,
     _GlueWCS,
+    days_apart,
     iris_data,
     keep_hpc_linked,
     last_directory,
@@ -140,7 +141,7 @@ def browse_iris(session, data_collection):
         # not app.add_datasets: its autolinker would ask about WCS links in a dialog before the quicklook
         # opens (with glue-viz/glue#2595), and keep_hpc_linked links IRIS datasets
         data_collection.extend(dialog.datasets)
-        keep_hpc_linked(data_collection)
+        note = keep_hpc_linked(data_collection)
         quicklooks = _quicklooks(dialog.loaded) if dialog.quicklook.isChecked() else []
         for datasets, window in quicklooks:
             quicklook(app, datasets, window=window, main=dialog.main_window.currentText() or None)
@@ -148,6 +149,7 @@ def browse_iris(session, data_collection):
             from glue_qt.viewers.image import ImageViewer
 
             app.new_data_viewer(ImageViewer, data=dialog.first_image)
+        add_note(app, note)  # last, as a quicklook clears the status bar
     finally:
         dialog.deleteLater()  # else each browse keeps its dialog, and what it loaded, under the main window
 
@@ -239,6 +241,7 @@ def _linked_note(data_collection):
     if len(groups) > 1:
         route = "Link Data → Create advanced link → Astronomy → WCS link"
         notes.append(f"To link two seen from different places, use {route}.")
+    notes += filter(None, (days_apart([data for data in data_collection if data in group]) for group in groups))
     notes += [f"Linked {len(group)} datasets: {labels(group)}." for group in groups if len(group) > 1]
     if bare:
         notes.append(f"Left out, without helioprojective coordinates: {labels(bare)}.")
@@ -443,7 +446,7 @@ def iris_quicklook(session, data_collection):
     opens in an Image Viewer instead, as the observation browser opens it.
     """
     app = session.application
-    several = False
+    several, note = False, keep_hpc_linked(data_collection)  # said last, as a quicklook clears the status bar
     observations = _observations(data_collection)
     for datasets in observations.values():
         numbers = sorted({_raster_number(data) for data in datasets} - {None})
@@ -459,8 +462,8 @@ def iris_quicklook(session, data_collection):
 
         app.new_data_viewer(ImageViewer, data=image)
     if several:
-        note = "Only the first raster file is shown: stacks of scans need Plugins → Browse observations…"
-        app.statusBar().showMessage(f"{app.statusBar().currentMessage()} {note}".strip())
+        note = f"{note} Only the first raster file is shown: stacks of scans need Plugins → Browse observations…"
+    add_note(app, note)
 
 
 def _raster_number(data):

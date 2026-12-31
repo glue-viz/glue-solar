@@ -42,6 +42,7 @@ from glue_qt.viewers.image import ImageViewer
 from glue_qt.viewers.profile import ProfileViewer
 from glue_qt.viewers.scatter import ScatterViewer
 from matplotlib.colors import to_hex
+from matplotlib.dates import AutoDateLocator
 from matplotlib.lines import Line2D
 from matplotlib.path import Path
 from matplotlib.transforms import Bbox
@@ -63,7 +64,8 @@ import astropy.units as u
 
 from glue_solar import describe
 from glue_solar.describe import nearest, observation_key, sji_to_raster
-from glue_solar.glue_patches import stop_playing
+from glue_solar.glue_patches import busy, stop_playing
+from glue_solar.lines import ClockTicks
 from glue_solar.sources.dkist import (
     DKISTData,
     _context_imager,
@@ -297,6 +299,10 @@ class Coordinator(HubListener):
             # too, or at the point, which _move_point follows
             axes = _time_axes(data) if describe.dkist(data) else {describe.time_axis(data) or 0}
             moved = [axis for axis in axes if (old or ())[axis : axis + 1] != (new or ())[axis : axis + 1]]
+            if 0 in moved and not self._busy and not isinstance(new[0], AggregateSlice):
+                with self._writing():
+                    for other in self.beside(viewer):
+                        self._set_slices(other, {0: new[0]})
             if moved and not self._busy and self._master(observation_key(data)) is data:
                 with self._writing():  # the time master moved, on each of its viewers
                     for axis in moved if len(new or ()) == data.ndim else ():
@@ -400,8 +406,11 @@ class Coordinator(HubListener):
         """
         Have ``data`` lead the time of its observation, as its slider of time is moved by hand: chosen only where it is
         not the time master by itself, so that the point's raster, or the cube of another tab shown, can be it again.
-        Another that led stops playing, or it would play on, put back at each step.
+        Another that led stops playing, or it would play on, put back at each step. Data out of the time sync, as an
+        analysis's maps of the observation, lead none.
         """
+        if not describe.timed(data):
+            return
         key = observation_key(data)
         led = self._master(key)
         self.masters.pop(key, None)
@@ -570,6 +579,15 @@ class Coordinator(HubListener):
             self._owners.pop(group, None)  # its panels follow the next point
         if group is self.group:
             self._timer.start()  # the point's group went: readouts follow
+
+    def beside(self, viewer):
+        """
+        The other maps opened beside ``viewer``, a map of an analysis (`~glue_solar.sources.analysis.view`), of the same
+        dataset, a stack's changing scan together; none for a viewer the user opened, which glue makes one of its own.
+        """
+        data = viewer.state.reference_data
+        maps = [v for v in self._viewers if isinstance(v, QuicklookImageViewer) and not hasattr(v, "_solar_key")]
+        return [v for v in maps if v is not viewer and v.state.reference_data is data] if viewer in maps else []
 
     def _viewers_of(self, data):
         """The registered viewers of ``data`` that follow the point."""
@@ -2048,24 +2066,30 @@ def quicklook(app, datasets, window=None, main=None):
         raise ValueError("A quicklook shows one cube: open one for each.")
     if not shown and not cubes:
         raise ValueError(f"{datasets[0].label} has no raster or slit-jaw image for a quicklook")
-    collection = app.data_collection
-    new = [data for data in datasets if data not in collection]
-    if new:  # one link update for all, where each append runs one
-        collection.extend(new)
-    keep_hpc_linked(collection)
-    app.new_tab()
-    names, key = app.tab_names, observation_key(shown[0]) if shown else None
+    key = observation_key(shown[0]) if shown else None
     if shown:
-        names[-1] = f"IRIS {key[0]}" if key else "IRIS"
+        name = f"IRIS {key[0]}" if key else "IRIS"
     else:
-        names[-1] = (
-            f"SST {_sst_line(cubes[0])}" if describe.role(cubes[0]) == "sst" else cubes[0].label.replace("&", "and")
-        )
-    app.tab_names = names
-    viewers = _fill(app, app.current_tab, datasets if shown else cubes, window, main)
-    if rasters and key in coordinator(collection).masters:  # a slit-jaw image stepped in another tab grayed this scan
-        coordinator(collection).lead(viewers["map"].state.reference_data)
+        name = f"SST {_sst_line(cubes[0])}" if describe.role(cubes[0]) == "sst" else cubes[0].label.replace("&", "and")
+    with busy(app, f"Opening the quicklook of {name}…"):
+        collection = app.data_collection
+        new = [data for data in datasets if data not in collection]
+        if new:  # one link update for all, where each append runs one
+            collection.extend(new)
+        note = keep_hpc_linked(collection)
+        app.new_tab()
+        app.tab_names = [*app.tab_names[:-1], name]
+        viewers = _fill(app, app.current_tab, datasets if shown else cubes, window, main)
+        if rasters and key in coordinator(collection).masters:
+            # a slit-jaw image stepped in another tab grayed this scan
+            coordinator(collection).lead(viewers["map"].state.reference_data)
+    add_note(app, note)
     return viewers
+
+
+def add_note(app, note):
+    """Say ``note`` in glue's status bar too, after what it says already."""
+    app.statusBar().showMessage(f"{app.statusBar().currentMessage()} {note}".strip())
 
 
 def _iris_table(app, datasets, window, main):
@@ -3115,11 +3139,57 @@ def _curve_sources(app):
     return raster, pixel, sources
 
 
+class _LightCurves(ScatterViewer):
+    """
+    The plot of the light curves at the point (`_point_curves`): clock times on its x axis and their date, their units
+    on its y axis, where glue says 'Value', and each name once in its legend, unless wider than the plot; a class of
+    its own, by which a session opens it again so.
+    """
+
+    def _update_ticks(self, *args):
+        super()._update_ticks(*args)
+        axis = self.axes.xaxis
+        if isinstance(axis.get_major_locator(), AutoDateLocator):  # glue's for times, whose labels meet in a small plot
+            ticks = ClockTicks()
+            axis.set_major_locator(ticks)
+            axis.set_major_formatter(ticks.text)
+
+    def _update_axes(self, *args):
+        super()._update_axes(*args)
+        time = self.state.x_att
+        if time is not None and isinstance(self.axes.xaxis.get_major_locator(), ClockTicks):  # until the user plots another attribute
+            self.state.x_axislabel = f"Time from {np.nanmin(time.parent[time])!s:.10}"  # its day
+        if self.state.y_axislabel == "Value":
+            shown = [layer.layer for layer in self.state.layers if isinstance(layer.layer, Data)]
+            curves = [data for data in shown if data.find_component_id("Value")]  # not another dataset the user added
+            units = dict.fromkeys(curve.get_component("Value").units for curve in curves)
+            self.state.y_axislabel = ", ".join(filter(None, units)) or "Value"
+
+    def get_handles_legend(self):
+        """glue's legend entries, each name once: it lists a subset, such as the exposure's, once a dataset."""
+        handles, labels, handlers = super().get_handles_legend()
+        named = dict(zip(labels, handles))
+        return list(named.values()), list(named), handlers
+
+    def draw_legend(self, *args):
+        super().draw_legend(*args)
+        self._fit_legend()
+
+    def _on_resize(self, *args):
+        super()._on_resize(*args)
+        self._fit_legend()
+
+    def _fit_legend(self):
+        legend = self.axes.get_legend()
+        if legend is not None:  # wider, it hides the axis's labels and is cut itself
+            legend.set_visible(legend.get_window_extent().width < self.axes.bbox.width)
+
+
 def _point_curves(viewer):
     """
     Add the light curves at the point (`_curve_sources`, `_curve`) as 1-D datasets of ``Time`` and ``Value``, linked as
-    the same and with their data's OBSID and STARTOBS for the master's exposure mark, in a new Scatter viewer; they
-    follow the point (`_PointCurves`, #208).
+    the same and with their data's OBSID and STARTOBS for the master's exposure mark, in a new Scatter viewer
+    (`_LightCurves`); they follow the point (`_PointCurves`, #208).
     """
     app = viewer.session.application
     collection = app.data_collection
@@ -3150,19 +3220,12 @@ def _point_curves(viewer):
     links = [LinkSame(curves[0].id[name], curve.id[name]) for curve in curves[1:] for name in ("Time", "Value")]
     if links:
         collection.add_link(links)
-    plot = app.new_data_viewer(ScatterViewer, data=curves[0])
+    plot = app.new_data_viewer(_LightCurves, data=curves[0])
     plot.state.x_att, plot.state.y_att = curves[0].id["Time"], curves[0].id["Value"]  # before the others join
     for curve in curves[1:]:
         plot.add_data(curve)
     plot.state.title = "Light curves at the point"
-    units = ", ".join(unit for unit in dict.fromkeys(curve.get_component("Value").units for curve in curves) if unit)
-
-    def label(text):  # glue's 'Value', set again as layers join, as the curves' units
-        if units and text == "Value":
-            plot.state.y_axislabel = units
-
-    plot.state.add_callback("y_axislabel", label)
-    label(plot.state.y_axislabel)
+    plot._update_axes()  # with every curve's units
     for layer in plot.state.layers:
         if isinstance(layer.layer, Data):
             layer.markers_visible, layer.line_visible = False, True
@@ -3173,20 +3236,12 @@ def _point_curves(viewer):
     follower.fit()
     plot.toolbar.actions["mpl:home"].triggered.connect(lambda *_: follower.fit())
     plot.state.add_callback("y_log", lambda *_: follower.fit())  # after glue's own, to the first curve
-    plot.get_handles_legend = partial(_named_once, plot)
     plot.state.legend.fontsize = 7
     plot.state.legend.visible = True
     coord.add_listener(follower._synced)  # which keeps it
     coord._timer.start()  # the time master's exposure, at once
     add_result(plot)
     return plot
-
-
-def _named_once(plot):
-    """glue's legend entries of ``plot``, each name once: it lists a subset, such as the exposure's, once a dataset."""
-    handles, labels, handlers = type(plot).get_handles_legend(plot)
-    named = dict(zip(labels, handles))
-    return list(named.values()), list(named), handlers
 
 
 # the raster panels' lines, the last on top: the point's thin, in the color of glue's crosshair, the others as a

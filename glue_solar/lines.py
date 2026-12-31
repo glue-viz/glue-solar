@@ -3,6 +3,7 @@ The main lines (`lines_of`), a Profile viewer button that labels them, the rest 
 the Doppler velocity from it, as a Profile x unit and top axis.
 """
 
+import math
 import os
 from functools import cache
 
@@ -18,6 +19,7 @@ from glue.viewers.profile.state import ProfileViewerState
 from glue_qt.utils.decorators import messagebox_on_error
 from matplotlib.lines import Line2D
 from matplotlib.text import Text
+from matplotlib.ticker import Locator, MaxNLocator, ScalarFormatter
 from matplotlib.transforms import blended_transform_factory
 from qtpy import QtWidgets
 from qtpy.QtCore import Qt
@@ -28,6 +30,7 @@ from glue_solar import describe
 from glue_solar.glue_patches import layer_action
 
 __all__ = [
+    "ClockTicks",
     "DopplerConverter",
     "LineTool",
     "LinesInRangeTool",
@@ -132,7 +135,6 @@ class LineTool(Tool):
         self._resized = viewer.figure.canvas.mpl_connect("resize_event", self.refresh)  # the labels' overlaps change
         self.refresh()
         viewer.toolbar_added.connect(lambda: _check(self))
-        viewer.axes.ticklabel_format(axis="x", useOffset=False)  # a narrow window's wavelengths in full
 
     def activate(self):
         self.shown = not self.shown
@@ -364,12 +366,60 @@ class DopplerConverter(SimpleAstropyUnitConverter):
             return (values * u.Unit(original_units)).to_value(target_units, u.doppler_optical(rest * u.AA))
 
 
+def _room(axis, width=5):
+    """
+    How many tick labels fit side by side on the x axis ``axis``, each with ``width`` times its height: 5 for one such as
+    '2797.5' or '17:05:30'. matplotlib gives them 3.
+    """
+    return max(axis.get_tick_space() * 3 // width, 1)
+
+
+class _FewTicks(MaxNLocator):
+    """matplotlib's own ticks, no more than have `_room`, and two at least from where a step half as long still fits."""
+
+    def __init__(self):
+        super().__init__(steps=[1, 2, 2.5, 5, 10])
+
+    def __call__(self):
+        room = _room(self.axis)
+        self.set_params(nbins=min(room, 9), min_n_ticks=1 if room < 3 else 2)
+        return super().__call__()
+
+
+# the seconds between two of a clock's ticks
+_CLOCK = (1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200)
+
+
+class ClockTicks(Locator):
+    """
+    Ticks at whole clock times, as many as have `_room`, and their labels, such as '17:05' (`text`), for an x axis of
+    ``unit`` seconds from ``start``, in seconds since 1970: by default, matplotlib's days.
+    """
+
+    def __init__(self, unit=86400, start=0):
+        self.unit, self.start = unit, start
+
+    def __call__(self):
+        low, high = np.sort(self.axis.get_view_interval()) * self.unit + self.start
+        minutes = _room(self.axis, 4)  # shorter labels
+        fits = (step for step in _CLOCK if (high - low) / step <= (minutes if step >= 60 else _room(self.axis)))
+        self.step = next(fits, 86400 * math.ceil((high - low) / minutes / 86400))
+        times = np.arange(math.ceil(low / self.step), high // self.step + 1) * self.step
+        return (times - self.start) / self.unit
+
+    def text(self, value, _position):
+        time = str(np.datetime64(round(value * self.unit + self.start), "s"))
+        if time[11:] == "00:00:00":  # the day it starts, as the axis's label names the first alone
+            return time[5:10]
+        return time[11 : 19 if self.step < 60 else 16]
+
+
 @viewer_tool
 class VelocityTool(Tool, HubListener):
     """
     The 'Velocity axis' button of a Profile viewer: a top axis of the Doppler velocity (`DopplerConverter`) from the
     `rest_wavelength` of its data, while its x axis is their wavelength in a length unit; it also gives glue's axes
-    their units (see :ref:`Viewer tools <glue_solar_users_guide_viewer_tools_and_windows>`).
+    their units, in labels that fit a small panel (see :ref:`Viewer tools <glue_solar_users_guide_viewer_tools_and_windows>`).
     """
 
     #: :meta hide-value:
@@ -381,6 +431,7 @@ class VelocityTool(Tool, HubListener):
     WATCHED = ("reference_data", "x_att", "x_display_unit", "x_axislabel_size", "x_ticklabel_size")
     # after glue's own x label, which these reset
     LABELED = ("reference_data", "x_att", "x_display_unit", "y_display_unit", "normalize")
+    TICKED = ("reference_data", "x_att", "x_display_unit", "x_log")
 
     def __init__(self, viewer):
         super().__init__(viewer)
@@ -391,10 +442,14 @@ class VelocityTool(Tool, HubListener):
             viewer.state.add_callback(prop, self.refresh)
         for prop in self.LABELED:
             viewer.state.add_callback(prop, self._label_x)
+        for prop in self.TICKED:
+            viewer.state.add_callback(prop, self._tick_x)
         self._shown = None  # the layers and attributes `_unit_y` last saw
         viewer.state.add_callback("layers", self._unit_y)  # after glue's own y unit choices
         self._label_x()
         self._unit_y()
+        self._tick_x()
+        viewer.axes.yaxis.label.set_wrap(True)  # 'Data values [DN_IRIS_NUV]' is longer than a quicklook's row is high
         self._hub = viewer.session.hub
         self._hub.subscribe(self, DataUpdateMessage, handler=self._rest_changed, filter=self._is_reference_meta)
         viewer.destroyed.connect(self._forget)  # also for a viewer torn down without closing its tools
@@ -410,19 +465,50 @@ class VelocityTool(Tool, HubListener):
             self.viewer.state.remove_callback(prop, self.refresh)
         for prop in self.LABELED:
             self.viewer.state.remove_callback(prop, self._label_x)
+        for prop in self.TICKED:
+            self.viewer.state.remove_callback(prop, self._tick_x)
         self.viewer.state.remove_callback("layers", self._unit_y)
         super().close()
 
     def _forget(self, *_):
         self._hub.unsubscribe_all(self)
 
+    def _first_time(self):
+        """The time at the first pixel of data along a time x axis, such as an SST cube's scans, else None."""
+        state = self.viewer.state
+        data, unit = state.reference_data, u.Unit(state.x_display_unit or "", parse_strict="silent")
+        if not (isinstance(data, Data) and unit.is_equivalent(u.s) and data.find_component_id("Time")):
+            return None
+        time = np.asarray(data[data.find_component_id("Time"), (0,) * data.ndim])
+        return time if time.dtype.kind == "M" and not np.isnat(time) else None
+
+    def _tick_x(self, *_):
+        """Few enough x ticks, along time clock times in place of the seconds since a cube's reference time."""
+        state, axis, time = self.viewer.state, self.viewer.axes.xaxis, self._first_time()
+        if time is not None:
+            self._label_x()  # of the clock's day, or of a logarithmic axis's unit
+        if state.x_log:
+            return  # matplotlib's
+        ticks, text = _FewTicks(), ScalarFormatter(useOffset=False)  # a narrow window's wavelengths in full
+        if time is not None:
+            data, cid = state.reference_data, state.x_att
+            seconds = data[cid, (0,) * data.ndim] * u.Unit(data.get_component(cid).units).to(u.s)
+            start = time.astype("datetime64[us]").astype(float) / 1e6 - seconds
+            ticks = ClockTicks(u.Unit(state.x_display_unit).to(u.s), start)
+            text = ticks.text
+        axis.set_major_locator(ticks)
+        axis.set_major_formatter(text)
+
     def _label_x(self, *_):
         """
         glue's x label with its display unit, which glue leaves out, such as 'Wavelength [Angstrom]', and in km / s
-        the top axis's, such as 'Velocity from 2796.352 Å [km / s]'.
+        the top axis's, such as 'Velocity from 2796.352 Å [km / s]'; along time, unless logarithmic, the day the clock
+        times start.
         """
-        state = self.viewer.state
-        if state.x_att is not None and state.x_display_unit:
+        state, time = self.viewer.state, self._first_time()
+        if time is not None and not state.x_log:
+            state.x_axislabel = f"Time from {np.datetime_as_string(time, unit='D')}"
+        elif state.x_att is not None and state.x_display_unit:
             velocity = state.x_display_unit == DopplerConverter.VELOCITY and state.reference_data is not None
             rest = _doppler_rest(state.reference_data, state.x_att) if velocity else None
             quantity = state.x_att.label if rest is None else f"Velocity from {rest} Å"

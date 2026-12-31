@@ -12,6 +12,7 @@ import os
 import shutil
 import threading
 import weakref
+from contextlib import nullcontext
 
 import dask.array as da
 import glue.config
@@ -33,9 +34,9 @@ from glue_qt.viewers.image import ImageViewer
 from glue_qt.viewers.profile import ProfileViewer
 from matplotlib import colormaps
 from qtpy import compat
-from qtpy.QtCore import Qt
+from qtpy.QtCore import QEvent, QObject, Qt
 from qtpy.QtGui import QFontInfo
-from qtpy.QtWidgets import QDialog, QFileDialog, QInputDialog, QMessageBox
+from qtpy.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog, QMessageBox
 
 import astropy.units as u
 from astropy.io import fits
@@ -947,6 +948,9 @@ def test_a_restored_quicklook_keeps_its_light_curves_where_they_were(
     layers = [layer for layer in plot.layers if layer.layer.label in saved]
     assert len(layers) == 2
     assert all(layer.enabled and layer.state.line_visible for layer in layers)
+    assert plot.axes.get_ylabel() == "DN / s"  # not glue's 'Value'
+    names = [text.get_text() for text in plot.axes.get_legend().get_texts()]
+    assert names == [*saved, MARK]  # the exposure's once, not once a curve
     # the exposure of the dataset leading the time marks them again, in the session's own group, and a click leaves
     # them where they were
     spectrogram, raster_map = opened.viewers[-1][1], opened.viewers[-1][0]
@@ -1299,6 +1303,54 @@ def test_the_last_session_with_a_path_diagram_restores_twice_alike(qtbot, monkey
 
 
 @pytest.mark.parametrize("fails", [False, True])
+@pytest.mark.parametrize("entry", ["quicklook", "open", "last"])
+def test_glue_says_what_it_opens_before_it_is_held_and_no_longer_once_open(
+    qtbot, monkeypatch, tmp_path, sns, entry, fails
+):
+    # its window froze for seconds, and said nothing
+    monkeypatch.setattr(glue.config, "CFG_DIR", str(tmp_path))
+    glue_solar.setup()
+    app = GlueApplication()  # not given to qtbot, as above
+    sessions = [str(tmp_path / name) for name in ("mine.glu", "glue-solar-last-session.glu")]
+    for path in sessions:
+        app.save_session(path)
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args, **kwargs: (sessions[0], ""))
+    app.show()
+    bar, painted, said, held = app.statusBar(), [], [], []
+
+    class Paints(QObject):
+        def eventFilter(self, bar, event):
+            if event.type() == QEvent.Paint:
+                painted.append(bar.currentMessage())
+            return False
+
+    paints = Paints()  # which Qt does not keep
+    bar.installEventFilter(paints)
+    bar.messageChanged.connect(said.append)
+    module, name = (glue_patches, "_original_restore_session") if entry != "quicklook" else (glue_solar.quicklook, "_fill")
+    opens = getattr(module, name)
+
+    def hold(*args, **kwargs):
+        held.append((painted[-1:], QApplication.overrideCursor().shape()))
+        if fails:
+            raise ValueError("failed")
+        return opens(*args, **kwargs)
+
+    monkeypatch.setattr(module, name, hold)
+    function, text = {
+        "quicklook": (lambda: quicklook(app, list(sns)), "the quicklook of IRIS 3620258102"),
+        "open": (app._restore_session, "the session mine.glu"),
+        "last": (lambda: glue_solar.restore_last_session(app.session, None), "the session glue-solar-last-session.glu"),
+    }[entry]
+    with pytest.raises(ValueError, match="failed") if fails else nullcontext():
+        function()
+    qtbot.addWidget(getattr(app, "_new_application", app))
+    assert held == [([f"Opening {text}…"], Qt.WaitCursor)]
+    assert said[-1] == ""
+    assert QApplication.overrideCursor() is None
+
+
+@pytest.mark.parametrize("fails", [False, True])
 def test_a_run_that_outlives_its_window_adds_and_raises_nothing(qtbot, monkeypatch, fails):
     glue_solar.setup()
     app = GlueApplication()  # not given to qtbot, as above
@@ -1321,7 +1373,7 @@ def test_a_run_that_outlives_its_window_adds_and_raises_nothing(qtbot, monkeypat
 
 
 @pytest.mark.parametrize(
-    "kind", ["empty", "values over 1 MB", "over 10 MB", "unserializable", "unwritable", "per-frame limits"]
+    "kind", ["empty", "values over 1 MB", "over 10 MB", "unserializable", "unwritable", "unsaid", "per-frame limits"]
 )
 def test_a_session_glue_cannot_keep_leaves_the_last_one_and_shows_why(qtbot, monkeypatch, tmp_path, kind):
     monkeypatch.setattr(glue.config, "CFG_DIR", str(tmp_path))
@@ -1334,6 +1386,7 @@ def test_a_session_glue_cannot_keep_leaves_the_last_one_and_shows_why(qtbot, mon
         "over 10 MB": np.ones(3),
         "unserializable": da.ones(3),  # as data regridded on time from data read as they are viewed
         "unwritable": np.ones(3),
+        "unsaid": np.ones(3),
         "per-frame limits": np.ones((3, 4, 5)),
     }
     if kind in values:
@@ -1343,32 +1396,36 @@ def test_a_session_glue_cannot_keep_leaves_the_last_one_and_shows_why(qtbot, mon
     if kind == "per-frame limits":
         viewer = app.new_data_viewer(ImageViewer, data=app.data_collection[0])
         viewer.toolbar.actions["solar:per_frame_limits"].trigger()
-    if kind == "unwritable":
+    if kind in ("unwritable", "unsaid"):
 
         def replace(*args):
-            raise PermissionError("read-only")
+            raise PermissionError("read-only") if kind == "unwritable" else NotImplementedError
 
         monkeypatch.setattr(os, "replace", replace)
-    export = "To keep such work, press Cancel and choose File → Export Session."
+    export = "To keep such work, press Cancel and choose File → Export Session"
+    failed = f"glue could not save it: %s. {export}, or, where that fails too, File → Export Data/Subsets for each dataset."
     reasons = {
-        "values over 1 MB": f"its datasets hold 1.2 MB of values not in files, over 1 MB. {export}",
-        "over 10 MB": f"it takes 10.0 MB, over 10 MB. {export}",
+        "values over 1 MB": f"its datasets hold 1.2 MB of values not in files, over 1 MB. {export}.",
+        "over 10 MB": f"it takes 10.0 MB, over 10 MB. {export}.",
+        "unserializable": failed % f"Don't know how to serialize {values['unserializable']!r} of type {da.Array}",
+        "unwritable": failed % "read-only",
+        "unsaid": failed % "NotImplementedError()",
         "per-frame limits": "'Per-frame limits' is on in an Image viewer outside a quicklook, and glue cannot open "
         "such a session. To keep it, press Cancel and turn that off.",
     }
-    shown, told = [], []
-    monkeypatch.setenv("GLUE_TESTING", "False")  # glue raises the error instead while testing
-    monkeypatch.setattr(QMessageBox, "exec_", lambda box: shown.append(box.text()))
-    answers = [QMessageBox.Cancel, QMessageBox.Ok]
+    told, answers = [], [QMessageBox.Cancel, QMessageBox.Ok]
+    monkeypatch.delenv("GLUE_TESTING")  # glue-solar and glue-qt ask nothing while testing
 
-    def answer(parent, title, text, buttons, default):
-        told.append(text)
-        assert (buttons, default) == (QMessageBox.Ok | QMessageBox.Cancel, QMessageBox.Cancel)
+    def answer(box):
+        told.append(box.text())
+        assert box.standardButtons() == QMessageBox.Ok | QMessageBox.Cancel
+        assert box.defaultButton() is box.button(QMessageBox.Cancel)
+        assert ("Traceback" in box.detailedText()) == (kind[:2] == "un")
         return answers.pop(0)
 
-    monkeypatch.setattr(QMessageBox, "information", answer)
+    monkeypatch.setattr(QMessageBox, "exec", answer)
     app.show()
-    assert app.close() is (kind not in reasons)
+    assert app.close() is (kind == "empty")
     if kind in reasons:  # canceled: glue stays, whole
         assert app.isVisible()
         assert [[type(viewer) for viewer in tab] for tab in app.viewers] == [[ImageViewer] * (kind[0] == "p")]
@@ -1376,15 +1433,13 @@ def test_a_session_glue_cannot_keep_leaves_the_last_one_and_shows_why(qtbot, mon
     assert [path.name for path in tmp_path.glob("*.glu")] == [last.name]  # nor a temporary file
     assert last.read_text() == "the session before"
     assert told == ([f"This session was not kept: {reasons[kind]} OK quits without it."] * 2 if kind in reasons else [])
-    failed = {"unserializable": "serialize dask.array", "unwritable": "read-only"}
-    assert len(shown) == (kind in failed)
-    assert all(text.startswith("Could not keep this session") and failed[kind] in text for text in shown)
 
 
 def test_a_session_exported_or_opened_since_its_last_change_quits_without_a_question(qtbot, monkeypatch, tmp_path):
     monkeypatch.setattr(glue.config, "CFG_DIR", str(tmp_path / ".glue"))
     asked = []
-    monkeypatch.setattr(QMessageBox, "information", lambda *args: asked.append(args) or QMessageBox.Cancel)
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: asked.append(box) or QMessageBox.Cancel)
+    monkeypatch.delenv("GLUE_TESTING")  # glue-solar and glue-qt ask nothing while testing
     path = str(tmp_path / "session.glu")
     monkeypatch.setattr(compat, "getsavefilename", lambda **kwargs: (path, "Glue Session with absolute paths"))
     glue_solar.setup()

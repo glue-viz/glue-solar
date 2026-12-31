@@ -591,6 +591,12 @@ def test_an_image_buffer_of_a_dkist_dataset_reads_only_the_files_of_the_pixels_i
     # file too, of a ViSP map 500 files where its view samples 34
     buffer = data.compute_fixed_resolution_buffer([(0, 2, 2), (0, 9, 10), 12], target_cid=data.main_components[0])
     np.testing.assert_array_equal(buffer, expected)
+    # and a subset's: a region drawn on one VBI tile held the window 25 s for each other tile in the viewer
+    middle = np.median(expected)
+    mask = data.compute_fixed_resolution_buffer(
+        [(0, 2, 2), (0, 9, 10), 12], subset_state=data.main_components[0] > middle
+    )
+    np.testing.assert_array_equal(mask, expected > middle)
     assert sorted(opened) == ["0.fits", "2.fits"]
 
 
@@ -1313,6 +1319,50 @@ def test_dkist_data_measure_in_km_and_give_a_track_s_speed(app):
     assert tool.label.text() == f"Speed {km / 27:.2f} km / s"  # 3 frames of 9 s
 
 
+@pytest.mark.parametrize("kind", ["steps", "repeats", "measurements"])
+def test_a_dkist_raster_s_map_has_its_steps_and_slit_pixels_lengths(app, kind):
+    # its steps are times too, which left its map no sky lengths: Measure gave pixels alone, and 'Physical aspect' square
+    # pixels
+    from glue_solar.tools import sky_length
+
+    if kind == "steps":
+        data, moving, step, slit = slit_raster(2), None, 0, 1  # 2" steps along a slit of 0.5" pixels
+    else:
+        axes = ("repeat", "step", "wave", "slit") if kind == "repeats" else ("step", "repeat", "slit", "wave")
+        data, _ = repeated_raster(("stokes", *axes))  # 0.5" steps and pixels
+        moving, step, slit = (1 + axes.index(name) for name in ("repeat", "step", "slit"))
+    app.data_collection.append(data)
+    viewer = app.new_data_viewer(ImageViewer, data=data)
+    state, menu = viewer.state, viewer.toolbar.tools["solar:view"]
+    entry = viewer.toolbar.actions["solar:physical_aspect"]
+
+    def shown(x, y):
+        state.x_att, state.y_att = data.pixel_component_ids[x], data.pixel_component_ids[y]
+        menu._check()  # as it opens
+        return entry.isVisible()
+
+    assert shown(step, slit)
+    along, down = (2, 0.5) if kind == "steps" else (0.5, 0.5)  # arcsec
+    assert sky_length(viewer, [0, 2], [1, 1])[1] == pytest.approx(2 * along, rel=1e-5)
+    assert sky_length(viewer, [1, 1], [0, 4])[1] == pytest.approx(4 * down, rel=1e-5)
+    _, arcsec, km = sky_length(viewer, [0, 2], [0, 4])
+    assert arcsec == pytest.approx(np.hypot(2 * along, 4 * down), rel=1e-5)
+    entry.trigger()
+    pixels = (state.y_max - state.y_min) / (state.x_max - state.x_min) / viewer.axes_ratio  # each as wide as this high
+    assert pixels == pytest.approx(along / down, rel=1e-3)
+    entry.trigger()
+    # not where an axis is a time or a wavelength, nor the repeats or measurements, 0.01" apart
+    for other in {moving, *describe.spectral_axes(data)} - {None}:
+        assert not shown(other, slit)
+        assert sky_length(viewer, [0, 1], [1, 1])[1:] == (None, None)
+    if kind == "steps":  # nor the exposures of a sit-and-stare raster, 0.01" apart
+        data = slit_raster(0.01)
+        app.data_collection.append(data)
+        viewer.add_data(data)
+        state.reference_data = data
+        assert not shown(step, slit)
+
+
 def test_a_dkist_raster_s_quicklook_shows_its_context_imager_s_mosaic_slit_and_point_synced_both_ways(
     qtbot, monkeypatch
 ):
@@ -1898,6 +1948,15 @@ def stitched(app, qtbot, tile):
     mosaic_dkist(tile, app.data_collection)
     qtbot.waitUntil(lambda: not moments._RUNNING and len(app.data_collection) > count, timeout=60_000)
     return app.data_collection[-1]
+
+
+def test_a_mosaic_beside_iris_data_of_another_day_says_so(qtbot, monkeypatch, sns):
+    app = bare_app_for(qtbot, monkeypatch)
+    center, north = vbi_tile("VBI MOSAIC (1, 1)"), vbi_tile("VBI MOSAIC (1, 2)", north=4)
+    center._mosaic = north._mosaic = [center, north]
+    app.data_collection.extend([*sns, center, north])
+    stitched(app, qtbot, center)
+    assert app.statusBar().currentMessage().startswith("Linked by sky position but taken 801 days apart, ")
 
 
 def test_mosaic_stitches_a_dkist_mosaic_s_tiles_at_the_frame_shown_into_an_image_linked_to_them(qtbot, monkeypatch):

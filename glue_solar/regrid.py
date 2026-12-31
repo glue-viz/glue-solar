@@ -22,7 +22,7 @@ from astropy.wcs.wcsapi.wrappers import BaseWCSWrapper, SlicedLowLevelWCS
 
 from glue_solar import describe
 from glue_solar.glue_patches import _application, layer_action
-from glue_solar.quicklook import add_result
+from glue_solar.quicklook import add_note, add_result
 from glue_solar.sources import analysis
 from glue_solar.sources.loaders.iris import (
     _SJI_POINTING,
@@ -271,7 +271,7 @@ def north_up_iris(data, data_collection):
     grid = north_up(data)
     grid.label = disambiguate(grid.label, [other.label for other in data_collection])  # as `analysis._add`
     data_collection.append(grid)
-    keep_hpc_linked(data_collection, others=[data])
+    note = keep_hpc_linked(data_collection, others=[data])
     # glue places each frame with its own pointing at its time; the frames save it inverting data's at each step
     data_collection.add_link(
         [
@@ -285,6 +285,7 @@ def north_up_iris(data, data_collection):
         viewer.add_data(data)
         viewer.state.layers[0].visible = False
         add_result(viewer)
+        add_note(app, note)
 
 
 def _check(data):

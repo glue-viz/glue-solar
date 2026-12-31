@@ -244,8 +244,9 @@ glue's toolbar, select both datasets, then choose "Create advanced link → Astr
 - A region on a linked SST cube selects the IRIS pixels, and another SST cube's, in the cube's scan
   nearest each frame's or scan's time; it selects nothing on a map, which has no time.
 
-The links don't allow for the Sun's rotation between a map and the IRIS data. Correct the IRIS
-pointing with :ref:`"IRIS: shift pointing…" <glue_solar_users_guide_iris_pointing>`.
+The links don't allow for the Sun's rotation, 13° a day, between a map and the IRIS data. Correct the
+IRIS pointing with :ref:`"IRIS: shift pointing…" <glue_solar_users_guide_iris_pointing>`. Where data
+taken 12 hours or more apart are linked, the status bar names the two farthest apart.
 
 .. _glue_solar_users_guide_iris_fits_header:
 

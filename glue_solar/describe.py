@@ -5,9 +5,13 @@ and window (`wavelengths`, `window`), its axes (`cube_axes`, `hpc`) and where it
 `frame_pixels`, `sji_to_raster`). It must not import Qt, glue-qt or matplotlib: it is for every module, GUI or not.
 """
 
+import warnings
+
 import numpy as np
+from glue.utils import unbroadcast
 
 import astropy.units as u
+from astropy.utils.exceptions import AstropyUserWarning
 
 from glue_solar.sources.dkist import DKISTData, _frame_axis, _slit, _SlitAt
 from glue_solar.sources.loaders.iris import _HPC, _axes_of
@@ -214,6 +218,20 @@ def times(data, step):
         for axis, at in step or ():
             index[axis] = at
     return data[data.find_component_id("Time"), tuple(index)]
+
+
+def span(data):
+    """The first and last of the times of ``data``, or its WCS's date twice, as a map's; None for data without a time."""
+    cid = data.find_component_id("Time")
+    if cid is not None and data.get_component(cid).data.dtype.kind == "M":
+        found = unbroadcast(data.get_component(cid).data)
+    else:
+        with warnings.catch_warnings(action="ignore", category=AstropyUserWarning):  # of one that names no observer
+            frames = [kwargs.get("frame") for _, _, kwargs, *_ in data.coords.world_axis_object_classes.values()]
+        dates = [getattr(frame, "obstime", None) for frame in frames]
+        found = np.array([date.datetime64 for date in dates if date is not None], dtype="datetime64[ns]")
+    found = found[~np.isnat(found)]
+    return (found.min(), found.max()) if len(found) else None
 
 
 def cadence(times):

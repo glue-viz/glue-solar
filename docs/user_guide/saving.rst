@@ -32,7 +32,7 @@ Restoring the last session
 
 As glue quits with data loaded, glue-solar keeps the session, with absolute paths to the files, in
 ``~/.glue/glue-solar-last-session.glu``. "Restore last session" in the "Plugins" menu opens it
-as File → Open Session does.
+as File → Open Session does. Reading the files again can take seconds, while glue's status bar says so.
 
 A session is not kept, and the one kept before stays, where:
 
@@ -40,18 +40,18 @@ A session is not kept, and the one kept before stays, where:
   10 MB in all. Export it with File → Export Session.
 - "Per-frame limits" is on in an Image viewer outside a quicklook, as glue cannot open such a session:
   turn it off first.
-- glue cannot save it, which an error says.
+- glue cannot save it: export its datasets instead (see `Exporting derived data`_).
 
-In the first two cases a message says so as glue quits, and its "Cancel" keeps glue open. A large
-session exported or opened, and not changed since, brings no message.
+A message says so as glue quits, and its "Cancel" keeps glue open. A large session exported or
+opened, and not changed since, brings no message.
 
 .. _glue_solar_users_guide_iris_save_frames:
 
 Frames and movies
 -----------------
 
-1. In an Image viewer, choose "Save frames or movie…" in the save menu, the disk icon, or a
-   quicklook panel's "Save".
+1. In an Image viewer with a slider, choose "Save frames or movie…" in the save menu, the disk icon,
+   or a quicklook panel's "Save".
 2. With several sliders, pick one: the data's first axis, such as a slit-jaw image's frames, comes
    first.
 3. Type the first and last index, such as ``100 120``, or ``±10`` around the current one.

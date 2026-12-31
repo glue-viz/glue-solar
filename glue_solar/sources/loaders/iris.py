@@ -1265,6 +1265,26 @@ def _relinker(data_collection):
     return data_collection._solar_relinker
 
 
+def days_apart(datasets):
+    """
+    A sentence for glue's status bar on the two of ``datasets``, linked by sky position, taken farthest apart, where that
+    is 12 hours or more, as the links leave out the Sun's rotation; else "".
+    """
+    from glue_solar import describe  # which imports this module
+
+    spans = {data: span for data in datasets if (span := describe.span(data)) is not None}
+    if not spans:
+        return ""
+    first, last = min(spans, key=lambda data: spans[data][1]), max(spans, key=lambda data: spans[data][0])
+    hours = (spans[last][0] - spans[first][1]) / np.timedelta64(1, "h")
+    if hours < 12:
+        return ""
+    gap = f"{hours:.0f} hours" if hours < 48 else f"{hours / 24:.0f} days"
+    return (
+        f"Linked by sky position but taken {gap} apart, while the Sun turns 13° a day: {first.label} and {last.label}."
+    )
+
+
 def keep_hpc_linked(data_collection, others=()):
     """
     Add the `link_hpc` links of the IRIS datasets, of ``others`` and of the datasets linked on request before, and
@@ -1272,7 +1292,8 @@ def keep_hpc_linked(data_collection, others=()):
     request ('Link helioprojective coordinates'): every quicklook panel and profile then inverts their WCS, and beside
     a linked SST cube a quicklook took about 4 minutes to open, not 6 s. Which datasets those are is read from the
     links there are (`_linked_to_iris`), all a session keeps of a request, so that one whose links are removed by hand
-    stays unlinked. Datasets loaded later need another call.
+    stays unlinked. Datasets loaded later need another call. Returns what the caller is to say of those it linked that
+    were taken on different days (`days_apart`).
     """
     _relinker(data_collection)
     requested = {*_linked_to_iris(data_collection), *others}
@@ -1282,6 +1303,11 @@ def keep_hpc_linked(data_collection, others=()):
     links = link_hpc(data_collection, requested)
     if links:  # glue rediscovers every dataset's links on each add_link, even an empty one
         data_collection.add_link(links)
+    linked = {}  # by sky position now, by the dataset each is linked to
+    for link in links:
+        if isinstance(link, (LinkSame, LinkSameWithUnits)):
+            linked.setdefault(link.data1, [link.data1]).append(link.data2)
+    return " ".join(filter(None, map(days_apart, linked.values())))
 
 
 class _LinkedCollection:
