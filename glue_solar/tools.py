@@ -1720,7 +1720,8 @@ def _time_sliders(viewer, sync, master=None):
     """
     The `_first_slider` of each Image viewer that the keys play or step, pressed on ``viewer``, its own first: those of
     ``master``, the time master of its observation; or where none leads, its own, and those of the panels that the point
-    moves with it on a DKIST dataset, as a raster's map and virtual slit, or of the maps opened beside it.
+    moves with it on a DKIST dataset, as a raster's map and virtual slit, those of its tab first, or of the maps opened
+    beside it.
     """
     data = viewer.state.reference_data
     if master is None and isinstance(data, DKISTData):
@@ -1728,7 +1729,8 @@ def _time_sliders(viewer, sync, master=None):
         point = sync.point if sync._follows(viewer) else None
         tied = getattr(point, "reference_data", None) is data
         tied = tied and all(point.slices[axis].start is not None for axis in _play_axes(data))
-        others = sync._viewers_of(data) if tied else []
+        tab = viewer.parent().mdiArea()
+        others = sorted(sync._viewers_of(data), key=lambda each: each.parent().mdiArea() is not tab) if tied else []
     else:
         others = sync.beside(viewer) if master is None else sync._viewers_of(master)
     viewers = [each for each in dict.fromkeys([viewer, *others]) if isinstance(each, ImageViewer)]
@@ -2423,9 +2425,8 @@ def _pressed(session):
 
 
 def _no_time(viewer):
-    """Say in glue's status bar that ``viewer``, if an Image viewer, has no slider for the keys that step the time."""
-    if isinstance(viewer, ImageViewer):
-        viewer.session.application.statusBar().showMessage(f"{viewer.window_title} has no slider of time")
+    """Say in glue's status bar, for 5 s as the next key may have one, that ``viewer`` has no slider of time."""
+    viewer.session.application.statusBar().showMessage(f"{viewer.window_title} has no slider of time", 5000)
 
 
 def _step(slider, delta):
@@ -2476,8 +2477,12 @@ def _play_key(session):
     `_time_sliders`, or pause any of these playing.
     """
     viewer, sync, master = _pressed(session)
-    time = _time_sliders(viewer, sync, master)
-    playing = [slider for slider in {*time, *_time_sliders(viewer, sync)} if slider._play_timer.isActive()]
+    time, data = _time_sliders(viewer, sync, master), viewer.state.reference_data
+    sliders = [*time, *_time_sliders(viewer, sync)]
+    if not sliders and isinstance(data, DKISTData):  # what it played while the point tied them, since cleared
+        panels = [each for each in sync._viewers_of(data) if isinstance(each, ImageViewer)]
+        sliders = [slider for slider in map(_first_slider, panels) if slider is not None]
+    playing = [slider for slider in {*sliders} if slider._play_timer.isActive()]
     for slider in playing:
         slider.button_stop.click()
     if time and not playing:

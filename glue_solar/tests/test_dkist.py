@@ -492,7 +492,7 @@ def test_the_keys_move_the_other_panels_of_a_dkist_dataset_only_where_the_point_
     repeated, tile = visp_like(repeats=3, stokes=4), vbi_like("tile", program="other")
     app.data_collection.extend([repeated, tile])
     viewers = quicklook(app, [repeated])
-    pair = viewers["map"], viewers["slit"]
+    pair, point = (viewers["map"], viewers["slit"]), coordinator(app.data_collection).point
 
     def played(viewers, axis):
         """Which of ``viewers`` play, once Space is pressed on each in turn; all then stopped."""
@@ -512,9 +512,27 @@ def test_the_keys_move_the_other_panels_of_a_dkist_dataset_only_where_the_point_
     qtbot.waitUntil(lambda: {viewer.state.slices[1] for viewer in pair} == {at + 1})
     assert [viewer.state.slices[2] for viewer in pair] == steps
     assert played(pair, 1) == [False, False]
+    # what λ–time or a spectrum, without a slider of their own, played, they pause after Clear point too, then only say so
+    for viewer in (waves, viewers["spectra"][0]):
+        slide(pair[0], 1, at + 1)
+        press(viewer, Qt.Key_Space)
+        timers = [each.options_widget().slice_helper._sliders[1]._play_timer for each in pair]
+        assert [timer.isActive() for timer in timers].count(True) == 1
+        menu_action(pair[0], "Clear point").trigger()
+        app.statusBar().clearMessage()
+        press(viewer, Qt.Key_Space)
+        assert ([timer.isActive() for timer in timers], app.statusBar().currentMessage()) == ([False, False], "")
+        press(viewer, Qt.Key_Space)
+        assert not any(timer.isActive() for timer in timers)
+        assert app.statusBar().currentMessage() == f"{viewer.window_title} has no slider of time"
+        coordinator(app.data_collection).group.subset_state = point
+        qtbot.waitUntil(lambda: coordinator(app.data_collection).point is not None)
     # each panel is at its own repeat once the point is cleared, and has its own playback
     menu_action(pair[0], "Clear point").trigger()
+    for viewer in pair:
+        slide(viewer, 1, at + 1)
     press(pair[0], Qt.Key_F)
+    qtbot.wait(50)
     assert [viewer.state.slices[1] for viewer in pair] == [(at + 2) % 3, at + 1]
     assert played(pair, 1) == [True, True]
     # as have two viewers of a tile, with or without a point, which is a pixel in every frame
@@ -523,6 +541,18 @@ def test_the_keys_move_the_other_panels_of_a_dkist_dataset_only_where_the_point_
     coordinator(app.data_collection).group.subset_state = PixelSubsetState(tile, [slice(None), slice(3, 4), slice(5, 6)])
     assert coordinator(app.data_collection).point.reference_data is tile
     assert played(pair, 0) == [True, True]
+    # a spectrum's keys play a panel of its own tab, not a viewer opened before in another, which the point moves too
+    once = visp_like(stokes=4)
+    app.data_collection.append(once)
+    app.new_tab()
+    hidden = app.new_data_viewer(ImageViewer, data=once)
+    viewers = quicklook(app, [once])
+    assert hidden.parent().mdiArea() is not app.current_tab
+    press(viewers["spectra"][0], Qt.Key_Space)
+    sliders = [viewer.options_widget().slice_helper._sliders[1] for viewer in (hidden, viewers["slit"])]
+    assert [slider._play_timer.isActive() for slider in sliders] == [False, True]
+    press(viewers["map"], Qt.Key_Space)
+    assert not any(slider._play_timer.isActive() for slider in sliders)
 
 
 @small_visp_dated_2044
