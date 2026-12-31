@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 from glue.config import data_translator
 from glue.core import Data, DataCollection
+from glue.core.command import ApplySubsetState
 from glue.core.component import DaskComponent
 from glue.core.exceptions import IncompatibleAttribute
 from glue.core.link_helpers import LinkSame
@@ -15,6 +16,8 @@ from glue.core.parsers import parse_data
 from glue.core.roi import RectangularROI
 from glue.core.state import GlueSerializer
 from glue.core.subset import RoiSubsetState
+from glue.viewers.image.pixel_selection_subset_state import PixelSubsetState
+from glue_qt.viewers.image import ImageViewer
 from irispy.io import read_raster
 from ndcube import NDCube
 
@@ -326,6 +329,19 @@ def test_a_region_on_irispy_s_cube_reaches_what_one_on_the_loader_s_does(several
     keep_hpc_linked(collection, others=collection)  # as the Link toolbar entry does
     assert boxed(ours, other).any()
     np.testing.assert_array_equal(boxed(collection[-1], other), boxed(ours, other))
+
+
+def test_a_point_on_irispy_s_cube_is_taken_at_the_scan_its_viewer_shows(qtbot, monkeypatch, stack_paths):
+    app = bare_app_for(qtbot, monkeypatch)
+    app.data_collection["irispy's"] = irispy_cube(stack_paths)
+    [data] = app.data_collection
+    image = app.new_data_viewer(ImageViewer, data=data)  # glue's default view: wavelength across, the slit up
+    image.state.slices = (2, 0, 0, 0)
+    point = PixelSubsetState(data, [slice(None), slice(None), slice(10, 11), slice(5, 6)])
+    image._session.command_stack.do(ApplySubsetState(data_collection=app.data_collection, subset_state=point))
+    [group] = app.data_collection.subset_groups
+    # outside a quicklook too, as a DKIST raster's at its repeat, where it spanned every scan
+    assert group.subset_state.slices[:2] == [slice(2, 3), slice(None)]
 
 
 def test_a_map_of_longitudes_from_0_to_360_reaches_a_cube_on_a_gwcs():
