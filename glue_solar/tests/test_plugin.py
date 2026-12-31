@@ -254,8 +254,12 @@ def test_glue_s_window_can_be_as_short_as_a_laptop_s_screen(app, qtbot, first_wi
         assert window.height() == 500
         area = panels.parent().parent()
         bar = area.verticalScrollBar()
-        qtbot.waitUntil(lambda: bar.maximum() > 0)
-        assert bar.maximum() + area.viewport().height() == panels.minimumSizeHint().height()  # to their lower end
+
+        def scrolls_to_their_lower_end(panels=panels, area=area, bar=bar):
+            heights = [(panels.widget(n).height(), panels.widget(n).minimumSizeHint().height()) for n in range(panels.count())]
+            assert bar.maximum() + area.viewport().height() == panels.minimumSizeHint().height() > 500, heights
+
+        qtbot.waitUntil(scrolls_to_their_lower_end)
         assert area.viewport().width() == panels.width() >= panels.minimumSizeHint().width()  # with no side cut
         assert area.focusPolicy() == Qt.NoFocus  # a click beside a control took the keyboard from the viewer
         # the wheel scrolls it, where it changed the slice as its slider came under the mouse
