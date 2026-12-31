@@ -227,7 +227,7 @@ image, toolbar or browser last clicked.
      - A frame, exposure, step or scan back and on, round from the last to the first. Where a dataset
        leads the time, as on IRIS data or an SST cube (its scans), they move that dataset, whichever
        viewer of its observation you press them in; otherwise the viewer's slider of the data's first
-       axis, or on any panel of a DKIST dataset that of its time, such as a raster's repeats (see
+       axis, or on any panel of a DKIST quicklook that of its time, such as a raster's repeats (see
        :ref:`glue_solar_users_guide_loading_dkist_datasets`). They leave the Stokes parameter of SST
        and DKIST data, which has its slider. Where there is no slider for them, as in an Image viewer
        of a 2-D image, they move nothing, and glue's status bar says so.

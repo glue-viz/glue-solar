@@ -482,6 +482,49 @@ def test_the_keys_and_the_time_menu_step_a_dkist_dataset_s_repeats_not_its_stoke
         assert viewer.state.slices == stepped
 
 
+def test_the_keys_move_the_other_panels_of_a_dkist_dataset_only_where_the_point_holds_its_time(qtbot, monkeypatch):
+    from qtpy.QtCore import Qt
+
+    from glue_solar.tests.helpers import press
+    from glue_solar.tests.test_quicklook import menu_action
+
+    app = bare_app_for(qtbot, monkeypatch)
+    repeated, tile = visp_like(repeats=3, stokes=4), vbi_like("tile", program="other")
+    app.data_collection.extend([repeated, tile])
+    viewers = quicklook(app, [repeated])
+    pair = viewers["map"], viewers["slit"]
+
+    def played(viewers, axis):
+        """Which of ``viewers`` play, once Space is pressed on each in turn; all then stopped."""
+        for viewer in viewers:
+            press(viewer, Qt.Key_Space)
+        timers = [viewer.options_widget().slice_helper._sliders[axis]._play_timer for viewer in viewers]
+        playing = [timer.isActive() for timer in timers]
+        for timer in timers:
+            timer.stop()
+        return playing
+
+    # on λ–time, which shows the repeats, the keys step them on the others, not its own slider of the raster's steps
+    waves, steps = viewers["wavelength"], [viewer.state.slices[2] for viewer in pair]
+    assert "Loop…" not in offered(waves)
+    at = pair[0].state.slices[1]
+    press(waves, Qt.Key_F)
+    qtbot.waitUntil(lambda: {viewer.state.slices[1] for viewer in pair} == {at + 1})
+    assert [viewer.state.slices[2] for viewer in pair] == steps
+    assert played(pair, 1) == [False, False]
+    # each panel is at its own repeat once the point is cleared, and has its own playback
+    menu_action(pair[0], "Clear point").trigger()
+    press(pair[0], Qt.Key_F)
+    assert [viewer.state.slices[1] for viewer in pair] == [(at + 2) % 3, at + 1]
+    assert played(pair, 1) == [True, True]
+    # as have two viewers of a tile, with or without a point, which is a pixel in every frame
+    pair = [app.new_data_viewer(ImageViewer, data=tile) for _ in range(2)]
+    assert played(pair, 0) == [True, True]
+    coordinator(app.data_collection).group.subset_state = PixelSubsetState(tile, [slice(None), slice(3, 4), slice(5, 6)])
+    assert coordinator(app.data_collection).point.reference_data is tile
+    assert played(pair, 0) == [True, True]
+
+
 @small_visp_dated_2044
 def test_the_point_window_gives_a_dkist_raster_s_time_and_exposure(qtbot, monkeypatch):
     import dkist

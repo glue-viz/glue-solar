@@ -1694,30 +1694,43 @@ class _ColumnEntry(_RowEntry):
     label, back = "Column", 2  # along the slit
 
 
+def _play_axes(data):
+    """
+    The array axes of ``data`` whose slider moves its time, first to last: a time axis, else the first axis; of a DKIST
+    dataset open alone its repeats, or without any its steps or frames, never its Stokes parameters.
+    """
+    axis = describe.time_axis(data)
+    if axis is None and isinstance(data, DKISTData):
+        times, held = {each for each in _time_axes(data) if data.shape[each] > 1}, _held_axes(data)
+        return sorted(times & held) or sorted(times - held)
+    return [axis or 0]
+
+
 def _first_slider(viewer):
     """
     glue-qt's slice slider of the Image viewer's first array axis (an IRIS dataset's frames, exposures, steps or
-    scans), or a DKIST dataset's of time: a pair's time axis, another's repeats, else its steps or frames, never its
-    Stokes parameters; or None where it has none, as while the viewer shows that axis.
+    scans), or a DKIST dataset's of time (`_play_axes`); or None where it has none, as while the viewer shows that axis.
     """
-    data, sliders = viewer.state.reference_data, viewer.options_widget().slice_helper._sliders
-    axis = describe.time_axis(data)
-    axes = [axis or 0]
-    if axis is None and isinstance(data, DKISTData):
-        times, held = _time_axes(data), _held_axes(data)
-        axes = [*sorted(times & held), *sorted(times - held)]
+    sliders = viewer.options_widget().slice_helper._sliders
+    axes = _play_axes(viewer.state.reference_data)
     return next((sliders[axis] for axis in axes if axis < len(sliders) and sliders[axis] is not None), None)
 
 
 def _time_sliders(viewer, sync, master=None):
     """
     The `_first_slider` of each Image viewer that the keys play or step, pressed on ``viewer``, its own first: those of
-    ``master``, the time master of its observation; or where none leads, its own, and those of the other panels of its
-    DKIST dataset, as a raster's map and virtual slit, or of the maps opened beside it.
+    ``master``, the time master of its observation; or where none leads, its own, and those of the panels that the point
+    moves with it on a DKIST dataset, as a raster's map and virtual slit, or of the maps opened beside it.
     """
     data = viewer.state.reference_data
-    together = master is not None or isinstance(data, DKISTData)
-    others = sync._viewers_of(data if master is None else master) if together else sync.beside(viewer)
+    if master is None and isinstance(data, DKISTData):
+        # a point outside its quicklook leaves the steps or frames free, each viewer at its own
+        point = sync.point if sync._follows(viewer) else None
+        tied = getattr(point, "reference_data", None) is data
+        tied = tied and all(point.slices[axis].start is not None for axis in _play_axes(data))
+        others = sync._viewers_of(data) if tied else []
+    else:
+        others = sync.beside(viewer) if master is None else sync._viewers_of(master)
     viewers = [each for each in dict.fromkeys([viewer, *others]) if isinstance(each, ImageViewer)]
     sliders = [_first_slider(each) for each in viewers if master in (None, each.state.reference_data)]
     return [slider for slider in sliders if slider is not None]
