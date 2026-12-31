@@ -50,7 +50,7 @@ from glue_solar import describe, glue_patches
 from glue_solar.conftest import find_irispy_test_file, int16_copy
 from glue_solar.quicklook import coordinator, quicklook
 from glue_solar.regrid import regrid_on_time
-from glue_solar.sources.dkist import DKISTWCS, DKISTData, _close, _data, _glue_order, _SlitAt, _SlitPlace, dkist_data
+from glue_solar.sources.dkist import DKISTWCS, DKISTData, _close, _data, _SlitAt, _SlitPlace, dkist_data, glue_order
 from glue_solar.sources.dkist_actions import frame_quality_dkist
 from glue_solar.sources.iris import link_iris
 from glue_solar.sources.loaders.iris import image_data
@@ -171,7 +171,7 @@ def slit_raster(step):
             1.7e9 + 10 * z,
         ),
     )
-    data = Data(label="raster", coords=DKISTWCS(wcs, _glue_order(wcs, (25, 10, 3)), []))
+    data = Data(label="raster", coords=DKISTWCS(wcs, glue_order(wcs, (25, 10, 3)), []))
     data.add_component(np.zeros((3, 10, 25)), "data")
     return data
 
@@ -316,7 +316,7 @@ def repeated_raster(axes):
         pixel_to_world_values=world,
     )
     shape = [sizes[axis] for axis in axes]
-    data = Data(label="raster", coords=DKISTWCS(wcs, _glue_order(wcs, shape[::-1]), []))
+    data = Data(label="raster", coords=DKISTWCS(wcs, glue_order(wcs, shape[::-1]), []))
     values = np.arange(np.prod(shape), dtype=float).reshape(shape)
     data.add_component(values, "data")
     return data, values
@@ -428,7 +428,7 @@ def test_the_point_window_gives_a_dkist_raster_s_time_and_exposure(qtbot, monkey
     # at the point's step, 1, its file's DATE-AVG and XPOSURE (ms), as IRIS data's, where both were blank
     headers = dkist.load_dataset(small_visp()).headers
     when = np.datetime_as_string(np.datetime64(headers["DATE-AVG"][1]), unit="ms")
-    assert rows(window)[0][3:5] == [f"{when} UTC", f"{headers['XPOSURE'][1] / 1000:.4g} s"]
+    assert rows(window)[0][3:5] == [when, f"{headers['XPOSURE'][1] / 1000:.4g} s"]
 
 
 def test_a_dkist_dataset_s_nan_pixels_draw_transparent(app, qtbot, monkeypatch, tmp_path):
@@ -1219,7 +1219,7 @@ def observed(label, sizes, along, world, inverse, by):
         world_to_pixel_values=lambda *values: tuple(inverse(dict(zip(kinds, values)))[axis] for axis in axes[::-1]),
     )
     shape = [sizes[axis] for axis in axes]
-    data = DKISTData(label=label, coords=DKISTWCS(wcs, _glue_order(wcs, shape[::-1]), axes[::-1]))
+    data = DKISTData(label=label, coords=DKISTWCS(wcs, glue_order(wcs, shape[::-1]), axes[::-1]))
     data.add_component(np.arange(np.prod(shape), dtype=float).reshape(shape), "data")
     frames = dict(zip(axes, np.indices(shape[:-2])))
     seconds = world({axis: frames.get(axis, 0) for axis in axes})["time"]

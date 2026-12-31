@@ -59,8 +59,8 @@ from matplotlib.backends.backend_qt import NavigationToolbar2QT
 from matplotlib.colors import to_hex, to_rgb
 from matplotlib.lines import Line2D
 from matplotlib.text import Text
-from qtpy.QtCore import QCoreApplication, QEvent, Qt
-from qtpy.QtGui import QCursor, QDesktopServices, QIcon, QKeySequence
+from qtpy.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt
+from qtpy.QtGui import QCursor, QDesktopServices, QIcon, QKeySequence, QWheelEvent
 from qtpy.QtTest import QTest
 from qtpy.QtWidgets import (
     QApplication,
@@ -72,6 +72,7 @@ from qtpy.QtWidgets import (
     QListWidget,
     QMessageBox,
     QPushButton,
+    QSlider,
     QStatusBar,
     QToolBar,
     QWidget,
@@ -106,7 +107,7 @@ from glue_solar.fitters import (
     _measures,
     _Settings,
 )
-from glue_solar.lines import rest_wavelength_iris
+from glue_solar.lines import main_lines, rest_wavelength_iris
 from glue_solar.paths import PathData, _open_diagram, reuse_path
 from glue_solar.quicklook import QuicklookImageViewer
 from glue_solar.regrid import north_up_iris, rebin, rebin_iris, regrid_iris, regrid_on_time
@@ -240,6 +241,45 @@ def test_the_observation_browser_opens_from_the_first_button_of_glue_s_toolbar(a
         assert toolbar.widgetForAction(first).toolButtonStyle() == Qt.ToolButtonTextBesideIcon
         # Qt adds the status bar at its first message, which moved the panels once laid out
         assert window.findChildren(QStatusBar, options=Qt.FindDirectChildrenOnly)
+
+
+def test_glue_s_window_can_be_as_short_as_a_laptop_s_screen(app, qtbot, first_window):
+    # its side panels kept it over 800 pixels tall with an Image viewer open, its lower end below the screen's edge
+    for window in (app, first_window):
+        window.data_collection.append(data := Data(label="scans", x=np.zeros((3, 4, 5, 6))))
+        window.show()
+        window.new_data_viewer(ImageViewer, data=data)
+        panels = window._ui.data_plot_splitter
+        window.resize(1280, 500)
+        QApplication.processEvents()  # Qt grows a window to its least size later
+        assert window.height() == 500
+        area = panels.parent().parent()
+        bar = area.verticalScrollBar()
+
+        def scrolls_to_their_lower_end(panels=panels, area=area, bar=bar):
+            heights = [(panels.widget(n).height(), panels.widget(n).minimumSizeHint().height()) for n in range(panels.count())]
+            assert bar.maximum() + area.viewport().height() == panels.minimumSizeHint().height() > 500, heights
+
+        qtbot.waitUntil(scrolls_to_their_lower_end)
+        assert area.viewport().width() == panels.width() >= panels.minimumSizeHint().width()  # with no side cut
+        assert area.focusPolicy() == Qt.NoFocus  # a click beside a control took the keyboard from the viewer
+        # the wheel scrolls it, where it changed the slice as its slider came under the mouse
+        slider = panels.findChildren(QSlider)[0]
+        slider.setValue(1)
+        at = QPointF(slider.rect().center())
+        turn = (at, slider.mapToGlobal(at), QPoint(), QPoint(0, -120), Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
+        event, widget = QWheelEvent(*turn), slider
+        event.ignore()
+        while not event.isAccepted():  # Qt hands a parent only what a real wheel sends
+            QApplication.sendEvent(widget, event)
+            widget = widget.parent()
+        assert slider.value() == 1
+        assert bar.value() > 0
+        window.resize(1280, 1400)
+        qtbot.waitUntil(lambda: bar.maximum() == 0)
+        assert panels.height() == area.height()
+        QApplication.sendEvent(slider, QWheelEvent(*turn))
+        assert slider.value() != 1  # with nothing to scroll, as before
 
 
 def test_reset_session_asks_before_it_closes_everything(app, first_window, monkeypatch):
@@ -681,14 +721,16 @@ def test_frame_time_tool_follows_the_sliders(app, irispy_test_files):
 
     viewer.state.slices = (5, 0, 0)
     assert tool.label.text() == f"{clock[5]} · exp {exposure[5]:.4g} s"
-    assert tool.label.toolTip().startswith(f"{stamp[5]} UTC\n")
+    # the whole line too, whose end a slit-jaw panel beside three others cuts
+    assert tool.label.toolTip().startswith(f"{tool.label.text()}\n{stamp[5]} UTC\n")
     assert f"PZT offset {sji.meta['pztx'][5]:.2f}″, {sji.meta['pzty'][5]:.2f}″" in tool.label.toolTip()
 
     viewer.state.x_att = sji.pixel_component_ids[0]  # exposure against slit spans the whole sequence
     shortest, longest = f"{exposure.min():.4g}", f"{exposure.max():.4g}"
     span = shortest if shortest == longest else f"{shortest}–{longest}"
     assert tool.label.text() == f"{clock[0]} – {clock[-1]} · exp {span} s"
-    assert tool.label.toolTip() == f"{stamp[0]} – {stamp[-1]} UTC"  # no single frame, so no pointing
+    # no single frame, so no pointing
+    assert tool.label.toolTip() == f"{tool.label.text()}\n{stamp[0]} – {stamp[-1]} UTC"
 
     # the button leaves the mouse mode on, which glue-qt ends for a plain button
     viewer.toolbar.active_tool = "image:point_selection"
@@ -3325,7 +3367,7 @@ def test_each_function_fits_its_line_without_settings(function, line, fwhm, inte
     profile = line(1402.8 + fine) / line(1402.8)
     assert np.ptp(fine[profile >= 0.5]) == pytest.approx(fwhm, rel=2e-3)
     assert np.trapezoid(line(1402.8 + fine), fine) == pytest.approx(integral, rel=2e-3)
-    model.meta.update(rest_wavelength=1402.77, x_unit="Angstrom", y_unit="DN")
+    model.meta.update(rest_wavelength=1402.77, lines=main_lines(), x_unit="Angstrom", y_unit="DN")
     *_, center, width, area = function().summarize(fitted, x, x).splitlines()
     assert re.match(r"center_1 = 1402\.80000. ± [^ ]+, \+6\.41 ± [^ ]+ km / s", center)  # 0.03 Å
     assert float(width.split(" ")[2]) == pytest.approx(fwhm / 1402.77 * 299792.458, abs=0.01)
@@ -3787,8 +3829,8 @@ def test_the_iris_fitter_fits_the_lines_added_in_settings(qtbot, monkeypatch):
     data = Data(label="C II", flux=y, coords=wcs)
     data.meta["rest_wavelength"] = 1335.7079
     two, same, opened, tools = _fit_two_lines(qtbot, monkeypatch, data, (1334, 1336.3))
-    # each at its peak, the bluer first, its velocity from the window's rest wavelength
-    assert two["center_1"] == "1334.550000, -259.88 km / s from 1335.7079 Å"
+    # each at its peak, the bluer first, its velocity from its own rest wavelength
+    assert two["center_1"] == "1334.550000, +3.91 km / s from 1334.5326 Å"
     assert two["center_2"] == "1335.700000, -1.77 km / s from 1335.7079 Å"
     assert [float(two[width]) for width in ("stddev_1", "stddev_2")] == pytest.approx([0.05, 0.06])
     assert same["stddev_1"] == same["stddev_2"]
@@ -3971,9 +4013,9 @@ def test_the_iris_fitter_fits_the_c_ii_pair_as_two_lines(qtbot, monkeypatch, iri
     centers = [float(report[f"center_{line}"].split(",")[0]) for report in (two, same) for line in (1, 2)]
     # within 0.1 km / s: the fitter's step differs between astropy versions
     assert centers == pytest.approx([1334.5958, 1335.7652, 1334.5966, 1335.7651], abs=5e-4)
-    # both from the window's rest wavelength, C II 1335.7079 Å for the 1336 it is named for
+    # each from its own rest wavelength
     assert [two[f"center_{line}"].split(", ")[1] for line in (1, 2)] == [
-        "-249.60 km / s from 1335.7079 Å",
+        "+14.21 km / s from 1334.5326 Å",
         "+12.85 km / s from 1335.7079 Å",
     ]
     assert two["stddev_1"] != two["stddev_2"]

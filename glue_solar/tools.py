@@ -81,6 +81,7 @@ from glue_solar.quicklook import (
     _world_text,
     add_result,
     coordinator,
+    shared_toolbar,
 )
 from glue_solar.sources import analysis
 from glue_solar.sources.dkist import DKISTData, _frame_axis, _held_axes, _slit, _SlitPlace, _time_axes
@@ -569,8 +570,10 @@ class FrameTimeTool(Tool, HubListener):
             seconds = unbroadcast(data[exposure, view])  # one per frame, as the time
             shortest, longest = f"{np.nanmin(seconds):.4g}", f"{np.nanmax(seconds):.4g}"
             text += f" · exp {shortest} s" if shortest == longest else f" · exp {shortest}–{longest} s"
-        self.label.setText(" · ".join(filter(None, (wavelength, text))))
-        self.label.setToolTip("\n".join(filter(None, (_frame_time(data, view), _pointing(data.meta, view[0])))))
+        text = " · ".join(filter(None, (wavelength, text)))
+        self.label.setText(text)
+        # the whole line first, whose end a narrow panel cuts
+        self.label.setToolTip("\n".join(filter(None, (text, _frame_time(data, view), _pointing(data.meta, view[0])))))
 
 
 def _pointing(meta, frame):
@@ -617,8 +620,8 @@ def _unit(data, attribute):
 @viewer_tool
 class CursorReadoutTool(Tool):
     """
-    The mouse-over readout and the value under the mouse in the status bar, which glue-qt 0.4.2 never shows
-    (glue-viz/glue-qt#74, draft, adds its own; #109).
+    The mouse-over readout and the value under the mouse, which glue-qt 0.4.2 never shows (glue-viz/glue-qt#74, draft,
+    adds its own; #109): in the status bar, or beside a quicklook's one toolbar.
     """
 
     icon = "glue_cross"
@@ -645,7 +648,7 @@ class CursorReadoutTool(Tool):
     def activate(self):
         self.shown = not self.shown
         if not self.shown:
-            self.viewer.set_status("")
+            self._say("")
 
     def close(self):
         self._timer.stop()
@@ -662,13 +665,25 @@ class CursorReadoutTool(Tool):
 
     def _read_again(self):
         """Read the frame that a key or a slider shows under the still mouse, unless another message took the line."""
-        if self._last is not None and self.viewer.statusBar().currentMessage() == self._last[1]:
+        if self._last is None:
+            return
+        shared = shared_toolbar(self.viewer)
+        if shared is None:
+            still = self.viewer.statusBar().currentMessage() == self._last[1]
+        else:
+            still = shared.read is self.viewer.toolbar
+        if still:
             self._show(*self.viewer.axes.transData.inverted().transform(self._last[0]))
 
     def _show(self, x, y):
         text = self.describe(x, y)
         self._last = self.viewer.axes.transData.transform((x, y)), text
-        self.viewer.set_status(text)
+        self._say(text)
+
+    def _say(self, text):
+        """Show ``text`` beside the quicklook's one toolbar, or in the viewer's own status bar."""
+        shared = shared_toolbar(self.viewer)
+        self.viewer.set_status(text) if shared is None else shared.say(text, self.viewer.toolbar)
 
     def describe(self, x, y):
         """
@@ -677,6 +692,8 @@ class CursorReadoutTool(Tool):
         """
         state = self.viewer.state
         text = self.viewer.axes.format_coord(x, y)
+        if shared_toolbar(self.viewer) is not None:
+            text = text.replace(" (world)", "")  # for the room beside the tools; a pixel position still says so
         # in glue's draw order, the topmost last
         images = [a for a in self.viewer.layers if isinstance(a, ImageLayerArtist) and a.enabled]
         images = [a for a in images if a.state.visible and a.state.alpha]
@@ -873,7 +890,7 @@ def _sky_coords(viewer):
     if describe.is_sit_and_stare(data) and 0 in (state.x_att.axis, state.y_att.axis):  # an index, as its ticks show
         return None
     # each axis's own: a wavelength or time where the axis is one, and an angle where a DKIST raster scans, though its
-    # time varies along it too (`_glue_order`)
+    # time varies along it too (`glue_order`)
     coords = list(viewer.axes.coords)[::-1]
     shown = (coords[state.x_att.axis], coords[state.y_att.axis])
     angles = {coord.coord_type: coord for coord in shown if coord.coord_index is not None}
@@ -2008,7 +2025,7 @@ class SaveSequenceTool(_SaveEntry, Tool):
             bar = viewer.axes.add_line(line), viewer.axes.text(0, 0, "", ha="center", transform=where, **style)
         # grayed, so that only the run moves the slider and changes the view: its sub-window too, which then cannot be
         # resized
-        held = viewer.parent(), viewer.options_widget(), viewer.layer_view()
+        held = viewer.parent(), viewer.toolbar.parentWidget(), viewer.options_widget(), viewer.layer_view()
         steps = enumerate(indices, 1)
         timer = QtCore.QTimer(progress, singleShot=True)  # a frame a turn of the event loop
         writer = None

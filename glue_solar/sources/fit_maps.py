@@ -29,7 +29,7 @@ from astropy import constants
 
 from glue_solar import describe
 from glue_solar.glue_patches import _application
-from glue_solar.lines import DopplerConverter, rest_wavelength
+from glue_solar.lines import DopplerConverter, lines_of, rest_wavelength
 from glue_solar.sources import analysis
 from glue_solar.sources.loaders.iris import _RUNNING
 
@@ -148,10 +148,10 @@ def _viewer_fit(tools):
 def _last_fit(data, model):
     """
     ``model``, the last IRIS fit of a spectrum of ``data`` (`_viewer_fit`), in Angstrom, the wavelength pixels within
-    its range, the unit of the values it fits, whether they are DN / s, and the rest wavelength of ``data``; raises why
-    for one the window cannot take.
+    its range, the unit of the values it fits, whether they are DN / s, and the rest wavelength of each component
+    (`glue_solar.fitters.line_rests`); raises why for one the window cannot take.
     """
-    from glue_solar.fitters import _leaves, roles
+    from glue_solar.fitters import _leaves, line_rests, roles
 
     meta, last = model.meta, f"The last IRIS fit of {data.label}"
     if meta["function"] == "sum":
@@ -193,7 +193,7 @@ def _last_fit(data, model):
                 center.bounds = low, high  # else noise is fitted by a line far outside, flagged as good
     per_second = meta["attribute"] == rate
     # shortcut: the y unit is the attribute's own, glue's only choice for IRIS data; convert as x where it has others
-    return model, crop, analysis.unit(data, per_second), per_second, rest
+    return model, crop, analysis.unit(data, per_second), per_second, line_rests(model, rest, lines_of(data))
 
 
 def _model_text(model):
@@ -214,13 +214,13 @@ def _model_text(model):
     return "; ".join(parts)
 
 
-def _fit_maps(data, model, crop, unit, per_second, rest, progress):
+def _fit_maps(data, model, crop, unit, per_second, rests, progress):
     """
     ``model`` fitted from irispy's ``starts_from_model`` to every spectrum of ``data`` at ``crop``, in ``unit``, with a
     usable sample per free parameter, as `glue_solar.fitters.GaussianConstantFitter.fit` needs, a slab of steps, or of
     a stack's whole scans, at a time (`~glue_solar.sources.analysis.slab_rows`), on dask's processes, and irispy's
-    ``maps_from_fit`` of it about ``rest``, without the residual cube: a dataset of its maps, with ``<name> error``
-    where irispy gives one, or None once ``progress`` is canceled; on any thread.
+    ``maps_from_fit`` of it, each component about its own of ``rests``, without the residual cube: a dataset of its
+    maps, with ``<name> error`` where irispy gives one, or None once ``progress`` is canceled; on any thread.
     """
     import dask.multiprocessing
     from irispy.utils.fitting import maps_from_fit, starts_from_model
@@ -231,6 +231,7 @@ def _fit_maps(data, model, crop, unit, per_second, rest, progress):
 
     wavelengths = describe.wavelengths(data)[0][crop]
     free = sum(not (model.fixed[name] or model.tied[name]) for name in model.param_names)
+    named = {str(index): rest * u.AA for index, rest in enumerate(rests) if rest is not None}  # irispy's, by component
     # processes, as the fits on threads hold the GIL, slower than on one; one pool a run, as one takes 1.4 s to start;
     # a chunk a task, as dask's default of six a task leaves all but a sixth of a call's chunks' processes idle
     pool = ProcessPoolExecutor(mp_context=dask.multiprocessing.get_context())
@@ -259,7 +260,9 @@ def _fit_maps(data, model, crop, unit, per_second, rest, progress):
                 scheduler=scheduler,
                 fitter_kwargs={"filter_non_finite": True},
             )
-            parts = maps_from_fit(fitted, cube, fitter=fitter, rest_wavelength=rest * u.AA, residual=False)
+            for index, leaf in enumerate(_leaves(fitted)):
+                leaf.name = str(index)
+            parts = maps_from_fit(fitted, cube, fitter=fitter, rest_wavelength=named, residual=False)
             for name, part in parts.items():
                 error = None if part.uncertainty is None else part.uncertainty.array
                 maps.setdefault(name, []).append((part.data, error, part.unit))
@@ -271,9 +274,11 @@ def _fit_maps(data, model, crop, unit, per_second, rest, progress):
     if progress.canceled:
         return None
     lines = [kind for kind, leaf in zip(kinds(model), _leaves(model), strict=True) if roles(leaf)]
-    fit = analysis.dataset(data, f"{data.label} {' + '.join(lines or kinds(model))} fit {rest}")
+    shown = [str(rest) for rest in rests if rest is not None]  # one a line, or the one they share
+    shown = " + ".join(shown if len(set(shown)) > 1 else shown[:1])
+    fit = analysis.dataset(data, f"{data.label} {' + '.join(lines or kinds(model))} fit {shown}".rstrip())
     fit.meta.update(
-        fit_rest_wavelength=rest,
+        fit_rest_wavelengths=rests,  # of `fit_components`, None for a background
         fit_range=(float(wavelengths[0]), float(wavelengths[-1])),
         fit_model=_model_text(model),
         fit_components=kinds(model),  # as `_PointFit` draws them
@@ -316,7 +321,7 @@ def _fit_every_spectrum(tools, *_):
 
     data, model = _viewer_fit(tools)
     _check_running(data)
-    model, crop, unit, per_second, rest = _last_fit(data, model)
+    model, crop, unit, per_second, rests = _last_fit(data, model)
     data_collection = tools.viewer.session.data_collection
     progress = _Progress(len(analysis.slab_rows(data, crop, scans=True)))
     text = f"Fitting every spectrum of {data.label}…"
@@ -332,7 +337,7 @@ def _fit_every_spectrum(tools, *_):
     names = [f"{name}_{line}" for name in ("integrated_intensity", "velocity", "fwhm_velocity")]
     view = True if line is None else names  # irispy's names; of a background alone its first map
     analysis.start(
-        data_collection, text, title, _fit_maps, data, model, crop, unit, per_second, rest, progress, view=view
+        data_collection, text, title, _fit_maps, data, model, crop, unit, per_second, rests, progress, view=view
     )
 
 

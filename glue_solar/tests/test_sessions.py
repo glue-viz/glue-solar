@@ -35,7 +35,6 @@ from glue_qt.viewers.profile import ProfileViewer
 from matplotlib import colormaps
 from qtpy import compat
 from qtpy.QtCore import QEvent, QObject, Qt
-from qtpy.QtGui import QFontInfo
 from qtpy.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog, QMessageBox
 
 import astropy.units as u
@@ -49,7 +48,7 @@ import glue_solar
 from glue_solar import describe, glue_patches
 from glue_solar.conftest import MD5, OBS_A, SCAN, find_irispy_test_file
 from glue_solar.paths import PathData
-from glue_solar.quicklook import MARK, _off, _PointWindow, _viewers, coordinator, quicklook
+from glue_solar.quicklook import MARK, _off, _PointWindow, _viewers, coordinator, quicklook, shared_toolbar
 from glue_solar.regrid import north_up, rebin, regrid_on_time
 from glue_solar.sources import analysis
 from glue_solar.sources.bursts import si_iv_bursts, sji_bursts
@@ -873,10 +872,6 @@ def test_a_restored_quicklook_neither_asks_about_nor_profiles_a_cube_hidden_on_i
 
 
 def test_two_restored_quicklooks_are_laid_out_as_they_were(app, qtbot, monkeypatch, tmp_path, irispy_test_files):
-    if not QFontInfo(app.font()).family():
-        # as on Windows, where Qt's offscreen platform finds none: the Point window's readouts then overflow it, and
-        # the restored one came out 14 px taller than the one saved
-        pytest.skip("Qt has no font here, and the Point window's height follows its text")
     files = [find_irispy_test_file(irispy_test_files, SNS.format(name)) for name in SNS_FILES[:2]]
     app.resize(1800, 1100)  # over the 1200×560 the panels take at least
     app.show()
@@ -946,6 +941,7 @@ def test_a_restored_quicklook_keeps_its_light_curves_where_they_were(
         np.testing.assert_array_equal(values, saved[label][1])
         assert (units, meta) == saved[label][2:]
     plot = opened.viewers[-1][-1]
+    assert shared_toolbar(plot) is opened.current_tab._solar_toolbar  # as the panels', though glue opens the plot itself
     layers = [layer for layer in plot.layers if layer.layer.label in saved]
     assert len(layers) == 2
     assert all(layer.enabled and layer.state.line_visible for layer in layers)

@@ -54,6 +54,7 @@ try:
         maps,
         mg_features,
         moments,
+        ndcube,
         red_blue,
         sst,
     )
@@ -152,12 +153,48 @@ _glue_create_menu = None  # glue-qt's ``GlueApplication._create_menu``, once `se
 _glue_session_changed = None  # glue-qt's ``GlueApplication._on_session_changed``, once `setup` wraps it
 
 
+_WHEELED = (QtWidgets.QComboBox, QtWidgets.QAbstractSpinBox, QtWidgets.QSlider)  # whose value the mouse wheel changes
+
+
+class _SidePanels(QtWidgets.QScrollArea):
+    """
+    glue's side panels, ``panels``, scrolling where the window is too short for them: it could be no shorter than they
+    and its toolbar are, over 800 pixels with an IRIS quicklook open, so on a laptop's screen its lower end, with the
+    Point window and the status bar, was below the screen's edge.
+    """
+
+    def __init__(self, panels):
+        super().__init__()
+        self.setFrameShape(self.Shape.NoFrame)
+        self.setWidgetResizable(True)
+        self.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        self.setFocusPolicy(QtCore.Qt.NoFocus)  # a click beside the controls leaves the keyboard with the viewer
+        self.setSizePolicy(panels.sizePolicy())  # with glue-qt's stretch
+        panels.parent().replaceWidget(panels.parent().indexOf(panels), self)
+        self.setWidget(panels)
+
+    def minimumSizeHint(self):
+        """As wide as the panels, and a scroll bar beside them where the system shows it there."""
+        return QtCore.QSize(self.widget().minimumSizeHint().width() + self.width() - self.viewport().width(), 0)
+
+    def eventFilter(self, widget, event):  # Qt's, on the panels and its scroll bars, and ours on the panels' controls
+        if widget is self.widget() and event.type() == QtCore.QEvent.Type.LayoutRequest:
+            self.updateGeometry()  # another viewer's panels can be wider
+            for control in widget.findChildren(_WHEELED):
+                control.installEventFilter(self)
+        elif isinstance(widget, _WHEELED) and event.type() == QtCore.QEvent.Type.Wheel:
+            if self.verticalScrollBar().maximum():
+                event.ignore()  # it scrolls the panels, else a control that came under the mouse as they do took a value
+                return True
+        return super().eventFilter(widget, event)
+
+
 def _create_menu(self):
     """
     glue-qt's ``GlueApplication._create_menu``, then glue-solar's icon, the macOS app's, on the application and its
     window, where glue-qt has just put glue's; glue-qt puts the one before back as it closes. And 'Browse
-    observations…' first in the toolbar. Its ``__init__`` would be too late for ``qglue``'s first window, whose own
-    loads glue-solar.
+    observations…' first in the toolbar, and the side panels scrolling (`_SidePanels`). Its ``__init__`` would be too
+    late for ``qglue``'s first window, whose own loads glue-solar.
     """
     _glue_create_menu(self)
     icon = QtGui.QIcon(os.path.join(os.path.dirname(__file__), "icons", "glue_solar.png"))
@@ -170,6 +207,7 @@ def _create_menu(self):
     self._data_toolbar.insertAction(self._data_toolbar.actions()[0], browse)
     self._data_toolbar.widgetForAction(browse).setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
     self.statusBar()  # there from the start: Qt adds it at the first message, which moved the panels laid out
+    _SidePanels(self._ui.data_plot_splitter)
 
 
 def _session_changed(self, name):

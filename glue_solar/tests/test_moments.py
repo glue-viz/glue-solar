@@ -13,6 +13,7 @@ import irispy.utils.moments
 import numpy as np
 import pytest
 from glue.core import Data
+from glue.core.parsers import parse_data
 from glue_qt.core.data_exporters import dialog
 from glue_qt.viewers.image import ImageViewer
 from glue_qt.viewers.profile import ProfileViewer
@@ -930,6 +931,8 @@ def test_a_stacks_maps_export_by_glues_type_with_their_times_and_settings(qtbot,
 
 def test_exporting_other_data_than_a_map_shows_why(qtbot, monkeypatch, tmp_path, scan_path):
     [raster] = raster_data([scan_path], ["Si IV 1403"])
+    # an image cut from irispy's cube is on them, with its steps' time besides, and was said not to be
+    [cut] = parse_data(read_raster([scan_path], spectral_windows=["Si IV 1403"])["Si IV 1403"][0, :, :, 5], "cut")
     shown = []
     monkeypatch.setenv("GLUE_TESTING", "False")  # glue raises the error instead while testing
     monkeypatch.setattr(QtWidgets.QMessageBox, "exec_", lambda box: shown.append(box.text()))
@@ -937,12 +940,13 @@ def test_exporting_other_data_than_a_map_shows_why(qtbot, monkeypatch, tmp_path,
         raster,
         Data(label="plain", x=np.zeros((3, 4))),
         Data(label="image", coords=WCS(naxis=2), x=np.zeros((3, 4))),  # glue's FITS loader, no CTYPE
+        cut,
     ):
         export(monkeypatch, tmp_path / "refused.fits", data)
     assert shown == [
-        f"Could not export the data\n{label} is not a 2-D map on helioprojective coordinates: glue's 'FITS (1 "
-        "component/HDU)' exports it without them."
-        for label in (raster.label, "plain", "image")
+        f"Could not export the data\n{label} is not a 2-D map on helioprojective coordinates alone; an image cut from a "
+        "cube can have a time or wavelength too. glue's 'FITS (1 component/HDU)' exports it without them."
+        for label in (raster.label, "plain", "image", "cut")
     ]
     assert not (tmp_path / "refused.fits").exists()
 

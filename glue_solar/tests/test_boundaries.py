@@ -38,7 +38,6 @@ ALLOWED = {
     "glue_solar.regrid:glue_solar.sources.loaders.iris:_per_frame",
     "glue_solar.sources.analysis:glue_solar.glue_patches:_application",
     "glue_solar.sources.analysis:glue_solar.quicklook:_show",
-    "glue_solar.sources.analysis:glue_solar.sources.loaders.iris:_AXIS_NAMES",
     "glue_solar.sources.analysis:glue_solar.sources.loaders.iris:_GlueWCS",
     "glue_solar.sources.analysis:glue_solar.sources.loaders.iris:_HPC",
     "glue_solar.sources.analysis:glue_solar.sources.loaders.iris:_RUNNING",

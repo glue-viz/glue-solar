@@ -790,7 +790,7 @@ def test_the_sst_quicklook_shows_a_cube_in_its_panels(sst_app, qtbot, tmp_path):
     settle(qtbot, window)
     lon, lat, wavelength, _, _ = cube.coords.pixel_to_world_values(8, 6, 2, 0, 0)
     position = f'{lon:.2f}" {lat:.2f}" {wavelength * 10:.3f} Å'
-    time = f"{np.datetime_as_string(cube['Time', 0, 0, 2, 6, 8], unit='ms')} UTC"
+    time = str(np.datetime_as_string(cube["Time", 0, 0, 2, 6, 8], unit="ms"))
     value = f"{values[0, 0, 2, 6, 8]:.6g}"
     assert rows(window) == [[cube.label, "scan 0, Stokes 0, λ 2, y 6, x 8", position, time, "", value, leads()]]
     # a click, the scan, Stokes and wavelength sliders: every panel follows

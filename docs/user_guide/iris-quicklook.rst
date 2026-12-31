@@ -62,14 +62,19 @@ the frame shown as a dashed line and the point as a red cross. The spectrum pane
 at the point. Below the panels, the Point window gives the point's pixel, position, time, exposure,
 value and time sync in each dataset, and the Panels list turns each panel on and off.
 
+One toolbar, above the panels, acts on the panel last clicked, whose frame is blue. Click a panel's
+title bar to choose it without moving the point. The value under the mouse shows beside the tools (see
+:ref:`Viewer tools <glue_solar_users_guide_viewer_tools_and_windows>`).
+
 What you open from the panels, such as a light curve, a line map or a path's diagram, goes in a row
 of its own between the panels and the Point window. The panels take the room back once you close it.
-Where the rows no longer fit the window, scroll over any panel to reach the others.
+Where the rows no longer fit the window, scroll over any panel to reach the others. glue's side
+panels scroll too where the window is too short for them.
 
 The map shows the wavelength nearest the window's reference wavelength. The panels use 99.5 % limits
 and a stretch for their band: log in the FUV, square root about Mg II k and h, linear elsewhere in
-the NUV. Change either in the layer options. The image panels open without axes; "Hide axes" in any
-panel's View menu shows or hides them on all of them. A sit-and-stare raster's time axis is an
+the NUV. Change either in the layer options. The image panels open without axes; "Hide axes" in the
+View menu shows or hides them on all of them. A sit-and-stare raster's time axis is an
 index: exposures are evenly spaced whatever their cadence (see :ref:`Regridding on time
 <glue_solar_users_guide_iris_regrid>`).
 
@@ -88,14 +93,15 @@ detector pixel, a step or exposure and a slit position, at every wavelength.
   the frame shown: the nearest step and slit position, or on a sit-and-stare raster the exposure
   nearest the frame's time. A click off the raster leaves the point, and the viewer's "Frame time"
   says "outside raster FOV".
-- **Follow the mouse.** Choose "Follow/lock" in a panel's Tools menu: the point follows the mouse
-  over that panel until a left click locks it. A right click or :kbd:`Esc` unlocks it.
+- **Follow the mouse.** Click a panel, then choose "Follow/lock" in the Tools menu: the point follows
+  the mouse over that panel until a left click locks it. A right click or :kbd:`Esc` unlocks it.
 
 Each image panel takes the Point tool as it becomes active, and again after a region, a zoom, a
-button such as Home, or :kbd:`Esc`, so a click on any panel moves the point, whatever the toolbar's
-"Active Subset" is. Undo (:kbd:`Ctrl+Z`, :kbd:`Cmd+Z` on macOS) takes a move back. Tools → Point →
-"Clear point" removes the point until the next click, as does deleting "Point", or its dataset, in the
-data collection.
+button such as Home, or :kbd:`Esc`, so a click on any panel moves the point, whatever the "Active
+Subset" in glue's toolbar is. Only a tool just chosen, such as "Zoom", takes the next press instead, on
+whichever panel. Undo (:kbd:`Ctrl+Z`, :kbd:`Cmd+Z` on macOS) takes a move back. Tools → Point → "Clear
+point" removes the point until the next click, as does deleting "Point", or its dataset, in the data
+collection.
 
 Each quicklook has its own point. Drag "Point" from the data collection onto another viewer to show
 it there. Closing the quicklook's tab removes the point and its spectra, rows and columns, also from
@@ -107,7 +113,7 @@ Stepping in time and wavelength
 
 Press :kbd:`D` and :kbd:`F` to step a frame, exposure, step or scan back and on, :kbd:`A` and
 :kbd:`S` to step the map's wavelength, and :kbd:`Space` to play the time. The keys act on the panel
-last clicked. Its Time menu plays and steps the time too. Click the spectrum to show the map at that
+last clicked. The Time menu plays and steps the time too. Click the spectrum to show the map at that
 wavelength.
 
 The panels follow one time. The raster leads the time: each slit-jaw viewer shows the frame nearest
@@ -119,13 +125,14 @@ Every Image viewer of the leading dataset moves with the one whose slider moves,
 shows the same frame.
 
 The "Frame time" line under each panel gives the time of day of the frame shown, such as
-``17:19:13``, and on a map the wavelength before it; its tooltip gives the date and milliseconds. "no
-data" there means that exposure or frame holds only missing values and draws blank, as the later
-frames of some AIA cutouts do. The leading dataset says "leads time", or gives its step on a scanning
-raster; the others give their offset Δt from its time. A dataset with nothing within half its time
-step of that time keeps its frame, is grayed and says "NO MATCH" with that frame's offset. A slit-jaw
-image keeps the frame you click, and is not grayed, until the point moves again. While the raster
-leads, it says when the slit was at the place you clicked, such as "slit here 25.2 s later".
+``17:19:13``, and on a map the wavelength before it; its tooltip gives the whole line, whose end a
+narrow panel cuts, then the date and milliseconds. "no data" there means that exposure or frame
+holds only missing values and draws blank, as the later frames of some AIA cutouts do. The leading
+dataset says "leads time", or gives its step on a scanning raster; the others give their offset Δt
+from its time. A dataset with nothing within half its time step of that time keeps its frame, is
+grayed and says "NO MATCH" with that frame's offset. A slit-jaw image keeps the frame you click, and
+is not grayed, until the point moves again. While the raster leads, it says when the slit was at the
+place you clicked, such as "slit here 25.2 s later".
 
 - **Go to a time.** "Go to UTC…" in the Time menu moves the dataset that leads the time to its
   frame nearest a typed time, such as ``2013-09-02T17:00:00``, or ``17:00:00`` alone.
@@ -147,13 +154,13 @@ scan the region covers, not of the one shown, as the panel says. A region on the
 image also selects that place on the Sun in the other data; one on the spectrogram or the wavelength
 panel selects on that raster only. Each region, also one on another viewer such as the light curves,
 is a new subset, "Region 1", "Region 2" and on, and the next click moves the point again. To change a
-region, such as adding to it, pick it as the toolbar's "Active Subset" before drawing.
+region, such as adding to it, pick it as the "Active Subset" in glue's toolbar before drawing.
 
 Light curves, rows and columns
 ------------------------------
 
-A panel's Analyze menu plots the data through the point, as does the Coordinate menu's "Point"
-submenu of another Image viewer. Each plot follows the point. It opens in the rows below the
+The Analyze menu of an image panel plots the data through the point, as does the Coordinate menu's
+"Point" submenu of another Image viewer. Each plot follows the point. It opens in the rows below the
 quicklook's panels, light curves in a row of their own.
 
 - **"Light curves at the point"**, for IRIS, AIA or SOT data once a raster has a point, as a
@@ -183,8 +190,8 @@ wavelength panel; choose it in the browser's "Main window" or pass ``main="Si IV
 join the Panels list unticked. Tick one to add its spectrum panel in a row below, and on a
 sit-and-stare raster or a stack its wavelength panel too. The point is the same pixel in every window.
 
-"Show this window's panels", the triangle icon in another window's spectrum panel, makes that window
-the main window. The point, the time and each kept panel's settings stay.
+"Show this window's panels", the triangle icon in the toolbar once another window's spectrum panel is
+clicked, makes that window the main window. The point, the time and each kept panel's settings stay.
 
 Untick a panel in the Panels list to hide it, or close it, which unticks it: it does no work until
 ticked again, when it catches up. The entry of a panel not opened yet turns gray once its dataset is
@@ -211,8 +218,8 @@ a slit-jaw image. An SOT cube often has no frame near the time. Its panel is the
 Blinking
 --------
 
-The "Blink" submenu of a panel's Tools, or of another Image viewer's Coordinate menu, alternates the
-viewer between two positions, such as the map at Mg II k and at Si IV 1403, two wavelengths of one
+The "Blink" submenu of an image panel's Tools, or of another Image viewer's Coordinate menu, alternates
+the viewer between two positions, such as the map at Mg II k and at Si IV 1403, two wavelengths of one
 window, or two slit-jaw frames or channels.
 
 1. Show the position to blink against. For another window, drag it onto the viewer, choose it as the
@@ -228,9 +235,10 @@ else moves. Stop a blink before saving a session.
 The spectrum panel
 ------------------
 
-The spectrum panel is glue's 1D Profile viewer, with glue-solar's "Main lines" and "Velocity axis"
-buttons (see :ref:`Viewer tools <glue_solar_users_guide_viewer_tools_and_windows>`). Its "Options"
-open glue's `profile tools <http://docs.glueviz.org/en/stable/gui_guide/spectrum.html>`__:
+The spectrum panel is glue's 1D Profile viewer. Click it for its own tools in the toolbar, with
+glue-solar's "Main lines" and "Velocity axis" buttons (see :ref:`Viewer tools
+<glue_solar_users_guide_viewer_tools_and_windows>`). Its "Options" open glue's `profile tools
+<http://docs.glueviz.org/en/stable/gui_guide/spectrum.html>`__:
 
 - **Navigate.** Drag along the spectrum to move the map through its wavelengths.
 - **Collapse.** Drag a wavelength range of two samples or more, pick a function such as Mean, and
@@ -255,7 +263,7 @@ exposure does not look brighter. Set the "attribute" of "Point" in the spectrum 
 difference to see the point's spectrum less the mean. As a map's attribute, it shows where each
 wavelength is brighter or fainter than the mean.
 
-"Save profiles as ECSV…" in the panel's save menu writes the profiles shown to a table (see
+"Save profiles as ECSV…" in its save menu writes the profiles shown to a table (see
 :ref:`Saving the profiles <glue_solar_users_guide_iris_save_profiles>`).
 
 Sessions
@@ -299,9 +307,9 @@ second map it changes I's only.
 A cube of another instrument, such as a FITS file glue's own reader opens, has a quicklook when it
 has one wavelength axis and two axes of position, besides any time and Stokes axes. Choose
 "Quicklook…" in its right-click menu. Its panels are those of the SST quicklook without the second
-map. A DKIST spectrograph raster's quicklook has no wavelength against time and no light curve, as
-its time runs along its steps. It shows the raster's context imager too, if loaded (see
-:ref:`glue_solar_users_guide_loading_dkist_datasets`).
+map. That of a DKIST spectrograph's or a SPICE raster has no wavelength against time and no light
+curve, as the raster's time runs along its steps. A DKIST raster's shows its context imager too, if
+loaded (see :ref:`glue_solar_users_guide_loading_dkist_datasets`).
 
 For CRISPEX users
 -----------------

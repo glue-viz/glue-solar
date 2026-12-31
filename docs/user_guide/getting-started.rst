@@ -20,7 +20,8 @@ Open an IRIS observation in a quicklook and take a first look at it.
 
 The top row shows the raster: the map, the spectrogram at the point and wavelength against time.
 Below are the slit-jaw image, with the point as a red cross, and the spectrum at the point. The Point
-window and the Panels list sit at the bottom.
+window and the Panels list sit at the bottom. The toolbar above the panels acts on the panel last
+clicked, and shows the value under the mouse.
 
 4. Click the map to move the point. The spectrogram, the wavelength panel, the slit-jaw image and the
    spectrum follow.
@@ -28,8 +29,9 @@ window and the Panels list sit at the bottom.
    wavelength, and :kbd:`Space` to play.
 6. With several raster windows loaded, tick another in the Panels list to compare its spectrum at
    the same point.
-7. To map a line, choose "Line maps…" in the map's Analyze menu.
-8. To save frames or a movie, choose "Save frames or movie…" in a panel's Save menu.
+7. To map a line, click the map and choose "Line maps…" in the Analyze menu.
+8. To save frames or a movie, click a panel with a slider and choose "Save frames or movie…" in the Save
+   menu.
 
 From a terminal, ``glue --startup=iris_quicklook raster.fits sji.fits`` opens the same quicklook.
 
