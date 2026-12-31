@@ -6854,8 +6854,16 @@ def test_a_spectrum_fills_the_tab_while_its_options_need_the_room(bare_app, qtbo
     options()
     assert window.isMaximized()
     window.showNormal()
-    # nor is the next panel once it closes
+    # in a tab scrolled, as to that result, it lies at the top, and both come back where they were
+    scroll = tab.verticalScrollBar()
+    scroll.setValue(60)
+    before = places()
     turn_to(1)
+    options()
+    assert (window.isMaximized(), window.y()) == (True, 0)
+    options()
+    assert (places(), scroll.value()) == (before, 60)
+    # nor is the next panel maximized once it closes
     options()
     assert window.isMaximized()
     spectrum.close(warn=False)

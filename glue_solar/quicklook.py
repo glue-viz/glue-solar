@@ -3676,22 +3676,26 @@ def _give_options_room(viewer, *_):
     """
     Maximize the window of ``viewer``, a Profile, while its 'Options' leave it no room: too narrow, its plot was 10
     pixels wide beside four slit-jaw images; too low, its fit's report showed one line of eleven on a laptop, which
-    'Navigate' and 'Collapse' do not have, whose maps are to be watched. Then give it its place back, unless the user or
-    `_arrange` has.
+    'Navigate' and 'Collapse' do not have, whose maps are to be watched. Then give it its place back, and its tab where
+    it was scrolled to, unless the user or `_arrange` has.
     """
     window, tools = viewer.parent(), viewer.toolbar.tools["profile-analysis"]._profile_tools
+    bars = window.mdiArea().horizontalScrollBar(), window.mdiArea().verticalScrollBar()
     if not window.isMaximized():
         vars(viewer).pop("_solar_place", None)  # put back meanwhile
     enlarged = hasattr(viewer, "_solar_place")  # here, not by the user
-    place = viewer._solar_place if enlarged else window.geometry()
+    place, scrolled = viewer._solar_place if enlarged else (window.geometry(), [bar.value() for bar in bars])
     cramped = tools.isVisible() and (place.width() < 600 or tools.mode == "fit" and place.height() < 450)
     if enlarged and not cramped:
         del viewer._solar_place
         window.showNormal()
+        for bar, at in zip(bars, scrolled):
+            bar.setValue(at)
         window.setGeometry(place)  # Qt's own is as large as the Options needed
     elif cramped and not window.isMaximized():
-        tab = window.mdiArea()  # which Qt then scrolls to its top
-        viewer._solar_place = place.translated(tab.horizontalScrollBar().value(), tab.verticalScrollBar().value())
+        viewer._solar_place = place, scrolled
+        for bar in bars:
+            bar.setValue(0)  # else Qt leaves its title bar above the top of a scrolled tab
         window.showMaximized()
 
 
