@@ -29,6 +29,7 @@ from glue.config import (
 )
 from glue.core import Data
 from glue.core.component import DerivedComponent
+from glue.core.data_derived import IndexedData
 from glue.core.data_factories import load_data
 from glue.core.fitters import PolynomialFitter
 from glue.core.link_helpers import LinkSame
@@ -796,9 +797,11 @@ def test_cursor_readout_shows_position_and_value(app, qtbot, irispy_test_files):
     name = viewer.layers[0].state.attribute
     where = viewer.axes.format_coord(event.xdata, event.ydata)
     # the value first, which a narrow panel's frame time does not cut off, and the attribute last
-    assert message == f"{float(sji[name, (0, 20, 10)]):.6g} | {where} | {name.label}"
+    unit = sji.get_component(name).units
+    assert unit
+    assert message == f"{float(sji[name, (0, 20, 10)]):.6g} {unit} | {where} | {name.label}"
     viewer.state.slices = (5, 0, 0)
-    assert tool.describe(10, 20).startswith(f"{float(sji[name, (5, 20, 10)]):.6g} | ")
+    assert tool.describe(10, 20).startswith(f"{float(sji[name, (5, 20, 10)]):.6g} {unit} | ")
     assert tool.describe(-3, 20) == viewer.axes.format_coord(-3, 20)  # outside the image: position only
     status = viewer.statusBar().currentMessage
     qtbot.waitUntil(lambda: status() == tool.describe(event.xdata, event.ydata) != message)  # under the still mouse
@@ -1192,6 +1195,48 @@ def test_color_bar_draws_glues_colors_and_is_saved(app, monkeypatch, tmp_path):
     button.trigger()
     assert not tool.bar.get_visible()
     assert viewer.axes.get_window_extent().width > beside
+
+
+def test_a_color_bar_gives_the_unit_of_its_limits(app):
+    data = Data(label="map", shift=np.linspace(-1, 1, 12).reshape(3, 4), ratio=np.ones((3, 4)))
+    data.get_component("shift").units = "m"
+    app.data_collection.append(data)
+    viewer = app.new_data_viewer(ImageViewer, data=data)
+    viewer.state.show_axes = False  # as a quicklook's, which leaves the bar its own room alone
+    viewer.toolbar.actions["solar:color_bar"].trigger()
+    canvas, layer = viewer.figure.canvas, viewer.state.layers[0]
+    label = viewer.toolbar.tools["solar:color_bar"].bar.yaxis.label
+    layer.attribute = data.id["shift"]
+    for low, high in ((-47, 47), (0, 125000), (-0.0021, 0.0021)):  # with ticks as long as '−0.0025'
+        layer.v_min, layer.v_max = low, high
+        canvas.draw()
+        assert label.get_text() == "m"
+        assert label.get_window_extent().x1 <= viewer.figure.bbox.x1
+    layer.v_min, layer.v_max = 0, 4e-8
+    canvas.draw()
+    assert label.get_text() == "1e−8 m"  # the ticks' power of ten, which had no room above the bar
+    layer.v_min, layer.v_max = -0.0021, 0.0021
+    layer.attribute_display_unit = "cm"  # to which glue converts the limits
+    canvas.draw()
+    assert (label.get_text(), layer.v_max) == ("cm", pytest.approx(0.21))
+    layer.attribute = data.id["ratio"]
+    canvas.draw()
+    assert label.get_text() == ""
+
+
+def test_a_path_s_diagram_has_the_unit_of_the_data_it_crosses(app):
+    cube = Data(label="cube", flux=np.arange(24.0).reshape(2, 3, 4))
+    cube.get_component("flux").units = "DN"
+    [_, y, x] = cube.pixel_component_ids
+    path = tools.PathData(cube, x, np.array([0.0, 1, 2]), y, np.array([0.0, 1, 2]), label="path")
+    for data, unit in ((path, "DN"), (IndexedData(cube, (1, None, None)), "")):  # for which glue keeps no unit
+        app.data_collection.append(data)
+        viewer = app.new_data_viewer(ImageViewer, data=data)
+        viewer.toolbar.actions["solar:color_bar"].trigger()
+        viewer.figure.canvas.draw()
+        assert viewer.toolbar.tools["solar:color_bar"].bar.get_ylabel() == unit
+        value = viewer.toolbar.tools["solar:cursor_readout"].describe(1, 1).split(" | ")[0]
+        assert value == f"{data[cube.id['flux'], (1, 1)]:.6g} {unit}".rstrip()
 
 
 def generated_map():

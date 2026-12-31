@@ -654,6 +654,15 @@ def _layer_value(layer, x, y):
     return layer.get_sliced_data(bounds=bounds)[tuple(index)]
 
 
+def _unit(data, attribute):
+    """
+    The unit of ``attribute`` of ``data``, or an empty string: glue keeps one for `Data` alone, and a path's diagram has
+    the values of the dataset it crosses.
+    """
+    data = getattr(data, "original_data", data)
+    return data.get_component(attribute).units or "" if isinstance(data, Data) else ""
+
+
 @viewer_tool
 class CursorReadoutTool(Tool):
     """
@@ -733,7 +742,8 @@ class CursorReadoutTool(Tool):
         band = any(getattr(s, "function", None) is _band_mean for s in state.slices)
         # a narrow panel's frame time cuts off the end: the value first, and the attribute, which seldom changes, last
         name = attribute.label if data is state.reference_data else image.label
-        return f"{_value_text(value)}{' (band)' if band else ''} | {text} | {name}"
+        unit = _unit(data, attribute)
+        return f"{_value_text(value)}{f' {unit}' if unit else ''}{' (band)' if band else ''} | {text} | {name}"
 
 
 @viewer_tool
@@ -1033,9 +1043,9 @@ class PhysicalAspectTool(Tool):
 
 # glue's margins of a viewer's axes, in inches: left, right, bottom and top (`glue.viewers.matplotlib.mpl_axes`)
 _ROOM = (1, 0.25, 0.5, 0.25)
-# A color bar's gap from the Image viewer's axes and width, and the room it takes with its ticks, in inches
+# A color bar's gap from the Image viewer's axes and width, and the room it takes with its ticks and unit, in inches
 _BAR = (0.1, 0.15)
-_BAR_ROOM = 0.9
+_BAR_ROOM = 1
 
 
 class _ColorBarAxes(Axes):
@@ -1071,6 +1081,13 @@ class _ColorBarAxes(Axes):
             low, high = self.yaxis.get_major_locator().nonsingular(low, high)
         image.set_extent((0, 1, low, high))
         self.tick_params(labelsize=state.y_ticklabel_size)
+        # the unit of its limits, close by the ticks, after their power of ten, which matplotlib puts above the axes: a
+        # quicklook's panel has no room there
+        unit = artist.state.attribute_display_unit or _unit(artist.layer, artist.state.attribute)
+        formatter = self.yaxis.get_major_formatter()
+        formatter.format_ticks(self.get_yticks())
+        self.yaxis.get_offset_text().set_visible(False)
+        self.set_ylabel(f"{formatter.get_offset()} {unit}".strip(), labelpad=1, fontsize=state.y_ticklabel_size)
         super().draw(renderer)
 
 
@@ -1106,6 +1123,7 @@ class ColorBarTool(Tool):
             self.bar.imshow(np.zeros((1, 1, 4)), origin="lower", aspect="auto", interpolation="nearest")
             self.bar.set_xticks([])
             self.bar.yaxis.tick_right()
+            self.bar.yaxis.set_label_position("right")
             update_appearance_from_settings(self.bar)  # glue's colors for its axes
         shown = not self.bar.get_visible()
         self.bar.set_visible(shown)

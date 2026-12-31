@@ -110,7 +110,7 @@ in "Time", and those at the point in "Analyze".
        wide as its 0.17″ slit pixels. Not offered along time or wavelength.
      -
    * - View → "Color bar"
-     - Show a color bar right of the image.
+     - Show a color bar right of the image, with the unit of its values.
      -
    * - View → "Raster overlays"
      - Draw the raster's slit positions on the slit-jaw images, and the step at the synced time on the
@@ -125,10 +125,11 @@ in "Time", and those at the point in "Analyze".
        image's time, on a helioprojective image (see :ref:`glue_solar_users_guide_loading_dkist_datasets`).
      -
    * - View → "Cursor readout"
-     - Show the value under the mouse in the status bar, then the position, time and exposure time, with
-       the Doppler velocity on a window with a rest wavelength. The frame time covers the end of it in a
-       narrow viewer: widen the viewer, or turn "Frame time" off. The value is as the map shows it: that
-       of the topmost layer with one there, and over a wavelength band the band's, marked "(band)".
+     - Show the value under the mouse and its unit in the status bar, then the position, time and
+       exposure time, with the Doppler velocity on a window with a rest wavelength. The frame time
+       covers the end of it in a narrow viewer: widen the viewer, or turn "Frame time" off. The value is
+       as the map shows it: that of the topmost layer with one there, and over a wavelength band the
+       band's, marked "(band)".
      - W
    * - The spectrum icon
      - Open a Profile viewer of the image's data.
