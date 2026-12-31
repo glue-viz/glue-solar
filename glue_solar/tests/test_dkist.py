@@ -428,7 +428,7 @@ def test_the_point_window_gives_a_dkist_raster_s_time_and_exposure(qtbot, monkey
     # at the point's step, 1, its file's DATE-AVG and XPOSURE (ms), as IRIS data's, where both were blank
     headers = dkist.load_dataset(small_visp()).headers
     when = np.datetime_as_string(np.datetime64(headers["DATE-AVG"][1]), unit="ms")
-    assert rows(window)[0][3:5] == [f"{when} UTC", f"{headers['XPOSURE'][1] / 1000:.4g} s"]
+    assert rows(window)[0][3:5] == [when, f"{headers['XPOSURE'][1] / 1000:.4g} s"]
 
 
 def test_a_dkist_dataset_s_nan_pixels_draw_transparent(app, qtbot, monkeypatch, tmp_path):

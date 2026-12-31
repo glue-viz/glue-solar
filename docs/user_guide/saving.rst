@@ -51,7 +51,7 @@ Frames and movies
 -----------------
 
 1. In an Image viewer with a slider, choose "Save frames or movie…" in the save menu, the disk icon,
-   or a quicklook panel's "Save".
+   or, with a quicklook's panel clicked, "Save".
 2. With several sliders, pick one: the data's first axis, such as a slit-jaw image's frames, comes
    first.
 3. Type the first and last index, such as ``100 120``, or ``±10`` around the current one.

@@ -27,7 +27,7 @@ from astropy.io import fits
 from glue_solar.quicklook import quicklook
 from glue_solar.sources.loaders import iris
 from glue_solar.sources.loaders.iris import QtIRISImporter
-from glue_solar.tests.helpers import select_point
+from glue_solar.tests.helpers import mouse, select_point
 
 OBSID = "3400109360"
 WINDOWS = ("C II 1336", "Mg II k 2796")
@@ -99,7 +99,7 @@ def main(folder):
     shot("choosing-iris-level-2-data-cubes-and-stacking-raster-cubes.png", dialog)
     dialog.close()
 
-    # 3. the default quicklook of OBSID 4000255147 (Mg II k 2796 and SJI 1400), with a point placed
+    # 3. the default quicklook of OBSID 4000255147 (Mg II k 2796 and SJI 1400), with a point placed and read
     raster = next(Path(folder).glob(f"*_{QUICKLOOK}_raster/*_r00000.fits"))
     sji = next(Path(folder).glob(f"*_{QUICKLOOK}_SJI_1400_t000.fits*"))
     header = fits.getheader(raster)  # every window, as ticking the observation in the browser passes them
@@ -108,6 +108,7 @@ def main(folder):
     panels = [viewers["map"], viewers["spectrogram"], viewers["wavelength"], viewers["spectrum"], *viewers["sji"]]
     wait(viewers=panels)
     select_point(viewers["map"], *POINT)
+    mouse(viewers["map"], "motion_notify_event", *POINT)
     shot("quicklook.png", app, panels)
     shot_file = OUT / "quicklook.png"
     Image.open(shot_file).convert("RGB").quantize(256).save(shot_file, optimize=True)  # a palette keeps it < 300 kB

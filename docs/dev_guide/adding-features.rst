@@ -87,10 +87,11 @@ tools under ``tools.ViewTool`` and the mouse modes under ``tools.ModesTool``. An
 ``_CoordinateEntry`` in ``glue_solar/tools.py``, listed in ``CoordinateTool.ENTRIES`` or ``SUBMENUS``,
 with ``run(coordinator)`` in place of ``activate``.
 
-A quicklook's panels have the toolbar of ``QuicklookImageViewer`` in ``glue_solar/quicklook.py``:
-its "Tools" menu takes every tool added to ``ImageViewer`` that has no place of its own, and its
-"Analyze" menu every ``layer_action`` of one dataset that takes the panel's, in the submenu "Correct
-or resample" if ``AnalyzeTool.CORRECTIONS`` lists its label.
+A quicklook shows the ``toolbar`` of its active viewer above its panels (``_Toolbar`` in
+``glue_solar/quicklook.py``). An image panel's is that of ``QuicklookImageViewer``: its "Tools" menu
+takes every tool added to ``ImageViewer`` that has no place of its own, and its "Analyze" menu every
+``layer_action`` from ``glue_solar.glue_patches`` for one dataset that takes the panel's, but
+"Quicklook…", in the submenu "Correct or resample" if ``AnalyzeTool.CORRECTIONS`` lists its label.
 
 An analysis
 -----------
