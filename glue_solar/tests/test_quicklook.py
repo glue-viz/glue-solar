@@ -8121,6 +8121,15 @@ def test_the_toolbar_works_back_in_a_tab_left_with_the_point_window_active(bare_
     assert "border: 2px" in raster_map.styleSheet()
 
 
+def test_the_panels_need_no_sideways_scroll_in_a_window_1280_pixels_wide(bare_app, irispy_test_files):
+    # where glue's side panels leave 930 on macOS; a wider font's leave less
+    bare_app.resize(1280, 748)
+    bare_app.show()
+    quicklook(bare_app, sit_and_stare(irispy_test_files))
+    width = bare_app.tab().viewport().width()
+    assert bare_app.tab().horizontalScrollBar().maximum() == max(900 - width, 0)
+
+
 def test_a_tool_chosen_is_for_the_next_press_on_whichever_panel(bare_app, qtbot, irispy_test_files):
     bare_app.resize(1440, 900)
     bare_app.show()
@@ -8406,7 +8415,11 @@ def test_the_point_window_fits_its_columns(bare_app, qtbot, scans):
     # the readouts whole, and the label in the width they leave, elided in the middle
     assert [column for column in range(1, 7) if window.columnWidth(column) < window.sizeHintForColumn(column)] == []
     assert 0 < window.columnWidth(0) < window.sizeHintForColumn(0)
+    window.refresh()
+    assert window.item(0, 0).toolTip() == scans[0].label  # whole
     assert window.horizontalHeader().length() <= window.viewport().width()  # no scrolling
+    window.parentWidget().resize(500, window.parentWidget().height())  # where the readouts leave it nothing
+    assert window.columnWidth(0) == window.horizontalHeader().sectionSizeHint(0)
 
 
 # Blink: one viewer alternating two positions, each a dataset and its slider position

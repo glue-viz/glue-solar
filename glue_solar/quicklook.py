@@ -3767,10 +3767,10 @@ def _arrange(tab, viewers):
     height, least = size.height() - tall, max(len(rows), 2)
     if height < (250 if _results(tab) else 200) * least:
         height = 250 * least
-    width = max(size.width(), 1050)  # a 1440 pixel wide window leaves 1090 on macOS, less a scroll bar
+    width = max(size.width(), 900)  # a 1280 pixel wide window leaves 930 on macOS, less a scroll bar
     bar = tab.verticalScrollBar()
     if height + tall > size.height() and not tab.style().styleHint(QStyle.SH_ScrollBar_Transient, None, bar):
-        width = max(size.width() - bar.sizeHint().width(), 1050)  # beside its vertical scroll bar
+        width = max(size.width() - bar.sizeHint().width(), 900)  # beside its vertical scroll bar
     at = bar.value()
     bar.setValue(0)  # which scrolls by moving the windows
     wide = strip[_Panels].sizeHint().width() if _Panels in strip else 0
@@ -3898,11 +3898,11 @@ class _PointWindow(QTableWidget):
         self._fit_labels()
 
     def _fit_labels(self):
-        """Make the labels as wide as the widest, or as the readouts after them leave, elided in the middle."""
+        """Make the labels as wide as the widest, or as the readouts leave, elided, but not less than their header."""
         header = self.horizontalHeader()
         widths = [max(self.sizeHintForColumn(i), header.sectionSizeHint(i)) for i in range(self.columnCount())]
         left = self.viewport().width() - sum(widths[1:])
-        self.setColumnWidth(0, max(min(widths[0], left), header.minimumSectionSize()))
+        self.setColumnWidth(0, max(min(widths[0], left), header.sectionSizeHint(0)))
 
     @staticmethod
     def _detach(coordinator, viewers, schedule):
@@ -3928,7 +3928,8 @@ class _PointWindow(QTableWidget):
         self.setRowCount(len(shows))
         for row, (data, viewers) in enumerate(shows.items()):
             for column, text in enumerate([data.label, *self._cells(point, data, viewers)]):
-                self.setItem(row, column, QTableWidgetItem(text))
+                self.setItem(row, column, item := QTableWidgetItem(text))
+                item.setToolTip(text)  # whole, where a narrow window cuts the label
         self._fit_labels()
 
     def _cells(self, point, data, viewers):
