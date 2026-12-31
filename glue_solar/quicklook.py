@@ -3551,6 +3551,7 @@ class _Toolbar(QWidget):
     def end(self):
         """Go, as the quicklook ends, and leave the viewers still in its tab their toolbars."""
         self.tab.subWindowActivated.disconnect(self._turn_to)
+        self.tab.setOption(QMdiArea.DontMaximizeSubWindowOnActivation, False)
         for viewer in [bar.parent() for bar in self.findChildren(BasicToolbar)]:
             self._give_back(viewer)
         self._timer.stop()

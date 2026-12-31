@@ -2548,6 +2548,7 @@ def test_a_quicklook_lets_its_removed_datasets_go(bare_app, qtbot, irispy_test_f
     if left:  # its toolbar back, and the quicklook's gone
         assert (others[0].toolbar.parentWidget(), others[0].toolbar.isEnabled()) == (others[0], True)
         assert (hasattr(tab, "_solar_toolbar"), tab.viewport().y()) == (False, 0)
+        assert not tab.testOption(QtWidgets.QMdiArea.DontMaximizeSubWindowOnActivation)  # as glue's other tabs
     assert set(deleted) <= {"kept"}  # the point's and the row's
     assert not undo.isEnabled()
     assert (list(collection), list(collection.subset_groups)) == ([kept], [])
