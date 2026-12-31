@@ -61,6 +61,7 @@ from glue.viewers.table.state import TableViewerState
 from glue_qt.app import GlueApplication
 from glue_qt.app.application import GlueLogger
 from glue_qt.app.layer_tree_widget import LayerAction, UserAction
+from glue_qt.app.mdi_area import GlueMdiSubWindow
 from glue_qt.config import LayerActionRegistry
 from glue_qt.config import layer_action as glue_layer_action
 from glue_qt.core.data_collection_model import DataCollectionModel
@@ -1464,6 +1465,32 @@ def canvas_init(self, *args, **kwargs):
 
 
 MplCanvas.__init__ = canvas_init
+
+
+_original_canvas_wheel_event = MplCanvas.wheelEvent
+_original_window_wheel_event = GlueMdiSubWindow.wheelEvent
+
+
+def canvas_wheel_event(self, event):
+    """matplotlib's ``FigureCanvasQT.wheelEvent``, the event then left to the window (`window_wheel_event`)."""
+    _original_canvas_wheel_event(self, event)
+    event.ignore()
+
+
+def window_wheel_event(self, event):
+    """
+    glue-qt's ``GlueMdiSubWindow.wheelEvent``, scrolling a quicklook's tab, which its windows cover: glue-qt scrolls no
+    tab from over a window, and macOS shows a scroll bar only as something scrolls, so lower rows were out of reach.
+    """
+    tab = self.mdiArea()
+    if hasattr(tab, "_solar_quicklook"):
+        QtWidgets.QMdiArea.wheelEvent(tab, event)  # Qt's, past glue-qt's
+    else:
+        _original_window_wheel_event(self, event)
+
+
+MplCanvas.wheelEvent = canvas_wheel_event
+GlueMdiSubWindow.wheelEvent = window_wheel_event
 
 
 _original_add_tool = BasicToolbar.add_tool

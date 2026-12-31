@@ -64,6 +64,7 @@ value and time sync in each dataset, and the Panels list turns each panel on and
 
 What you open from the panels, such as a light curve, a line map or a path's diagram, goes in a row
 of its own between the panels and the Point window. The panels take the room back once you close it.
+Where the rows no longer fit the window, scroll over any panel to reach the others.
 
 The map shows the wavelength nearest the window's reference wavelength. The panels use 99.5 % limits
 and a stretch for their band: log in the FUV, square root about Mg II k and h, linear elsewhere in

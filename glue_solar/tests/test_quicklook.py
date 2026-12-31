@@ -38,8 +38,8 @@ from matplotlib.backend_bases import KeyEvent, MouseEvent
 from matplotlib.figure import Figure
 from matplotlib.text import Text
 from qtpy import QtWidgets, sip
-from qtpy.QtCore import QEventLoop, QPoint, Qt, QTimer
-from qtpy.QtGui import QFontInfo
+from qtpy.QtCore import QEventLoop, QPoint, QPointF, Qt, QTimer
+from qtpy.QtGui import QFontInfo, QWheelEvent
 from qtpy.QtTest import QTest
 
 import astropy.units as u
@@ -6495,6 +6495,46 @@ def test_slit_jaw_images_alone_show_the_whole_of_their_frames(bare_app, irispy_t
         state, (rows, columns) = viewer.state, viewer.state.reference_data.shape[1:]
         assert max(state.x_min, state.y_min) <= -0.49
         assert min(state.x_max - columns, state.y_max - rows) >= -0.51
+
+
+def test_the_wheel_over_a_panel_scrolls_a_quicklook_s_tab(bare_app, qtbot, irispy_test_files):
+    # the panels cover the tab, and macOS shows a scroll bar only as something scrolls: the lower rows were out of reach
+    raster, sji = sit_and_stare(irispy_test_files)
+    bare_app.data_collection.extend([raster, sji])
+    bare_app.resize(1440, 900)
+    bare_app.show()
+
+    def wheel(widget, delta, phase=Qt.NoScrollPhase):
+        """A mouse's step over ``widget``, or a trackpad's, up its parents until one takes it, as Qt sends a real one."""
+        pixels = QPoint(0, 0 if phase == Qt.NoScrollPhase else delta)
+        taken = False
+        while widget is not None and not taken:
+            at = QPointF(widget.rect().center())
+            event = QWheelEvent(at, at, pixels, QPoint(0, delta), Qt.NoButton, Qt.NoModifier, phase, False)
+            taken = QtWidgets.QApplication.sendEvent(widget, event) and event.isAccepted()  # by none that is disabled
+            widget = widget.parentWidget()
+
+    plain = bare_app.new_data_viewer(ImageViewer, data=raster)
+    plain.viewer_size = (600, 2000)
+    bar = bare_app.tab().verticalScrollBar()
+    qtbot.waitUntil(lambda: bar.maximum() > 0)
+    bar.setValue(0)
+    wheel(plain.figure.canvas, -120)
+    assert bar.value() == 0  # glue-qt's own choice, in a tab without a quicklook
+    viewers = quicklook(bare_app, [raster, sji])
+    panel = viewers["map"]
+    menu_action(panel, "Light curves at the point").trigger()
+    curves, bar = bare_app.viewers[-1][-1], bare_app.tab().verticalScrollBar()
+    qtbot.waitUntil(lambda: bar.maximum() > 0)
+    canvases = [viewer.figure.canvas for viewer in (panel, viewers["spectrum"], curves)]
+    for widget in (*canvases, panel.toolbar, panel.statusBar(), panel.parent()):
+        bar.setValue(0)
+        wheel(widget, -120)
+        assert bar.value() > 0
+        bar.setValue(0)
+        for phase, delta in ((Qt.ScrollBegin, 0), (Qt.ScrollUpdate, -30), (Qt.ScrollMomentum, -10), (Qt.ScrollEnd, 0)):
+            wheel(widget, delta, phase)
+        assert bar.value() > 0
 
 
 def test_results_open_in_rows_of_their_own_below_the_panels(bare_app, qtbot, irispy_test_files):
