@@ -3283,6 +3283,26 @@ def test_a_line_that_fills_the_range_is_not_fitted_upside_down(function, sign):
     assert (np.sign(height), center) == (sign, pytest.approx(1402.8, abs=0.02))
 
 
+@pytest.mark.parametrize("sign", [1, -1])
+@pytest.mark.parametrize("function", [GaussianConstantFitter, LorentzianConstantFitter])
+def test_a_line_at_an_end_of_the_range_is_not_fitted_upside_down(function, sign):
+    """An IRIS spectrum's Si IV 1402.77, its peak the last but two of the samples."""
+    x = 1402.3706 + 0.02545 * np.arange(20)
+    y = np.array([-15, -3, 6, 16, 10, 1, -3, 3, 6, 15, 16, 27, 35, 77, 134, 179, 221, 224, 211, 206]) / 4
+    model, _ = function().build_and_fit(x, 10 + sign * y)
+    _, height, center, _ = model.parameters
+    assert (np.sign(height), center) == (sign, pytest.approx(1402.81, abs=0.02))
+
+
+def test_two_lines_at_the_ends_of_the_range_are_not_fitted_upside_down():
+    x = np.linspace(1334.3, 1335.95, 64)
+    fitter = GaussianConstantFitter()
+    fitter.components.append(_component(models.Gaussian1D()))
+    y = 10 + models.Gaussian1D(60, 1334.53, 0.1)(x) + models.Gaussian1D(80, 1335.71, 0.1)(x)
+    model, _ = fitter.build_and_fit(x, y)
+    assert model.parameters == pytest.approx([10, 60, 1334.53, 0.1, 80, 1335.71, 0.1], rel=1e-3)
+
+
 def test_a_voigt_converges_on_a_gaussian_in_noise():
     """Its Lorentzian width then goes as low as it may, in more iterations than astropy's 100."""
     x = 1401.5 + 0.025 * np.arange(105)

@@ -397,6 +397,20 @@ class GaussianConstantFitter(AstropyFitter1D):
         return model
 
     def fit(self, x, y, dy, constraints, saturated=False, **options):  # the options are read from the fitter
+        lines = [(index, _of_role(leaf, "height")) for index, (leaf, _) in enumerate(self.components) if roles(leaf)]
+        heights = [self.components[index][1][name] for index, name in lines]
+        # a line alone that may be up or down: each way, and the closer, as no level of its samples tells which where it
+        # fills the range or lies at an end of it
+        if len(lines) == 1 and heights[0]["value"] is heights[0]["limits"] is None:
+            [(index, name)], fits = lines, []
+            for limits in ((0, None), (None, 0)):
+                signed = GaussianConstantFitter(components=copy.deepcopy(self.components))
+                signed.components[index][1][name]["limits"] = limits
+                with contextlib.suppress(ValueError), warnings.catch_warnings():  # said below, or by the report
+                    warnings.simplefilter("ignore")
+                    fits.append(signed.fit(x, y, dy, signed.constraints, saturated))
+            if fits:
+                return min(fits, key=lambda fit: fit[1].fit_info["cost"])
         keep = np.isfinite(y)
         fitted = (keep & np.logical_not(saturated))[keep]
         free, finite = sum(not constraint["fixed"] for constraint in constraints.values()), np.count_nonzero(fitted)
@@ -460,18 +474,12 @@ class GaussianConstantFitter(AstropyFitter1D):
         return model, fitter
 
     def parameter_guesses(self, x, y, dy):
-        spacing = np.ptp(x) / (len(x) - 1)
+        level, spacing = np.median(y), np.ptp(x) / (len(x) - 1)
         lines = [
             (index, leaf, settings)
             for index, (leaf, settings) in enumerate(self.components)
             if roles(leaf)
         ]
-        # of a line that may be up or down, the median of the range's ends: its samples' lies within a line that fills
-        # over half of them, whose wings are then the line, upside down
-        heights = [settings[_of_role(leaf, "height")] for _, leaf, settings in lines]
-        ends = max(len(y) // 5, 1)
-        either = any(height["value"] is None and _sign(height) is None for height in heights)
-        level = np.median(np.r_[y[:ends], y[-ends:]] if either else y)
         centered = [settings[_of_role(leaf, "center")] for _, leaf, settings in lines]  # each center's settings
         unset = [setting for setting in centered if setting["tie"] is None and setting["value"] is None]
         # above the level, or below it, where those lines' amplitude bounds agree, so that a range edge or a central

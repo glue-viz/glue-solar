@@ -387,7 +387,7 @@ def test_the_maps_fit_stays_with_a_spectrum_drawn_and_goes_with_its_layer(app, q
     tools = profile(app, raster)
     log = tools.ui.text_log
     tools.viewer.state.layers[0].visible = False
-    first, second = (collection.new_subset_group(name, at(raster, 2, slit)) for name, slit in (("A", 60), ("B", 40)))
+    first, second = (collection.new_subset_group(name, at(raster, 2, slit)) for name, slit in (("A", 60), ("B", 45)))
     fit(qtbot, tools)
     run(app, qtbot, tools)
 
