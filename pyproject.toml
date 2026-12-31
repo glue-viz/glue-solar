@@ -1,6 +1,6 @@
 [build-system]
 requires = [
-  "setuptools>=62.1",
+  "setuptools>=77.0.1",  # the first to take a license expression
   "setuptools_scm[toml]>=8.0.0",
   "wheel",
 ]
@@ -11,6 +11,7 @@ name = "glue-solar"
 description = "Solar Physics plugin for GlueViz"
 requires-python = ">=3.13"
 readme = { file = "README.rst", content-type = "text/x-rst" }
+license = "BSD-3-Clause"
 license-files = ["licenses/LICENSE.rst"]
 authors = [
   { name = "The SunPy Community", email = "sunpy@googlegroups.com" },
@@ -43,7 +44,6 @@ keywords = ["solar physics", "solar", "science", "sun", "visualization", "coordi
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Science/Research",
-  "License :: OSI Approved :: BSD License",
   "Natural Language :: English",
   "Operating System :: OS Independent",
   "Programming Language :: Python",
