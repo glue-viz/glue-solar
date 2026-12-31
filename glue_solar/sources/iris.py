@@ -321,7 +321,7 @@ def shift_pointing_iris(data, data_collection):
 @messagebox_on_error("Could not export the data")
 def export_iris_fits(filename, data, components=None):
     """
-    Write ``data``, a 2-D map on helioprojective coordinates, such as line moments, or a subset of one, as glue's
+    Write ``data``, a 2-D map on helioprojective coordinates alone, such as line moments, or a subset of one, as glue's
     "FITS (1 component/HDU)" does, only ``components`` if given, each image with the map's coordinates as a FITS-TAB
     WCS: every pixel's longitude and latitude as glue gives them, in degrees, in a ``WCS-TABLE`` extension, and the
     frame's observer and time. A ``Time`` component is a ``TIME`` image of the same pixels, every pixel of a subset
@@ -333,8 +333,8 @@ def export_iris_fits(filename, data, components=None):
     types = list(getattr(coords, "world_axis_physical_types", ()))
     if maps.ndim != 2 or set(types) != set(_HPC):
         raise ValueError(
-            f"{maps.label} is not a 2-D map on helioprojective coordinates: glue's 'FITS (1 component/HDU)' "
-            "exports it without them."
+            f"{maps.label} is not a 2-D map on helioprojective coordinates alone; an image cut from a cube can have a "
+            "time or wavelength too. glue's 'FITS (1 component/HDU)' exports it without them."
         )
     y, x = np.indices(maps.shape)
     world, axes = coords.pixel_to_world_values(x, y), [types.index(kind) for kind in _HPC]  # longitude, latitude
