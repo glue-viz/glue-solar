@@ -1291,11 +1291,19 @@ COLLECT.timeout.connect(_collect)
 
 
 def _disconnect(layer):
-    """Stop the data of a ``layer`` taken from its viewer from updating its options, which Qt deletes with the viewer."""
+    """
+    Stop the data of a ``layer`` taken from its viewer from updating its options, which Qt deletes with the viewer, and
+    the viewer from updating the layer, which glue leaves without its worker or its region: until Python freed it, 'Row
+    at the point' answered "'NoneType' object has no attribute 'work_queue'".
+    """
     for value in (*vars(layer).values(), *vars(layer.state).values()):
         if isinstance(value, keep_in_sync):
             value.disable_syncing()
     layer.state.clear_callbacks()
+    # the method by which each kind of layer follows its viewer
+    for name in ("_update_histogram", "_update_image", "_update_profile", "_update_scatter"):
+        if hasattr(layer, name):
+            layer._viewer_state.remove_global_callback(getattr(layer, name))
 
 
 _original_remove_row = LayerArtistModel.removeRow
