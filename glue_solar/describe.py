@@ -1,8 +1,9 @@
 """
 What a dataset is, as the quicklook, the viewer tools, the readers and the analyses ask it: its role and observation
 (`role`, `observation_key`), its times and the axis they run along (`times`, `time_axis`, `nearest`), its wavelengths
-and window (`wavelengths`, `window`), its axes (`cube_axes`, `hpc`) and where its pixels are on the Sun (`lon_lat`,
-`frame_pixels`, `sji_to_raster`). It must not import Qt, glue-qt or matplotlib: it is for every module, GUI or not.
+and window (`wavelengths`, `window`), its axes (`cube_axes`, `hpc`), where its pixels are on the Sun (`lon_lat`,
+`frame_pixels`, `sji_to_raster`) and how far that is (`observer_distance`), and its pixel under the mouse (`hovered`).
+It must not import Qt, glue-qt or matplotlib: it is for every module, GUI or not.
 """
 
 import warnings
@@ -11,7 +12,10 @@ import numpy as np
 from glue.utils import unbroadcast
 
 import astropy.units as u
+from astropy.constants import R_sun
 from astropy.utils.exceptions import AstropyUserWarning
+
+from sunpy.coordinates import get_earth
 
 from glue_solar.sources.dkist import DKISTData, _frame_axis, _slit, _SlitAt
 from glue_solar.sources.loaders.iris import _HPC, _axes_of
@@ -388,3 +392,50 @@ def cube_axes(data):
         return None  # one wavelength has no spectrum
     y, x = sorted(place, key=lambda axis: (axis in steps, axis))
     return (next(iter(time), None), next(iter(stokes), None), *wave, y, x)
+
+
+def time_component(data):
+    """The first datetime component of ``data``, or None."""
+    return next((cid for cid in data.main_components if data.get_kind(cid) == "datetime"), None)
+
+
+def hovered(state, x, y):
+    """
+    The index of the reference data's pixel at ``x, y`` of the Image viewer's displayed axes, in the displayed slice, or
+    None off the image.
+    """
+    data = state.reference_data
+    if data is None or state.x_att is None or state.y_att is None or len(state.slices) != data.ndim:
+        return None
+    ix, iy = int(round(x)), int(round(y))
+    if not (0 <= ix < data.shape[state.x_att.axis] and 0 <= iy < data.shape[state.y_att.axis]):
+        return None
+    # an aggregated slider range carries its middle slice on the AggregateSlice object
+    return tuple(
+        ix if i == state.x_att.axis else iy if i == state.y_att.axis else getattr(s, "center", s)
+        for i, s in enumerate(state.slices)
+    )
+
+
+def heliographic(data):
+    """Whether the longitude and latitude of ``data`` are angles at the Sun's center, as a synoptic map's."""
+    return any("heliographic" in str(kind) for kind in getattr(data.coords, "world_axis_physical_types", None) or ())
+
+
+def observer_distance(data):
+    """
+    The observer's distance from the Sun of ``data``, in m: its ``DSUN_OBS``, else Earth's at its ``DATE-OBS``, as
+    SSTRED files have no ``DSUN_OBS``, or ``STARTOBS``, the only time IRIS analyses' maps keep, or ``DATE-AVG``, as a
+    stitched DKIST mosaic's, or its first ``Time``, as DKIST datasets have it alone; None without any. That of heliographic
+    angles, seen from the Sun's center, is its radius.
+    """
+    if heliographic(data):
+        return R_sun.to_value(u.m)
+    meta = data.meta
+    if distance := meta.get("DSUN_OBS"):
+        return distance
+    date = meta.get("DATE-OBS") or meta.get("STARTOBS") or meta.get("DATE-AVG")
+    if not date and (time := time_component(data)) is not None:
+        first = data[time, (0,) * data.ndim]
+        date = None if np.isnat(first) else first
+    return get_earth(date).radius.to_value(u.m) if date else None

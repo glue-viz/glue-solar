@@ -40,7 +40,7 @@ if not qtpy.QT6:
     raise RuntimeError(message)
 
 try:
-    from glue_solar import glue_patches, lines, regrid, tools
+    from glue_solar import glue_patches, lines, paths, regrid, tools
     from glue_solar.quicklook import QuicklookImageViewer
     from glue_solar.sources import (
         bursts,
@@ -130,7 +130,7 @@ def _save_last_session(app):
     held = sum(  # the values glue would save, not their files: less than the session, measured before encoding
         unbroadcast(component.data).nbytes  # a broadcast component saves its values before the broadcast
         for data in app.data_collection
-        if isinstance(data, Data)  # a path diagram (`tools.PathData`) saves its path, and has no components
+        if isinstance(data, Data)  # a path diagram (`paths.PathData`) saves its path, and has no components
         for component in map(data.get_component, data.main_components)
         if not hasattr(component, "_load_log")
     )
@@ -265,7 +265,7 @@ def _setup():
             stretches.add(f"gamma_{gamma}", stretch, display=f"Gamma {gamma}")
     # The mouse modes and the display tools in menus of their own, to keep the toolbar short
     menus = {
-        tools.ModesTool: [tools.MeasureTool, tools.PathTool, tools.PathCrosshairTool, tools.SlopeTool],
+        tools.ModesTool: [tools.MeasureTool, paths.PathTool, paths.PathCrosshairTool, paths.SlopeTool],
         tools.ViewTool: [
             tools.FrameTimeTool,
             tools.HideAxesTool,

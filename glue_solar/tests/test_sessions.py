@@ -48,6 +48,7 @@ from sunpy.visualization.colormaps import cmlist
 import glue_solar
 from glue_solar import describe, glue_patches
 from glue_solar.conftest import MD5, OBS_A, SCAN, find_irispy_test_file
+from glue_solar.paths import PathData
 from glue_solar.quicklook import MARK, _off, _PointWindow, _viewers, coordinator, quicklook
 from glue_solar.regrid import north_up, rebin, regrid_on_time
 from glue_solar.sources import analysis
@@ -107,7 +108,7 @@ from glue_solar.tests.test_quicklook import (
     whole_profiles,
     with_windows,
 )
-from glue_solar.tools import PathData, _pointing
+from glue_solar.tools import _pointing
 
 SJI = "iris_l2_20210905_001833_3620258102_SJI_1330_t000.fits"
 
@@ -1277,6 +1278,10 @@ def test_a_quicklook_kept_as_glue_quits_restores_from_the_menu(qtbot, monkeypatc
     assert [data.label for data in restored.data_collection] == labels
     assert entries(panels_list(restored)) == shown  # its Panels list, beside its Point window
     assert restored.viewers[-1][0].toolbar.tools["solar:per_frame_limits"].checked
+
+
+def test_a_path_saved_before_paths_py_opens():
+    assert glue_solar.tools.PathData is PathData  # as those sessions name it
 
 
 def test_the_last_session_with_a_path_diagram_restores_twice_alike(qtbot, monkeypatch, tmp_path):

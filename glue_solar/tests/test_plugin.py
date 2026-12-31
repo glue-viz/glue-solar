@@ -107,6 +107,7 @@ from glue_solar.fitters import (
     _Settings,
 )
 from glue_solar.lines import rest_wavelength_iris
+from glue_solar.paths import PathData, _open_diagram, reuse_path
 from glue_solar.quicklook import QuicklookImageViewer
 from glue_solar.regrid import north_up_iris, rebin, rebin_iris, regrid_iris, regrid_on_time
 from glue_solar.sources.bursts import bursts_iris
@@ -141,7 +142,7 @@ from glue_solar.tests.test_cube_quicklook import spectral_cube
 from glue_solar.tests.test_lazy import RASTER, SJI
 from glue_solar.tests.test_quicklook import drifting_stack
 from glue_solar.tests.test_sst import write_sst_cube
-from glue_solar.tools import PathData, SaveProfileTool, SaveSequenceTool, sky_length
+from glue_solar.tools import SaveProfileTool, SaveSequenceTool, sky_length
 
 
 def test_setup_registers_hooks():
@@ -1228,7 +1229,7 @@ def test_a_path_s_diagram_has_the_unit_of_the_data_it_crosses(app):
     cube = Data(label="cube", flux=np.arange(24.0).reshape(2, 3, 4))
     cube.get_component("flux").units = "DN"
     [_, y, x] = cube.pixel_component_ids
-    path = tools.PathData(cube, x, np.array([0.0, 1, 2]), y, np.array([0.0, 1, 2]), label="path")
+    path = PathData(cube, x, np.array([0.0, 1, 2]), y, np.array([0.0, 1, 2]), label="path")
     for data, unit in ((path, "DN"), (IndexedData(cube, (1, None, None)), "")):  # for which glue keeps no unit
         app.data_collection.append(data)
         viewer = app.new_data_viewer(ImageViewer, data=data)
@@ -1651,7 +1652,7 @@ def test_a_path_s_diagram_on_data_its_viewer_does_not_show_has_their_band_s_stre
     [raster] = raster_data([raster_file], ["Mg II k 2796"])
     app.data_collection.extend([sji, raster])
     [path] = _draw_path(app.new_data_viewer(ImageViewer, data=sji), [5, 30], [3, 35])
-    diagram = tools._open_diagram(app.new_data_viewer(ImageViewer, data=raster), path)
+    diagram = _open_diagram(app.new_data_viewer(ImageViewer, data=raster), path)
     assert diagram.state.layers[0].stretch == "log"
 
 
@@ -2082,15 +2083,15 @@ def test_a_path_goes_on_other_data_of_its_own_frame_alone(app, monkeypatch):
         viewer = app.new_data_viewer(ImageViewer, data=cubes[label])
         _draw_path(viewer, [3, 30], [5, 25])
         with pytest.raises(ValueError, match=f"{label} .* has no helioprojective longitude and latitude to place"):
-            tools._reuse_path(viewer)
+            reuse_path(viewer)
         assert offered == []
     viewer = app.new_data_viewer(ImageViewer, data=cubes["earth"])
     _draw_path(viewer, [3, 30], [5, 25])
-    tools._reuse_path(viewer)
+    reuse_path(viewer)
     assert offered == ["beside"]
     app.data_collection.remove(cubes["beside"])
     with pytest.raises(ValueError, match="No other 3D or 4D dataset has helioprojective coordinates, seen from the same"):
-        tools._reuse_path(viewer)
+        reuse_path(viewer)
 
 
 def test_a_path_on_an_sst_cube_has_its_sky_coordinates(app, monkeypatch, tmp_path):

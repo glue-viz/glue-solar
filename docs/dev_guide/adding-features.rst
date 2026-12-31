@@ -150,8 +150,8 @@ Where the code goes
 -------------------
 
 Put a new data action or analysis in a module of ``glue_solar/sources``, as ``calibration.py`` is,
-and a viewer tool in ``glue_solar/tools.py``. A module imports no name of another that starts with an
-underscore.
+and a viewer tool in ``glue_solar/tools.py``, or ``glue_solar/paths.py`` if it is for paths. A module
+imports no name of another that starts with an underscore.
 
 glue loads glue-solar by calling ``setup`` in ``glue_solar/__init__.py``, the ``glue.plugins`` entry
 point in ``pyproject.toml``. Import a new module at the top of that file, which registers its actions
