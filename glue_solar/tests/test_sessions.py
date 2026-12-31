@@ -736,6 +736,34 @@ def test_a_restored_quicklook_keeps_its_switched_main_window(app, qtbot, monkeyp
         np.testing.assert_allclose(got, expected, rtol=1e-12)
 
 
+@pytest.mark.parametrize("switched", [False, True])
+def test_a_quicklook_opens_again_with_the_attributes_and_units_of_its_panels(
+    app, qtbot, monkeypatch, tmp_path, irispy_test_files, switched
+):
+    files = [find_irispy_test_file(irispy_test_files, SNS.format(name)) for name in SNS_FILES[:2]]
+    viewers = quicklook(app, [*raster_data(files[:1], THREE), image_data(files[1])], window=THREE)
+    second = with_windows(qtbot, viewers)["windows"][0]["spectrum"]
+    # attributes of another unit than those the panels open with: glue refused their unit and limits before them
+    image, spectrum = viewers["sji"][0].layers[0].state, viewers["spectrum"].state
+    image.attribute = image.layer.id["Exposure time"]
+    image.attribute_display_unit, image.v_min, image.v_max = "ms", 1.0, 9000.0
+    for layer in spectrum.layers:
+        layer.attribute = spectrum.reference_data.id["Exposure time"]
+    spectrum.y_display_unit = "ms"
+    if switched:  # to another main window
+        viewers = switch(qtbot, second)
+    else:
+        app.save_session(str(tmp_path / "units.glu"), absolute_paths=False)
+        restored = restore(qtbot, monkeypatch, tmp_path / "units.glu")
+        viewers = restored.tab(len(restored.viewers) - 1)._solar_quicklook.viewers
+        spectrum = viewers["spectrum"].state
+        assert {layer.attribute.label for layer in spectrum.layers} == {"Exposure time"}
+        assert spectrum.y_axislabel == "Data values [ms]"
+    image = viewers["sji"][0].layers[0].state
+    assert (image.attribute.label, image.attribute_display_unit) == ("Exposure time", "ms")
+    assert (image.v_min, image.v_max) == (1.0, 9000.0)
+
+
 def test_a_restored_quicklook_has_its_panels_off_and_their_axes(app, qtbot, monkeypatch, tmp_path, irispy_test_files):
     files = [find_irispy_test_file(irispy_test_files, SNS.format(name)) for name in SNS_FILES[:2]]
     viewers = with_windows(qtbot, quicklook(app, [*raster_data(files[:1], THREE), image_data(files[1])], window=THREE))
