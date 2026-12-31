@@ -28,7 +28,7 @@ from astropy.modeling import fitting, models
 
 from glue_solar import describe
 from glue_solar.glue_patches import _get_fitter
-from glue_solar.lines import KM_S, _doppler_rest
+from glue_solar.lines import KM_S, _doppler_rest, lines_of
 from glue_solar.sources.loaders.lazy import at_ceiling
 
 _KINDS = {
@@ -95,6 +95,76 @@ def _measures(leaf):
         fwhm[1]["alpha"] = -2 * np.log(2) * 2 ** (1 / alpha) / (alpha**2 * to_fwhm) * spread
         area[1]["alpha"] = area[0] * (special.digamma(alpha - 0.5) - special.digamma(alpha))
     return fwhm, area
+
+
+def _nearest(wave, lines):
+    """
+    The line of ``lines``, (name, wavelength), at ``wave``, else the nearest, of a blend, whose lines are within 0.1 Å as
+    irispy has it, the reddest: the stronger of C II 1335.66 and 1335.71 Å and of Mg II 2798.75 and 2798.82 Å.
+    """
+    line = min(lines, key=lambda line: abs(line[1] - wave))
+    if abs(line[1] - wave) < 1e-4:  # one typed or fixed, which km / s and back rounds
+        return line
+    return max((other for other in lines if abs(other[1] - line[1]) < 0.1), key=lambda other: other[1])
+
+
+def line_rests(model, rest, lines, scale=1, shift=0):
+    """
+    The rest wavelength, in Angstrom, that the velocity of each component of ``model`` is from, None for a background,
+    for centers at λ = scale x + shift. It is that of the nearest of ``lines``, the main lines
+    (`~glue_solar.lines.lines_of`): one of the ion of ``rest``, the window's, within 200 km / s, such as Mg II h beside
+    k, or another's within 50, where the center is farther from ``rest`` than a second component of its line may be
+    shifted, 200 km / s, or 40 for a neutral atom's, of the low atmosphere, such as O I beside C I. Else it is ``rest``.
+    Another ion's main line about as near ``rest`` as that, such as Ni II 1393.33 Å beside Si IV, cannot be told from
+    such a component: a center is of one, as of any main line, where it is tied to another line's by their separation. A
+    ``rest`` set within 50 km / s of a main line is that line's on the file's wavelengths, and moves the others by as
+    many Angstrom, as 'IRIS: Mg II features…' does h.
+    """
+
+    def speed(wave, other):
+        return abs(wave / other - 1) * constants.c.to_value(KM_S)
+
+    def may_be(center, line):
+        name, wave = line
+        if name.split()[:2] == ion:
+            if center == first and max(speed(wave, rest), speed(center, rest)) <= reach:
+                # He I 10830.25 Å 20 km / s to the blue, not 10829.09 Å 12 to the red, which has a line of its own beside
+                return False
+            # the nearer of the ion's lines, but in a blend: else C II 1334.53 Å shifted 64 km / s to the red, as in a
+            # flare, is 1335.71 Å's, and Fe I 6302.49 Å 7 km / s to the blue is 6301.50 Å's
+            return abs(center - wave) < abs(center - rest) and abs(wave - rest) > 0.1 and speed(center, wave) <= 200
+        return speed(center, rest) > reach and speed(center, wave) <= 50
+
+    (name, own), ion, reach = _nearest(rest, lines), None, 200
+    if speed(rest, own) <= 50:
+        ion = name.split()[:2]  # 'Mg II' of 'Mg II k'
+        reach = 40 if ion[-1] == "I" else 200
+        lines = [(name, rest if wave == own else round(wave + rest - own, 6)) for name, wave in lines]
+
+    def at(wave):
+        """The main line at ``wave``, to half a blend's width, else None."""
+        line = min((wave for _, wave in lines), key=lambda line: abs(line - wave))
+        return line if abs(line - wave) < 0.02 else None
+
+    apart = [line for line in lines if line[0].split()[:2] == ion or speed(line[1], rest) > 1.25 * reach]
+    leaves, rests = _leaves(model), []
+    names = [_name(_of_role(leaf, "center"), index, leaves) if roles(leaf) else None for index, leaf in enumerate(leaves)]
+    centers = [name and scale * getattr(model, name).value + shift for name in names]
+    first = min(filter(None, centers), key=lambda center: abs(center - rest), default=None)
+    for name, center in zip(names, centers, strict=True):
+        line = None
+        if name:
+            near = [line for line in apart if may_be(center, line)]
+            line = _nearest(center, near)[1] if near else rest
+            if args := getattr(model.tied[name], "args", None):  # `_tie`'s, to a line above
+                other = int(args[0].rpartition("_")[2])
+                apart_by = center - centers[other]
+                if tied := at(rests[other] + apart_by):
+                    line = tied
+                elif target := at(line - apart_by):  # tied the other way round, as Si IV to Ni II 1393.33 Å
+                    rests[other] = target
+        rests.append(line)
+    return rests
 
 
 def _component(leaf):
@@ -352,9 +422,9 @@ class GaussianConstantFitter(AstropyFitter1D):
     width at half maximum that of its samples above half the peak (`_measures`). An amplitude with no bounds keeps its
     start's sign, as a blend otherwise fits as one line up and one down, but a line alone is fitted each way. The
     summary says why a fit did not converge and adds each line's center, its Doppler velocity and full width at half
-    maximum from the layer's rest wavelength and its integrated intensity, as irispy's ``maps_from_fit`` gives them,
-    each value's standard deviation, from the fit's covariance to first order, but for those a fixed or tied parameter
-    enters, how many saturated samples were left out and how many kept include saturated pixels.
+    maximum from its rest wavelength (`line_rests`) and its integrated intensity, as irispy's ``maps_from_fit`` gives
+    them, each value's standard deviation, from the fit's covariance to first order, but for those a fixed or tied
+    parameter enters, how many saturated samples were left out and how many kept include saturated pixels.
     """
 
     label = "Gaussian + constant"
@@ -610,7 +680,7 @@ class GaussianConstantFitter(AstropyFitter1D):
             doppler, units[0] = u.doppler_optical(rest * u.AA), "Å"
             zero, one = ([0, 1] * u.Unit(unit)).to_value(u.AA, doppler)
             angstrom = one - zero
-            speed = constants.c.to_value(KM_S) / rest * angstrom
+            rests = line_rests(model, rest, model.meta["lines"], angstrom, zero)
         for index, leaf in enumerate(leaves):
             if not roles(leaf):
                 continue
@@ -622,8 +692,9 @@ class GaussianConstantFitter(AstropyFitter1D):
             middle, moved = getattr(leaf, center).value, {_name(center, index, leaves): 1}
             text += f"\ncenter_{index} = {middle:.6f}{error(moved)}"
             if rest is not None:
-                velocity = (middle * u.Unit(unit)).to_value(KM_S, doppler)
-                text += f", {velocity:+.2f}{error(moved, speed)} {KM_S} from {rest} Å"
+                speed = constants.c.to_value(KM_S) / rests[index] * angstrom
+                velocity = speed / angstrom * (zero + angstrom * middle - rests[index])
+                text += f", {velocity:+.2f}{error(moved, speed)} {KM_S} from {rests[index]} Å"
                 text += f"\nfwhm_velocity_{index} = {speed * fwhm:.2f}{error(by_fwhm, speed)} {KM_S}"
             if not np.isfinite(area):  # a Moffat's, once Settings lets its wings fall so slowly
                 text += f"\nintegrated_intensity_{index} infinite, as alpha is not above 0.5"
@@ -757,10 +828,10 @@ def _fit(self, fitter, xlim=None):
     """
     glue-qt's fit of each layer, an IRIS fit with the layer's saturated samples left out (`_saturated`) and its model
     given what `GaussianConstantFitter.summarize`, which glue-qt passes neither layer nor viewer, and 'Fit every
-    spectrum' take: the layer's rest wavelength and attribute, the viewer's x unit and function, the range, how many
-    saturated samples it left out and how many it kept that include saturated DN; the viewer keeps its last IRIS fit of
-    each dataset while the dataset lives, of the layer listed last where a dataset and a subset of it are both
-    fitted; and the spectra any fit takes (`glue_solar.sources.fit_maps._PointFit`).
+    spectrum' take: the layer's rest wavelength, main lines and attribute, the viewer's x unit and function, the range,
+    how many saturated samples it left out and how many it kept that include saturated DN; the viewer keeps its last
+    IRIS fit of each dataset while the dataset lives, of the layer listed last where a dataset and a subset of it are
+    both fitted; and the spectra any fit takes (`glue_solar.sources.fit_maps._PointFit`).
     """
     layers = [layer for layer in self.viewer.layers if layer.enabled and layer.visible]
     self._fitted = weakref.WeakKeyDictionary({layer: layer.state.profile for layer in layers})
@@ -783,6 +854,7 @@ def _fit(self, fitter, xlim=None):
                 )
                 model.meta.update(
                     rest_wavelength=_doppler_rest(layer.layer, state.x_att),
+                    lines=lines_of(layer.layer.data),
                     x_unit=state.x_display_unit,
                     y_unit=state.y_display_unit or layer.layer.data.get_component(layer.state.attribute).units,
                     function=state.function,

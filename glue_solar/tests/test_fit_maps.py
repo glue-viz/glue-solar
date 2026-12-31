@@ -5,7 +5,9 @@ stack's scans together, Cancel and the refusals. dask's synchronous scheduler st
 seconds to start.
 """
 
+import functools
 import gc
+import operator
 import re
 import sys
 import threading
@@ -33,8 +35,9 @@ from astropy.modeling.fitting import TRFLSQFitter
 
 import glue_solar
 from glue_solar import describe
-from glue_solar.fitters import GaussianConstantFitter, VoigtConstantFitter, _component
+from glue_solar.fitters import GaussianConstantFitter, VoigtConstantFitter, _component, line_rests
 from glue_solar.glue_patches import _get_fitter
+from glue_solar.lines import GROUND_LINES, main_lines
 from glue_solar.sources import analysis, fit_maps
 from glue_solar.sources.loaders import iris
 from glue_solar.sources.loaders.iris import WCS_LOCK, keep_hpc_linked, link_hpc, raster_data
@@ -521,6 +524,70 @@ def test_a_tied_separation_reaches_the_window_in_angstrom():
             fit_maps._in_angstrom(background + models.Gaussian1D(), *fit_maps._to_angstrom("km / s", REST))
 
 
+@pytest.mark.parametrize(
+    ("rest", "centers", "rests"),
+    [
+        # C II's two, 18 km / s blue as on 3630104144, the second then nearer 1335.66 Å, its blend's weaker line
+        (1335.7079, [1334.453, 1335.622], [1334.5326, 1335.7079]),
+        (1334.5326, [1334.54, 1335.68], [1334.5326, 1335.7079]),
+        (1335.7079, [1334.54], [1334.5326]),  # alone too
+        (1335.7079, [1335.022, 1336.198], [1334.5326, 1335.7079]),  # both 110 km / s to the red, as in a flare
+        # Mg II k's two peaks, its triplet's blend and h with a component 75 km / s red
+        (2796.352, [2796.2, 2796.5, 2798.79, 2803.5, 2804.23], [2796.352, 2796.352, 2798.823, 2803.53, 2803.53]),
+        (2796.352, [2796.3, 2800.0], [2796.352, 2798.823]),  # the triplet's, though Ni I 2799.47 Å is nearer
+        # Si IV and components of it up to 235 km / s off, on Ni II 1393.33 and Fe II 1392.82 Å, and 145 from O IV 1401.16
+        (1393.76, [1393.76, 1393.33, 1392.82, 1392.67], [1393.76] * 4),
+        (1402.77, [1402.77, 1401.84, 1403.7], [1402.77] * 3),
+        (1402.77, [1401.18, 1400.95, 1402.8], [1401.157, 1401.157, 1402.77]),
+        (1402.77, [1401.515, 1402.8], [1402.77] * 2),  # S I 1401.51 Å, no main line
+        # O I, which has no component on C I 1355.85 Å, 55 km / s off, and Mn XVIII 1355.01 Å
+        (1355.59767, [1355.6, 1355.76, 1355.853, 1355.03], [1355.59767, 1355.59767, 1355.84826, 1355.014]),
+        # a rest wavelength set: its line's on the file's wavelengths, the others as far off, or of no main line
+        (1335.7279, [1334.545, 1335.708], [1334.5526, 1335.7279]),
+        (1335.842, [1334.66, 1335.85], [1334.6667, 1335.842]),  # 30 km / s off
+        (1401.515, [1401.5, 1402.8], [1401.515, 1402.77]),
+    ],
+)
+def test_each_line_s_velocity_is_from_its_own_rest_wavelength(rest, centers, rests):
+    speeds = [(center / rest - 1) * constants.c.to_value("km / s") for center in centers]
+    for unit, x in (("Angstrom", centers), ("km / s", speeds)):
+        model = functools.reduce(operator.add, [models.Const1D(), *(models.Gaussian1D(1, at, 1) for at in x)])
+        assert line_rests(model, rest, main_lines(), *fit_maps._to_angstrom(unit, rest)) == [None, *rests]
+
+
+def test_a_shifted_he_i_line_is_not_its_triplet_s_weak_one():
+    lines = [(name, air) for name, air, _ in GROUND_LINES]
+    weak, main = 10829.09115, 10830.25011
+    for speed in (-35, -20, 0, 20):  # 10829.09 Å is 32 km / s off: the main line, 20 to the blue, read 12 to the red
+        one, two = (
+            models.Gaussian1D(1, wave * (1 + speed / constants.c.to_value("km / s")), 1) for wave in (weak, main)
+        )
+        assert line_rests(two, main, lines) == [main]
+        if speed in (-20, 0):  # else the weak line is nearer another, unless tied
+            assert line_rests(one + two, main, lines) == [weak, main]
+            assert line_rests(two + models.Const1D(1) + one, main, lines) == [main, None, weak]
+    # Fe I's two are 47 km / s apart, over the 40 a neutral atom's component is shifted
+    assert line_rests(models.Gaussian1D(1, 6301.5, 1), 6302.4932, lines) == [6301.5008]
+
+
+def test_a_line_fixed_at_a_blend_s_weaker_line_is_that_one():
+    for center in (1335.6626, np.nextafter(1335.6626, 0)):  # as typed, and as km / s and back rounds it
+        assert line_rests(models.Gaussian1D(1, center, 1), 1334.5326, main_lines()) == [1335.6626]
+
+
+@pytest.mark.parametrize(("separation", "rest"), [(None, 1393.76), (0, 1393.76), (-0.43, 1393.33)])
+def test_a_line_tied_by_the_separation_of_two_main_lines_is_the_second(separation, rest):
+    """Ni II 1393.33 Å is 92 km / s from Si IV, its window's line, as a second component of Si IV may be."""
+    fitter = GaussianConstantFitter(components=[_component(models.Gaussian1D()), _component(models.Gaussian1D())])
+    fitter.components[1][1]["mean"]["tie"] = None if separation is None else (0, separation)
+    model = fitter.model_cls(mean_0=1393.8, mean_1=1393.37 if separation is None else 1393.8 + separation)
+    assert line_rests(model, 1393.76, main_lines()) == [1393.76, rest]
+    if separation:  # and with the two in the other order
+        fitter.components[1][1]["mean"]["tie"] = (0, -separation)
+        model = fitter.model_cls(mean_0=1393.8 + separation, mean_1=1393.8)
+        assert line_rests(model, 1393.76, main_lines()) == [rest, 1393.76]
+
+
 def test_the_profile_fit_of_a_window_maps_every_spectrum_into_one_linked_dataset(app, qtbot, scan_path, calls, once):
     [raster] = raster_data([scan_path], ["Si IV 1403"])
     collection = app.data_collection
@@ -565,7 +632,7 @@ def test_the_profile_fit_of_a_window_maps_every_spectrum_into_one_linked_dataset
     assert maps.meta == {
         "OBSID": raster.meta["OBSID"],
         "STARTOBS": raster.meta["STARTOBS"],
-        "fit_rest_wavelength": 1402.77,
+        "fit_rest_wavelengths": [None, 1402.77],
         "fit_range": (wavelengths[0].value, wavelengths[-1].value),
         "fit_model": fit_maps._model_text(fit_maps._last_fit(raster, fitted)[0]),
         "fit_components": ["Constant", "Gaussian"],
@@ -715,7 +782,7 @@ def test_c_ii_built_in_settings_fits_one_spectrum_then_the_window(app, qtbot, mo
     C II's three lines built in Settings, 1334.53, 1335.66 and 1335.71 Å, the last two a blend: Gaussians on a
     quadratic, the second's and third's centers tied to the first's by their separations and each amplitude at least 0,
     fitted to the mean spectrum of the scan's C II window, then to the window with 'Fit every spectrum' from irispy's
-    starts.
+    starts; the report's and the maps' velocities each from their own line, so that the three agree.
     """
     [raster] = raster_data([scan_path], ["C II 1336"])
     app.data_collection.append(raster)
@@ -739,7 +806,9 @@ def test_c_ii_built_in_settings_fits_one_spectrum_then_the_window(app, qtbot, mo
     assert fitted.mean_1.value - fitted.mean_0.value == pytest.approx(1.1305)
     assert fitted.mean_2.value - fitted.mean_0.value == pytest.approx(1.1756)
     assert [fitted.bounds[f"amplitude_{line}"] for line in (0, 1, 2)] == [(0, None)] * 3
-    assert all(f"center_{line} = " in tools.text_log.toPlainText() for line in (0, 1, 2))
+    rests = (1334.5326, 1335.6626, 1335.7079)
+    report = re.findall(r"center_(\d) = .* km / s from (.*) Å", tools.text_log.toPlainText())
+    assert report == [(str(line), str(rest)) for line, rest in enumerate(rests)]
     recorded = astropy.modeling.fitting.parallel_fit_dask  # one iteration each: this checks the model, not the fits
     monkeypatch.setattr(
         astropy.modeling.fitting,
@@ -757,6 +826,13 @@ def test_c_ii_built_in_settings_fits_one_spectrum_then_the_window(app, qtbot, mo
     fits = np.isfinite(maps["mean_0"])
     assert fits.any()
     np.testing.assert_allclose((maps["mean_2"] - maps["mean_0"])[fits], 1.1756)
+    assert maps.label == f"{raster.label} Gaussian + Gaussian + Gaussian fit 1334.5326 + 1335.6626 + 1335.7079"
+    assert maps.meta["fit_rest_wavelengths"] == [*rests, None]
+    for line, rest in enumerate(rests):
+        velocity = (maps[f"mean_{line}"] / rest - 1) * constants.c.to_value("km / s")
+        np.testing.assert_allclose(maps[f"velocity_{line}"], velocity, atol=1e-6)
+        shift = maps["velocity_0"] * rests[0] / rest  # in Angstrom the same
+        np.testing.assert_allclose(maps[f"velocity_{line}"], shift, atol=0.15)  # the separations typed, to 0.5 mÅ
 
 
 def test_a_stack_s_scans_are_fitted_together_a_chunk_a_task(app, qtbot, monkeypatch, stack_paths, calls):

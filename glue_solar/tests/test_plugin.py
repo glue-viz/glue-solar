@@ -107,7 +107,7 @@ from glue_solar.fitters import (
     _measures,
     _Settings,
 )
-from glue_solar.lines import rest_wavelength_iris
+from glue_solar.lines import main_lines, rest_wavelength_iris
 from glue_solar.quicklook import QuicklookImageViewer
 from glue_solar.regrid import north_up_iris, rebin, rebin_iris, regrid_iris, regrid_on_time
 from glue_solar.sources.bursts import bursts_iris
@@ -3366,7 +3366,7 @@ def test_each_function_fits_its_line_without_settings(function, line, fwhm, inte
     profile = line(1402.8 + fine) / line(1402.8)
     assert np.ptp(fine[profile >= 0.5]) == pytest.approx(fwhm, rel=2e-3)
     assert np.trapezoid(line(1402.8 + fine), fine) == pytest.approx(integral, rel=2e-3)
-    model.meta.update(rest_wavelength=1402.77, x_unit="Angstrom", y_unit="DN")
+    model.meta.update(rest_wavelength=1402.77, lines=main_lines(), x_unit="Angstrom", y_unit="DN")
     *_, center, width, area = function().summarize(fitted, x, x).splitlines()
     assert re.match(r"center_1 = 1402\.80000. ± [^ ]+, \+6\.41 ± [^ ]+ km / s", center)  # 0.03 Å
     assert float(width.split(" ")[2]) == pytest.approx(fwhm / 1402.77 * 299792.458, abs=0.01)
@@ -3828,8 +3828,8 @@ def test_the_iris_fitter_fits_the_lines_added_in_settings(qtbot, monkeypatch):
     data = Data(label="C II", flux=y, coords=wcs)
     data.meta["rest_wavelength"] = 1335.7079
     two, same, opened, tools = _fit_two_lines(qtbot, monkeypatch, data, (1334, 1336.3))
-    # each at its peak, the bluer first, its velocity from the window's rest wavelength
-    assert two["center_1"] == "1334.550000, -259.88 km / s from 1335.7079 Å"
+    # each at its peak, the bluer first, its velocity from its own rest wavelength
+    assert two["center_1"] == "1334.550000, +3.91 km / s from 1334.5326 Å"
     assert two["center_2"] == "1335.700000, -1.77 km / s from 1335.7079 Å"
     assert [float(two[width]) for width in ("stddev_1", "stddev_2")] == pytest.approx([0.05, 0.06])
     assert same["stddev_1"] == same["stddev_2"]
@@ -4012,9 +4012,9 @@ def test_the_iris_fitter_fits_the_c_ii_pair_as_two_lines(qtbot, monkeypatch, iri
     centers = [float(report[f"center_{line}"].split(",")[0]) for report in (two, same) for line in (1, 2)]
     # within 0.1 km / s: the fitter's step differs between astropy versions
     assert centers == pytest.approx([1334.5958, 1335.7652, 1334.5966, 1335.7651], abs=5e-4)
-    # both from the window's rest wavelength, C II 1335.7079 Å for the 1336 it is named for
+    # each from its own rest wavelength
     assert [two[f"center_{line}"].split(", ")[1] for line in (1, 2)] == [
-        "-249.60 km / s from 1335.7079 Å",
+        "+14.21 km / s from 1334.5326 Å",
         "+12.85 km / s from 1335.7079 Å",
     ]
     assert two["stddev_1"] != two["stddev_2"]
