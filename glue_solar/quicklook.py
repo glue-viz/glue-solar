@@ -2438,6 +2438,7 @@ class _TabWatch(QObject, HubListener):
         # with no dataset left, glue does not tell its data list of a group removed
         self.app._layer_widget.ui.layerTree.model().invalidate()
         mode.edit_subset = [group for group in edit if group not in gone]  # which that empties
+        COLLECT.start()  # on a slow computer it runs as soon as this ends, before all that this lets go is free
 
 
 def _stokes_limit(cube, stokes):

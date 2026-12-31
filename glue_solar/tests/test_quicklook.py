@@ -2562,6 +2562,7 @@ def test_results_left_open_let_a_quicklooks_removed_datasets_go(bare_app, qtbot,
     select_point(viewers["map"], 30, 12)  # which the curves follow a moment later, their raster gone by then
     collection.remove(sji)
     collection.remove(raster)
+    glue_solar.glue_patches.COLLECT.stop()  # as on a slow computer, where it runs before the quicklook has let go
     del raster, sji, viewers
     qtbot.waitUntil(lambda: not any(ref() for ref in freed))
     assert not hasattr(tab, "_solar_quicklook")
