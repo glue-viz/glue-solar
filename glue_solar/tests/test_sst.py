@@ -11,6 +11,7 @@ import itertools
 import mmap
 import sys
 import threading
+import weakref
 
 import glue.config
 import numpy as np
@@ -1633,7 +1634,7 @@ def test_a_stokes_collapse_reaches_every_map(sst_app, qtbot, tmp_path):
     assert (layer.v_min, layer.v_max) == (-5 * cube._noise[1], 5 * cube._noise[1])  # Q's
 
 
-def test_removing_the_cube_a_quicklook_shows_goes_through(sst_app, tmp_path):
+def test_removing_the_cube_a_quicklook_shows_goes_through(sst_app, qtbot, tmp_path):
     # glue empties the panels' slices as the cube goes, where the Stokes limits, and glue's per-frame limits of the
     # second map, raised: glue's removal stopped partway, the panels after keeping the cube
     installed = ImageLayerState._update_slice_subset is glue_patches._update_slice_subset
@@ -1641,8 +1642,11 @@ def test_removing_the_cube_a_quicklook_shows_goes_through(sst_app, tmp_path):
     assert not glue_patches.needs_slice_subset_workaround(glue_patches._update_slice_subset)
     cube, _ = stokes_cube(tmp_path / "cube.fits")
     panels = [viewer for row in quicklook(sst_app, [cube])["rows"] for viewer in row]
+    freed = [weakref.ref(item) for item in (cube, *panels)]
     sst_app.data_collection.remove(cube)
     assert all(panel._closed for panel in panels)
+    del cube, panels
+    qtbot.waitUntil(lambda: not any(ref() for ref in freed))
 
 
 def test_an_unlinked_cube_never_takes_the_wcs_lock(sst_app, qtbot, monkeypatch, tmp_path, sns):

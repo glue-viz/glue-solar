@@ -1368,7 +1368,7 @@ def test_a_run_that_outlives_its_window_adds_and_raises_nothing(qtbot, monkeypat
     qtbot.addWidget(new)
     go.set()
     qtbot.waitUntil(lambda: not _RUNNING)  # an error in a slot fails the test
-    assert [data.label for data in collection] == ["x"]
+    assert len(collection) == 0  # let go as its window went, and no result added
     assert len(new.data_collection) == 0
 
 

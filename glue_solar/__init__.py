@@ -202,6 +202,9 @@ def _close_event(self, event):
         if canceled:
             event.ignore()
             return
+    else:  # glue-qt keeps the window, and so its data, until glue quits
+        self.data_collection.set_links([])  # or glue works them all out again at each dataset removed, a minute for 100
+        self.data_collection.clear()
     _glue_close_event(self, event)
 
 

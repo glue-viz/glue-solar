@@ -3,6 +3,7 @@ pytest's setup of glue-solar's tests: glue's settings kept apart, an error in a 
 made to test with.
 """
 
+import gc
 import os
 import re
 import sys
@@ -55,6 +56,22 @@ def _canvas_errors_fail(monkeypatch):
     yield
     if errors:
         pytest.fail(f"an idle draw raised {errors[0]!r}")
+
+
+@pytest.fixture(autouse=True)
+def _collected_between_tests():
+    """
+    Free what the test before left, for which `glue_solar.glue_patches.COLLECT` would stop this one half a second in,
+    0.8 s on a slow core, so that the timers a test waits for ran late; and freeze what stays, so that a collection goes
+    through this test's objects alone, not every earlier test's too. What was frozen before is looked at again, as the
+    test before may have been its last user.
+    """
+    from glue_solar.glue_patches import COLLECT
+
+    COLLECT.stop()
+    gc.unfreeze()
+    gc.collect()
+    gc.freeze()
 
 
 @pytest.fixture(autouse=True)
