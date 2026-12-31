@@ -644,8 +644,8 @@ def test_the_profile_fit_of_a_window_maps_every_spectrum_into_one_linked_dataset
     _, *opened = app.viewers[0]  # the line's intensity, velocity and width side by side, each with its color bar
     names = ["integrated_intensity_1", "velocity_1", "fwhm_velocity_1"]
     assert [viewer.state.layers[0].attribute.label for viewer in opened] == names
-    # as fits of noise run away in width, but for a velocity, at 99 % and then as far each side of 0
-    assert [viewer.state.layers[0].percentile for viewer in opened] == [95, "Custom", 95]
+    # as fits of noise run away in width, but for a velocity, at 99 % and as far each side of 0
+    assert [viewer.state.layers[0].percentile for viewer in opened] == [95, 99, 95]
     first, *others = [viewer.parent().geometry() for viewer in opened]
     assert [(sub.x(), sub.y()) for sub in others] == [(first.width() * n, first.y()) for n in (1, 2)]
     assert all(viewer.toolbar.tools["solar:color_bar"].checked for viewer in opened)

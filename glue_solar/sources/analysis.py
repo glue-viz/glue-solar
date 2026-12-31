@@ -225,27 +225,33 @@ def readable(layer, seen=()):
     """
     Give each map chosen as the attribute of ``layer`` 99 % limits, but 95 % to those of line fits, their velocities
     aside, as a fit of noise can be thousands of km / s wide and as bright; those of a signed one (`_signed`) as far
-    each side of 0, blue toward us or where the blue wing is brighter, and those of bursts' labels and quality flags
-    from 0 to 1, any but 0 white; those then changed stay, as glue keeps each attribute's, and those of the maps
-    ``seen``.
+    each side of 0 at any percentage, blue toward us or where the blue wing is brighter, and those of bursts' labels
+    and quality flags from 0 to 1, any but 0 white; those then changed stay, as glue keeps each attribute's, and those
+    of the maps ``seen``.
     """
-    seen = set(seen)
+    seen, helper = set(seen), layer.attribute_lim_helper
+    set_limits = helper.set
+
+    def even(cache=True, **values):
+        # those glue takes at a percentage, each end cut alone; a change typed sets 'Custom' alone
+        if values.get("percentile", "Custom") != "Custom" and _signed(layer.attribute.label):
+            furthest = max(-values["lower"], values["upper"])
+            values.update(lower=-furthest, upper=furthest)
+        set_limits(cache=cache, **values)
 
     def dress(cid):
         signed = _signed(cid.label)
         if cid not in seen:
             seen.add(cid)
             layer.percentile = 95 if "fit_model" in layer.layer.meta and not signed else 99
-            if signed:
-                furthest = max(-layer.v_min, layer.v_max)
-                layer.v_min, layer.v_max = -furthest, furthest
-            elif layer.layer.get_component(cid).data.dtype.kind in "iu":  # nearly all 0, so 99 % of them are
+            if not signed and layer.layer.get_component(cid).data.dtype.kind in "iu":  # nearly all 0, so are 99 %
                 layer.v_min, layer.v_max = 0, 1
         if signed:
             layer.cmap = RdBu_r
         elif layer.cmap == RdBu_r:  # a session's is another object
             layer.cmap = layer.layer.style.preferred_cmap or colormaps.members[0][1]  # as glue
 
+    helper.set = even
     dress(layer.attribute)
     layer.add_callback("attribute", dress)
 
