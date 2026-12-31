@@ -128,6 +128,12 @@ def _sign(setting):
     return 1 if lower is not None and lower >= 0 else -1 if upper is not None and upper <= 0 else None
 
 
+def _within(values, limits):
+    """Whether ``values`` are within a parameter's ``limits``."""
+    lower, upper = limits or (None, None)
+    return (values >= (-np.inf if lower is None else lower)) & (values <= (np.inf if upper is None else upper))
+
+
 def _leaves(model):
     """The components of ``model``."""
     return [model[index] for index in range(model.n_submodels)] if model.n_submodels > 1 else [model]
@@ -339,16 +345,16 @@ class GaussianConstantFitter(AstropyFitter1D):
     """
     The sum of the components set in Settings (`_Settings`), at first the ``lines`` on a constant, fitted with astropy's
     ``TRFLSQFitter`` to the finite samples, as an IRIS window's fill is NaN, one at least per free parameter, but for
-    those ``saturated``, a lower bound only, which place the starts alone. Starts left blank come from the data:
-    the first background at their median, flat, and each line at its peak from it, emission or absorption, among the
-    samples nearer its center than any other line's, the center its start, its tie, or else one of the most prominent
-    peaks, of the sign the amplitude bounds of the lines so started agree on, if any, and its full width at half
-    maximum that of its samples above half the peak (`_measures`). An amplitude with no bounds keeps its start's sign,
-    as a blend otherwise fits as one line up and one down, but a line alone is fitted each way. The summary says why a fit did not converge and adds each
-    line's center, its Doppler velocity and full width at half maximum from the layer's rest wavelength and its
-    integrated intensity, as irispy's ``maps_from_fit`` gives them, each value's standard deviation, from the fit's
-    covariance to first order, but for those a fixed or tied parameter enters, how many saturated samples were left out
-    and how many kept include saturated pixels.
+    those ``saturated``, a lower bound only, which place the starts alone. Starts left blank come from the data: the
+    first background at their median, flat, and each line at its peak from it, emission or absorption, among the samples
+    nearer its center than any other line's and within the center's bounds, the center its start, its tie, or else one
+    of the most prominent peaks, of the sign the amplitude bounds of the lines so started agree on, if any, and its full
+    width at half maximum that of its samples above half the peak (`_measures`). An amplitude with no bounds keeps its
+    start's sign, as a blend otherwise fits as one line up and one down, but a line alone is fitted each way. The
+    summary says why a fit did not converge and adds each line's center, its Doppler velocity and full width at half
+    maximum from the layer's rest wavelength and its integrated intensity, as irispy's ``maps_from_fit`` gives them,
+    each value's standard deviation, from the fit's covariance to first order, but for those a fixed or tied parameter
+    enters, how many saturated samples were left out and how many kept include saturated pixels.
     """
 
     label = "Gaussian + constant"
@@ -489,15 +495,15 @@ class GaussianConstantFitter(AstropyFitter1D):
             for index, (leaf, settings) in enumerate(self.components)
             if roles(leaf)
         ]
-        centered = [settings[_of_role(leaf, "center")] for _, leaf, settings in lines]  # each center's settings
-        unset = [setting for setting in centered if setting["tie"] is None and setting["value"] is None]
+        centered = {index: settings[_of_role(leaf, "center")] for index, leaf, settings in lines}  # centers' settings
+        unset = {index: center for index, center in centered.items() if center["tie"] is center["value"] is None}
         # above the level, or below it, where those lines' amplitude bounds agree, so that a range edge or a central
         # reversal on the other side is no line, as in an Mg II core; zero beyond the range, so that a line at its
         # edge is a peak
         signs = {
             _sign(settings[_of_role(leaf, "height")])
-            for _, leaf, settings in lines
-            if settings[_of_role(leaf, "center")] in unset
+            for index, leaf, settings in lines
+            if index in unset
         }
         peaked = next(iter(signs)) * (y - level) if signs in ({1}, {-1}) else np.abs(y - level)
         # of samples exactly equal at a line's top, as counts often are, the last alone the highest: scipy gives each
@@ -509,15 +515,23 @@ class GaussianConstantFitter(AstropyFitter1D):
                 f"{self.label} needs a peak in the range for each line without a start, {len(unset)}, and finds "
                 f"{len(peaks)}: widen the range, or give lines starts or remove some in Settings"
             )
-        peaks = iter(np.sort(x[peaks[np.argsort(-found["prominences"], kind="stable")[: len(unset)]] - 1]))
-        centers = {}
-        for index, leaf, settings in lines:  # a center's start, tie, to a line above, or else a peak
-            setting = settings[_of_role(leaf, "center")]
-            if setting["tie"] is not None:
-                target, by = setting["tie"]
+        peaks = list(x[peaks[np.argsort(-found["prominences"], kind="stable")] - 1])  # the most prominent first
+        centers = dict(zip(unset, sorted(peaks[: len(unset)])))
+        if not all(_within(centers[index], center["limits"]) for index, center in unset.items()):
+            centers = {}  # to those with bounds first, the first peak within them
+            for index, center in unset.items():
+                own = [peak for peak in peaks if _within(peak, center["limits"])]
+                if own and center["limits"] is not None:
+                    centers[index] = own[0]
+                    peaks.remove(own[0])
+            rest = [index for index in unset if index not in centers]
+            centers.update(zip(rest, sorted(peaks[: len(rest)])))
+        for index, center in centered.items():  # a center's start, tie, to a line above, or else a peak
+            if center["tie"] is not None:
+                target, by = center["tie"]
                 centers[index] = centers[target] + (by or 0)
-            else:
-                centers[index] = next(peaks) if setting["value"] is None else setting["value"]
+            elif index not in unset:
+                centers[index] = center["value"]
         starts = {}
         for index, leaf, settings in lines:
             # emission or absorption, as its amplitude's bounds set, else the stronger
@@ -528,7 +542,8 @@ class GaussianConstantFitter(AstropyFitter1D):
             cell = np.all([distance <= np.abs(x - other) for other in centers.values()], 0) | (
                 distance == distance.min()
             )
-            near = np.where(cell, excess, -np.inf)
+            inside = cell & _within(x, centered[index]["limits"])
+            near = np.where(inside if inside.any() else cell, excess, -np.inf)
             peak = np.argmax(near)
             fwhm = (np.count_nonzero(near >= near[peak] / 2) or 1) * spacing
             unit = type(leaf)()  # astropy's own line, at 0, scaled to the peak

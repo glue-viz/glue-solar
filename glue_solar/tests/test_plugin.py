@@ -3361,6 +3361,35 @@ def test_a_center_s_start_off_the_peak_does_not_turn_a_clear_line_upside_down():
     assert model.mean_1 == pytest.approx(1402.835, abs=0.01)
 
 
+def test_bounds_on_a_line_s_center_pick_it_among_stronger_ones():
+    x = np.linspace(1334, 1336.2, 86)
+    fitter = GaussianConstantFitter()
+    fitter.components[1][1]["mean"]["limits"] = (1334.3, 1334.8)
+    y = 10 + models.Gaussian1D(40, 1334.53, 0.05)(x) + models.Gaussian1D(120, 1335.71, 0.05)(x)
+    model, _ = fitter.build_and_fit(x, y)
+    assert model.mean_1 == pytest.approx(1334.53, abs=0.01)
+    assert model.amplitude_1 == pytest.approx(40, rel=0.2)
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "centers"),
+    [
+        ((1335.4, 1336), (1334.3, 1334.8), [1335.71, 1334.53]),
+        (None, (1334.3, 1334.8), [1335.71, 1334.53]),
+        ((1334.3, 1335.8), (1334.4, 1336), [1334.53, 1335.71]),  # in the order of wavelength where both hold either
+    ],
+)
+def test_each_of_two_lines_starts_at_a_peak_within_its_center_s_bounds(first, second, centers):
+    x = np.linspace(1334, 1336.2, 86)
+    fitter = GaussianConstantFitter()
+    fitter.components.append(_component(models.Gaussian1D()))
+    for (_, settings), limits in zip(fitter.components[1:], (first, second)):
+        settings["mean"]["limits"] = limits
+    y = 10 + models.Gaussian1D(40, 1334.53, 0.05)(x) + models.Gaussian1D(120, 1335.71, 0.05)(x)
+    model, _ = fitter.build_and_fit(x, y)
+    assert [model.mean_1, model.mean_2] == pytest.approx(centers, abs=0.01)
+
+
 def test_a_voigt_converges_on_a_gaussian_in_noise():
     """Its Lorentzian width then goes as low as it may, in more iterations than astropy's 100."""
     x = 1401.5 + 0.025 * np.arange(105)
