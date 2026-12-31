@@ -103,7 +103,7 @@ def _nearest(wave, lines):
     irispy has it, the reddest: the stronger of C II 1335.66 and 1335.71 Å and of Mg II 2798.75 and 2798.82 Å.
     """
     line = min(lines, key=lambda line: abs(line[1] - wave))
-    if line[1] == wave:
+    if abs(line[1] - wave) < 1e-4:  # one typed or fixed, which km / s and back rounds
         return line
     return max((other for other in lines if abs(other[1] - line[1]) < 0.1), key=lambda other: other[1])
 
@@ -124,31 +124,41 @@ def line_rests(model, rest, lines, scale=1, shift=0):
     def speed(wave, other):
         return abs(wave / other - 1) * constants.c.to_value(KM_S)
 
+    def may_be(center, line):
+        name, wave = line
+        if name.split()[:2] == ion:
+            # the nearer of the ion's lines, but in a blend: else C II 1334.53 Å shifted 64 km / s to the red, as in a
+            # flare, is 1335.71 Å's, and Fe I 6302.49 Å 7 km / s to the blue is 6301.50 Å's
+            return abs(center - wave) < abs(center - rest) and abs(wave - rest) > 0.1 and speed(center, wave) <= 200
+        return speed(center, rest) > reach and speed(center, wave) <= 50
+
     (name, own), ion, reach = _nearest(rest, lines), None, 200
     if speed(rest, own) <= 50:
         ion = name.split()[:2]  # 'Mg II' of 'Mg II k'
         reach = 40 if ion[-1] == "I" else 200
         lines = [(name, rest if wave == own else round(wave + rest - own, 6)) for name, wave in lines]
+
+    def at(wave):
+        """The main line at ``wave``, to half a blend's width, else None."""
+        line = min((wave for _, wave in lines), key=lambda line: abs(line - wave))
+        return line if abs(line - wave) < 0.02 else None
+
     apart = [line for line in lines if line[0].split()[:2] == ion or speed(line[1], rest) > 1.25 * reach]
     leaves, centers, rests = _leaves(model), [], []
     for index, leaf in enumerate(leaves):
         center = line = None
         if roles(leaf):
             parameter = getattr(model, _name(_of_role(leaf, "center"), index, leaves))
-            center, line = scale * parameter.value + shift, rest
-            name, near = _nearest(center, apart)
-            same = name.split()[:2] == ion
-            # of the window's ion, the nearer line, but in a blend: else C II 1334.53 Å shifted 64 km / s to the red, as in
-            # a flare, is 1335.71 Å's, and Fe I 6302.49 Å 7 km / s to the blue is 6301.50 Å's
-            nearer = abs(center - near) < abs(center - rest) and abs(near - rest) > 0.1
-            beyond = nearer if same else speed(center, rest) > reach
-            if beyond and speed(center, near) <= (200 if same else 50):
-                line = near
+            center = scale * parameter.value + shift
+            near = [line for line in apart if may_be(center, line)]
+            line = _nearest(center, near)[1] if near else rest
             if args := getattr(parameter.tied, "args", None):  # `_tie`'s, to a line above
                 other = int(args[0].rpartition("_")[2])
-                at = rests[other] + center - centers[other]
-                tied = min((wave for _, wave in lines), key=lambda wave: abs(wave - at))
-                line = tied if abs(tied - at) < 0.02 else line  # half a blend's width
+                apart_by = center - centers[other]
+                if tied := at(rests[other] + apart_by):
+                    line = tied
+                elif first := at(line - apart_by):  # tied the other way round, as Si IV to Ni II 1393.33 Å
+                    rests[other] = first
         centers.append(center)
         rests.append(line)
     return rests

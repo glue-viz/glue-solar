@@ -214,7 +214,7 @@ separation, in the x unit. A tie to a tied line follows it, its separations addi
 multiplying. For C II 1334.53 Å and its 1335.66 and 1335.71 Å blend:
 
 1. Add two Gaussians and give ``mean_1`` the start 1334.53.
-2. Tie ``mean_2`` to ``mean_1`` by 1.1305, and ``mean_3`` to ``mean_1`` by 1.1756.
+2. Tie ``mean_2`` to ``mean_1`` by 1.1300, and ``mean_3`` to ``mean_1`` by 1.1753.
 3. Give each amplitude the lower bound 0, press "OK", drag over 1334.1 to 1336.2 Å and press "Fit".
 
 The report under the button gives each parameter, then each line's center, its velocity and the rest
@@ -255,6 +255,9 @@ velocity is from, in the report and then in every spectrum of the maps:
   as O IV 1401.157 Å in ``Si IV 1403`` or C I 1355.8483 Å in ``O I 1356``. C II 1335.66 and 1335.71 Å are a
   blend, taken as the stronger, 1335.7079 Å;
 - else the window's, as for a line that is not a main line.
+
+The maps keep the rest wavelengths of the fit they start from. "Fit" at another point picks them again, so where
+a line there is shifted past halfway to the next one, its report can name another than the maps do.
 
 Ni II 1393.33 and Fe II 1392.817 Å, within 250 km / s of Si IV 1393.76 Å, could be shifted components of
 it, so in ``Si IV 1394`` they are measured from it. To have one from its own, tie its center to the Si IV

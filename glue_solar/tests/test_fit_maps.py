@@ -534,6 +534,7 @@ def test_a_tied_separation_reaches_the_window_in_angstrom():
         (1335.7079, [1335.022, 1336.198], [1334.5326, 1335.7079]),  # both 110 km / s to the red, as in a flare
         # Mg II k's two peaks, its triplet's blend and h with a component 75 km / s red
         (2796.352, [2796.2, 2796.5, 2798.79, 2803.5, 2804.23], [2796.352, 2796.352, 2798.823, 2803.53, 2803.53]),
+        (2796.352, [2796.3, 2800.0], [2796.352, 2798.823]),  # the triplet's, though Ni I 2799.47 Å is nearer
         # Si IV and components of it up to 235 km / s off, on Ni II 1393.33 and Fe II 1392.82 Å, and 145 from O IV 1401.16
         (1393.76, [1393.76, 1393.33, 1392.82, 1392.67], [1393.76] * 4),
         (1402.77, [1402.77, 1401.84, 1403.7], [1402.77] * 3),
@@ -554,6 +555,11 @@ def test_each_line_s_velocity_is_from_its_own_rest_wavelength(rest, centers, res
         assert line_rests(model, rest, main_lines(), *fit_maps._to_angstrom(unit, rest)) == [None, *rests]
 
 
+def test_a_line_fixed_at_a_blend_s_weaker_line_is_that_one():
+    for center in (1335.6626, np.nextafter(1335.6626, 0)):  # as typed, and as km / s and back rounds it
+        assert line_rests(models.Gaussian1D(1, center, 1), 1334.5326, main_lines()) == [1335.6626]
+
+
 @pytest.mark.parametrize(("separation", "rest"), [(None, 1393.76), (0, 1393.76), (-0.43, 1393.33)])
 def test_a_line_tied_by_the_separation_of_two_main_lines_is_the_second(separation, rest):
     """Ni II 1393.33 Å is 92 km / s from Si IV, its window's line, as a second component of Si IV may be."""
@@ -561,6 +567,10 @@ def test_a_line_tied_by_the_separation_of_two_main_lines_is_the_second(separatio
     fitter.components[1][1]["mean"]["tie"] = None if separation is None else (0, separation)
     model = fitter.model_cls(mean_0=1393.8, mean_1=1393.37 if separation is None else 1393.8 + separation)
     assert line_rests(model, 1393.76, main_lines()) == [1393.76, rest]
+    if separation:  # and with the two in the other order
+        fitter.components[1][1]["mean"]["tie"] = (0, -separation)
+        model = fitter.model_cls(mean_0=1393.8 + separation, mean_1=1393.8)
+        assert line_rests(model, 1393.76, main_lines()) == [rest, 1393.76]
 
 
 def test_the_profile_fit_of_a_window_maps_every_spectrum_into_one_linked_dataset(app, qtbot, scan_path, calls, once):
