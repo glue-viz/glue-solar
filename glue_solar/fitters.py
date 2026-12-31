@@ -628,13 +628,14 @@ class TwoGaussiansFitter(GaussianConstantFitter):
         if two and all(settings["mean"]["value"] is settings["mean"]["tie"] is None for settings in lines.values()):
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")  # of a start that leads nowhere: the report says so of the closest fit
-                for start in self._starts(x, y, saturated):
+                for limits, start in self._starts(x, y, saturated):
                     started = GaussianConstantFitter(components=copy.deepcopy(self.components))
                     for index, line in zip(lines, start, strict=True):
                         settings = started.components[index][1]
                         for name, value in line.items():
                             if settings[name]["value"] is None:
                                 settings[name]["value"] = value
+                        settings["amplitude"]["limits"] = settings["amplitude"]["limits"] or limits
                         if settings["stddev"]["limits"] is None:  # at half maximum a sample wide at least, as a
                             # narrower line lies in between two, and the range at most, as a wider one is background:
                             # any height fits either
@@ -654,7 +655,8 @@ class TwoGaussiansFitter(GaussianConstantFitter):
     def _starts(x, y, saturated):
         """
         The parameters of the two lines, by name, at each start, up and then down: the two most prominent peaks, two
-        halves of the highest one, the second twice as wide, and a Gaussian's fit and the most it leaves.
+        halves of the highest one, the second twice as wide, and a Gaussian's fit and the most it leaves; each after
+        the amplitudes' bounds, up or down, as the samples nearest one of two peaks may all lie on the other side.
         """
         keep = np.isfinite(y)
 
@@ -669,13 +671,13 @@ class TwoGaussiansFitter(GaussianConstantFitter):
             for _, settings in one.components[1:] + two.components[1:]:
                 settings["amplitude"]["limits"] = limits
             with contextlib.suppress(ValueError):  # of one peak alone
-                yield lines(two, y)
+                yield limits, lines(two, y)
             with contextlib.suppress(ValueError):  # of no peak, or of too few samples
                 [line] = lines(one, y)
                 half = {**line, "amplitude": line["amplitude"] / 2}
-                yield half, {**half, "stddev": 2 * half["stddev"]}
+                yield limits, (half, {**half, "stddev": 2 * half["stddev"]})
                 model, _ = one.fit(x, y, None, one.constraints, saturated)
-                yield dict(zip(line, model[1].parameters, strict=True)), *lines(one, y - model(x))
+                yield limits, (dict(zip(line, model[1].parameters, strict=True)), *lines(one, y - model(x)))
 
 
 class LorentzianConstantFitter(GaussianConstantFitter):

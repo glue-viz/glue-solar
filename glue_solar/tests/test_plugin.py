@@ -3303,6 +3303,15 @@ def test_two_lines_at_the_ends_of_the_range_are_not_fitted_upside_down():
     assert model.parameters == pytest.approx([10, 60, 1334.53, 0.1, 80, 1335.71, 0.1], rel=1e-3)
 
 
+def test_two_gaussians_are_both_up_or_both_down():
+    """An SST spectrum's H-beta core, in 1e-9 W / (Hz sr m²), whose range ends in a rise on one side alone."""
+    x = np.r_[4859.506:4860.806:6j, 4860.871:4861.846:16j, 4862.105:4863.145:5j]
+    y = [28.7, 19.7, 29.5, 28.3, 26.1, 21.0, 19.1, 16.7, 13.8, 11.7, 10.0, 9.0, 8.2, 8.7, 9.5, 11.3, 12.9, 15.8]
+    y += [18.3, 19.6, 20.5, 21.7, 27.6, 29.2, 30.2, 32.8, 33.5]
+    model, _ = TwoGaussiansFitter().build_and_fit(x, np.array(y))
+    assert model.amplitude_1 * model.amplitude_2 > 0
+
+
 def test_a_voigt_converges_on_a_gaussian_in_noise():
     """Its Lorentzian width then goes as low as it may, in more iterations than astropy's 100."""
     x = 1401.5 + 0.025 * np.arange(105)
