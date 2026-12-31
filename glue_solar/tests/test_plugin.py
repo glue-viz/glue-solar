@@ -3499,6 +3499,52 @@ def test_a_fit_is_the_same_whatever_the_size_of_the_values(function):
     np.testing.assert_allclose(small_errors, errors * scales, rtol=1e-6)
 
 
+@pytest.mark.parametrize(
+    "function",
+    [
+        GaussianConstantFitter,
+        TwoGaussiansFitter,
+        LorentzianConstantFitter,
+        MoffatConstantFitter,
+        VoigtConstantFitter,
+    ],
+)
+def test_a_fit_is_the_same_whatever_the_unit_of_the_wavelengths(function):
+    """In metres, as an NDCube's, scipy started every width at 1e-10, an Angstrom: 'Converged', far too wide."""
+    x = 6302.2 + 0.02 * np.arange(36)
+    y = 4 - (models.Lorentz1D(1.5, 6302.5, 0.12) + models.Gaussian1D(0.4, 6302.62, 0.05))(x)
+    y += np.random.default_rng(0).normal(0, 0.02, len(x))
+    (model, fitter), (small, small_fitter) = [function().build_and_fit(x * unit, y) for unit in (1, 1e-10)]
+    scales = [1 if name.startswith(("amplitude", "alpha")) else 1e-10 for name in model.param_names]
+    # to scipy's tolerance, as the fit in Angstrom is not scaled
+    np.testing.assert_allclose(small.parameters, model.parameters * scales, rtol=5e-3)
+    errors, small_errors = (np.sqrt(np.diag(f.fit_info["param_cov"])) for f in (fitter, small_fitter))
+    np.testing.assert_allclose(small_errors, errors * scales, rtol=2e-2)
+
+
+def test_bounds_ties_and_a_sloped_background_fit_the_same_in_metres():
+    x = 1402.0 + 0.0254 * np.arange(60)
+    y = 10 + 3 * (x - 1402.7) + 80 * np.exp(-0.5 * ((x - 1402.62) / 0.07) ** 2)
+    y += 40 * np.exp(-0.5 * ((x - 1402.97) / 0.07) ** 2) + np.random.default_rng(1).normal(0, 1, len(x))
+    fits = []
+    for unit in (1, 1e-10):
+        fitter = iris_fitter(models.Linear1D(), models.Gaussian1D(), models.Gaussian1D())
+        fitter.components[1][1]["mean"].update(value=1402.6 * unit, limits=(1402.5 * unit, 1402.7 * unit))
+        fitter.components[2][1]["mean"]["tie"] = (1, 0.35 * unit)
+        fitter.components[2][1]["stddev"]["limits"] = (None, 0.2 * unit)
+        fits.append(fitter.build_and_fit(x * unit, y))
+    (model, fitter), (small, small_fitter) = fits
+    scales = {"slope": 1e10, "intercept": 1, "amplitude": 1, "mean": 1e-10, "stddev": 1e-10}
+    scales = np.array([scales[name.rpartition("_")[0]] for name in model.param_names])
+    np.testing.assert_allclose(small.parameters, model.parameters * scales, rtol=1e-3)
+    assert small.mean_1.bounds == (1402.5e-10, 1402.7e-10)  # as set, and the tie
+    assert small.tied["mean_2"].args == ("mean_1", 1, 0.35e-10)
+    free = [not (model.fixed[name] or model.tied[name]) for name in model.param_names]
+    errors, small_errors = (np.sqrt(np.diag(f.fit_info["param_cov"])) for f in (fitter, small_fitter))
+    np.testing.assert_allclose(small_errors, errors * scales[free], rtol=1e-2)
+    assert "center_1 = 1.4026" in GaussianConstantFitter().summarize(fits[1], x * 1e-10, y)  # not 0.000000
+
+
 @pytest.mark.parametrize("sign", [1, -1])
 @pytest.mark.parametrize("function", [GaussianConstantFitter, LorentzianConstantFitter])
 def test_a_line_that_fills_the_range_is_not_fitted_upside_down(function, sign):
