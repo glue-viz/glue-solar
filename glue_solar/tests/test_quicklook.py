@@ -5635,20 +5635,13 @@ def test_pixel_pressed_in_another_viewer_is_on(bare_app, qtbot, irispy_test_file
     for k, viewer in enumerate((first, second)):  # side by side
         viewer.viewer_size = (600, 500)
         viewer.move(600 * k, 0)
+    side = bare_app._ui.main_splitter.widget(0)
 
     def press_pixel(viewer):
         button = viewer.toolbar.widgetForAction(viewer.toolbar.actions["image:point_selection"])
-
-        def place():
-            return button.mapTo(bare_app, button.rect().center())
-
-        def still():
-            before = place()
-            qtbot.wait(50)
-            return place() == before
-
-        qtbot.waitUntil(still)  # glue's side panels, laid out late, moved it by 138 pixels on Windows
-        spot = place()
+        # glue's side panels, laid out late and wide as Windows' text, moved it once its place was read
+        qtbot.waitUntil(lambda: side.width() >= side.minimumSizeHint().width())
+        spot = button.mapTo(bare_app, button.rect().center())
         if bare_app.childAt(spot) is not button and not QFontInfo(bare_app.font()).family():
             pytest.skip("Qt has no font here, as on Windows' offscreen platform, and the button is out of sight")
         QTest.mouseMove(bare_app.windowHandle(), spot)
