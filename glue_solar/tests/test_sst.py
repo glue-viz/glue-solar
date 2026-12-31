@@ -41,6 +41,7 @@ from astropy.wcs import WCS
 import glue_solar
 from glue_solar import describe, glue_patches
 from glue_solar.lines import rest_wavelength
+from glue_solar.paths import PathData
 from glue_solar.quicklook import QuicklookImageViewer, coordinator, quicklook
 from glue_solar.sources.iris import iris_quicklook, link_iris, quicklook_cube
 from glue_solar.sources.loaders.iris import WCS_LOCK, _LockedWCS, keep_hpc_linked, link_hpc
@@ -65,7 +66,6 @@ from glue_solar.tests.test_quicklook import (
     slide,
     tick,
 )
-from glue_solar.tools import PathData
 
 DATEREF = "2021-09-05T00:00:00"
 
