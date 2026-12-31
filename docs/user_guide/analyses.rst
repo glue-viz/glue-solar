@@ -280,7 +280,7 @@ other main lines move by as many Å, as the file's wavelengths are then off for 
 
 **Rest wavelength from a measured line.** Level 2 wavelengths can be off by 5 to 10 km / s, and the
 FUV and NUV drift apart. Measure the offset in a quicklook's spectrum panel, on a line nearly at
-rest: O I 1355.5977 Å for the FUV windows (C II, Si IV, O I), or Ni I 2799.474 Å in the Mg II k 2796
+rest: O I 1355.5977 Å for the FUV windows (C II, Si IV, O I), or Ni I 2799.47 Å in the Mg II k 2796
 window for the NUV.
 
 1. Tick the window's own layer, hidden at first, in glue's "Plot Layers" list: at the function "Mean", as the
@@ -378,7 +378,7 @@ A feature is NaN where none is found, or where a sample searched is missing or s
 ``k saturated`` and ``h saturated`` are 1 at those saturated pixels.
 
 The velocities are from 2796.351 Å for k and 2803.530 Å for h. A rest wavelength set on the window,
-such as Mg II k corrected by a fit of Ni I 2799.474 Å, is taken as k's, and h moves with it. One
+such as Mg II k corrected by a fit of Ni I 2799.47 Å, is taken as k's, and h moves with it. One
 more than 1 Å from 2796.351 Å, such as Mg II h's, is refused: clear it first.
 
 In glue's terminal, :func:`glue_solar.sources.mg_features.mg_features` makes the same dataset.

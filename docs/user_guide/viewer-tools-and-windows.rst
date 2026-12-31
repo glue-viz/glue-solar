@@ -194,14 +194,15 @@ on the Sun, and their diagrams go to the data collection. Closing the viewer the
 closes its diagrams.
 
 - **Save path as ECSV…** writes a diagram's path, a row a sample: the pixels, the longitude and
-  latitude in arcsec, and the distance along the path in arcsec and km. **Open path from ECSV…** makes
-  the same diagrams from it.
+  latitude in arcsec, and the distance along the path in arcsec and km. A slit-jaw image's pointing
+  moves: the longitude and latitude are those of the frame the path was drawn on. **Open path from
+  ECSV…** goes to that frame and makes the same diagrams.
 - **Path from points…** makes the diagrams of a path whose vertices you type, each an x and a y in the
   image's pixels on a line of its own, for a path placed exactly.
-- **Path on other data…** places the path, by its helioprojective longitude and latitude, on the
-  datasets you tick, such as the other windows and the slit-jaw images. It offers those seen from the
-  same place, but no raster whose steps have their own time, such as a DKIST one or irispy's cube, and
-  takes no path of a heliographic map, such as a synoptic one.
+- **Path on other data…** places the path, by its helioprojective longitude and latitude on that frame,
+  on the datasets you tick, such as the other windows and the slit-jaw images. It offers those seen
+  from the same place, but no raster whose steps have their own time, such as a DKIST one or irispy's
+  cube, and takes no path of a heliographic map, such as a synoptic one.
 
 Windows and keys
 ----------------

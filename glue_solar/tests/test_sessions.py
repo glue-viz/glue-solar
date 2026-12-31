@@ -269,22 +269,39 @@ def test_a_session_restores_the_metadata_of_a_raster_and_a_slit_jaw_image(irispy
         assert _pointing(restored[1].meta, 5) == _pointing(sji.meta, 5)  # the Frame time tooltip
 
 
-def test_sessions_lose_the_units_of_derived_attributes(scan_path):
-    """
-    The canary for the user guide's sentence (known-issues.rst, Saving) that glue-core 1.28.0 does not save them: once a
-    glue release does, this fails and that sentence goes.
-    """
+def test_a_session_keeps_the_y_range_of_a_profile_viewer_in_native_units(app, qtbot, monkeypatch, tmp_path, scan_path):
+    # as a Profile viewer opens; a session names the unit, and glue then reset the range: to 0 and 1, without a profile
     [raster] = raster_data([scan_path], ["Si IV 1403"])
-    derived = [
-        f"{raster.main_components[0].label} DN / s",
-        radiometric_calibration(raster).label,
-        subtract_mean_spectrum(raster).label,
+    app.data_collection.append(raster)
+    state = app.new_data_viewer(ProfileViewer, data=raster).state
+    state.y_display_unit = None
+    state.y_min, state.y_max = given = 500.0, 2000.0  # a range the user chose
+    app.save_session(str(tmp_path / "range.glu"))
+    [[restored]] = restore(qtbot, monkeypatch, tmp_path / "range.glu").viewers
+    assert (restored.state.y_display_unit, restored.state.y_min, restored.state.y_max) == ("DN_IRIS_FUV", *given)
+
+
+def test_a_session_restores_the_units_of_derived_attributes(app, qtbot, monkeypatch, tmp_path, scan_path):
+    # glue-core 1.28.0 saves none: a viewer that shows one did not open, its display unit not among its choices
+    [raster] = raster_data([scan_path], ["Si IV 1403"])
+    name = raster.main_components[0].label
+    radiometric_calibration(raster)
+    subtract_mean_spectrum(raster)
+    app.data_collection.append(raster)
+    given = []
+    for label in (f"{name} DN / s", f"{name} radiance", f"{name} minus mean spectrum"):
+        image, profile = (app.new_data_viewer(kind, data=raster) for kind in (ImageViewer, ProfileViewer))
+        image.layers[0].state.attribute = profile.layers[0].state.attribute = raster.id[label]
+        given.append((image.layers[0].state.attribute_display_unit, profile.axes.get_ylabel()))
+    rate, radiance = "DN / s", "erg / (Angstrom s sr cm2)"
+    assert given == [(unit, f"Data values [{unit}]") for unit in (rate, radiance, rate)]
+    app.save_session(str(tmp_path / "units.glu"))
+    restored = restore(qtbot, monkeypatch, tmp_path / "units.glu")
+    images, profiles = restored.viewers[0][::2], restored.viewers[0][1::2]
+    assert given == [
+        (image.layers[0].state.attribute_display_unit, profile.axes.get_ylabel())
+        for image, profile in zip(images, profiles, strict=True)
     ]
-    assert all(raster.get_component(raster.id[label]).units for label in derived)
-    [restored] = next(twice(DataCollection([raster])))
-    for label in derived:
-        assert not restored.get_component(restored.id[label]).units
-        np.testing.assert_array_equal(restored[label], raster[label])
 
 
 def test_a_session_reads_each_raster_file_once_for_all_its_windows(monkeypatch, stack_paths):
@@ -747,6 +764,34 @@ def test_a_restored_quicklook_keeps_its_switched_main_window(app, qtbot, monkeyp
     qtbot.waitUntil(lambda: responses(restored)[0] == responses(app)[0])
     for got, expected in zip(responses(restored)[1], responses(app)[1], strict=True):
         np.testing.assert_allclose(got, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("switched", [False, True])
+def test_a_quicklook_opens_again_with_the_attributes_and_units_of_its_panels(
+    app, qtbot, monkeypatch, tmp_path, irispy_test_files, switched
+):
+    files = [find_irispy_test_file(irispy_test_files, SNS.format(name)) for name in SNS_FILES[:2]]
+    viewers = quicklook(app, [*raster_data(files[:1], THREE), image_data(files[1])], window=THREE)
+    second = with_windows(qtbot, viewers)["windows"][0]["spectrum"]
+    # attributes of another unit than those the panels open with: glue refused their unit and limits before them
+    image, spectrum = viewers["sji"][0].layers[0].state, viewers["spectrum"].state
+    image.attribute = image.layer.id["Exposure time"]
+    image.attribute_display_unit, image.v_min, image.v_max = "ms", 1.0, 9000.0
+    for layer in spectrum.layers:
+        layer.attribute = spectrum.reference_data.id["Exposure time"]
+    spectrum.y_display_unit = "ms"
+    if switched:  # to another main window
+        viewers = switch(qtbot, second)
+    else:
+        app.save_session(str(tmp_path / "units.glu"), absolute_paths=False)
+        restored = restore(qtbot, monkeypatch, tmp_path / "units.glu")
+        viewers = restored.tab(len(restored.viewers) - 1)._solar_quicklook.viewers
+        spectrum = viewers["spectrum"].state
+        assert {layer.attribute.label for layer in spectrum.layers} == {"Exposure time"}
+        assert spectrum.y_axislabel == "Data values [ms]"
+    image = viewers["sji"][0].layers[0].state
+    assert (image.attribute.label, image.attribute_display_unit) == ("Exposure time", "ms")
+    assert (image.v_min, image.v_max) == (1.0, 9000.0)
 
 
 def test_a_restored_quicklook_has_its_panels_off_and_their_axes(app, qtbot, monkeypatch, tmp_path, irispy_test_files):

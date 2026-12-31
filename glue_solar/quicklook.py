@@ -2596,6 +2596,12 @@ def _reopen(app, tab, recipe, context=None):
                 _add_hidden(panel, data)
             else:
                 panel.add_data(data)
+        # each layer's attribute first, as a user picks it: the panel's display unit is one the attributes shown offer, and
+        # an image layer given its attribute and unit together converts its limits from the unit of the attribute before
+        for layer in panel.state.layers:
+            for each in layers:
+                if each["layer"] is layer.layer and "attribute" in each:
+                    layer.attribute = each["attribute"]
         panel.state.update_from_dict(state)
         for layer in list(panel.state.layers):
             new = layer.layer

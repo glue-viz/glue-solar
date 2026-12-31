@@ -251,20 +251,24 @@ def _index_ticks(axes, index, shown):
     return coord
 
 
-def _hide_flat_angles(axes, shape):
+def _hide_flat_angles(axes, data, own):
     """
-    Hide the tick labels of an angle that barely changes across the ``shape`` (x, y) shown beside another coordinate,
-    such as a raster's latitude along its steps, whose jitter WCSAxes labels at every crossing; beside two others both
-    angles go. Decided on the array's edges, so zooming keeps it.
+    Hide the tick labels of an angle that barely changes across the image of ``data`` along its numpy axes ``own``
+    (x, y) beside another coordinate, such as a raster's latitude along its steps, whose jitter WCSAxes labels at every
+    crossing. Decided on the array's edges, so zooming keeps it. Beside two others, or where a coordinate has no axis of
+    its own, such as the time of a raster's steps, only the axes' own keep theirs: WCSAxes would choose by their ticks.
     """
-    shown = [coord for coord in axes.coords if coord.coord_index is not None]  # the others are not on these axes
+    coords = list(axes.coords)[::-1]  # each numpy axis's own, as glue gives them, then those of none
+    shown = [coord for coord in coords if coord.coord_index is not None]  # the others are not on these axes
+    if len(shown) > 3 or len(coords) > data.ndim:
+        for axis, coord in enumerate(coords):
+            if axis not in own:
+                coord.set_ticklabel_position("")
+        return
     angles = [coord for coord in shown if coord.coord_type in ("longitude", "latitude")]
     if len(angles) != 2 or len(shown) == 2:  # an image of the two angles alone: both change across it
         return
-    if len(shown) > 3:
-        for coord in angles:
-            coord.set_ticklabel_position("")
-        return
+    shape = [data.shape[axis] for axis in own]
     x, y = (np.linspace(0, n - 1, 64) for n in shape)
     pixel = np.concatenate([
         np.column_stack([x, np.zeros(64)]), np.column_stack([x, np.full(64, shape[1] - 1)]),
@@ -457,7 +461,7 @@ class FrameTimeTool(Tool, HubListener):
             return
         if axes.coords is not self._flat_checked:  # glue reset the axes
             self._flat_checked = axes.coords
-            _hide_flat_angles(axes, [data.shape[att.axis] for att in shown])
+            _hide_flat_angles(axes, data, [att.axis for att in shown])
             if isinstance(data, PathData):
                 _diagram_axes(axes)
         sit_and_stare, panel = _sit_and_stare_raster(data), isinstance(self.viewer, QuicklookImageViewer)
