@@ -144,11 +144,12 @@ def test_the_line_moments_of_a_stack_give_irispys_map_of_each_scan(app, monkeypa
 def test_a_synthetic_ratio_gives_irispys_quantity(app, monkeypatch, tmp_path):
     """
     Two maps whose ratio is known give irispy's own quantity for it, here from a decreasing curve in a CSV table with
-    a header, picked with Browse…, the numerator and denominator swapped and the quantity typed: NaN for a ratio
-    outside the curve, a denominator of 0 or a missing sample.
+    a comment and a header, picked with Browse…, the numerator and denominator swapped and the quantity typed: NaN for
+    a ratio outside the curve, a denominator of 0 or a missing sample.
     """
     path = tmp_path / "ratio.csv"
-    path.write_text("log_t,ratio\n" + "".join(f"{x},{y}\n" for x, y in zip(LOG_NE[::-1], CURVE)))
+    rows = "".join(f"{x}, {y}\n" for x, y in zip(LOG_NE[::-1], CURVE))
+    path.write_text(f"# from CHIANTI\nlog_t, ratio\n{rows}")  # a comment of as many words as columns
     known = np.array([[CURVE[0], CURVE[13], CURVE[20], CURVE[40]], [0.1, 0.5, 0.3, 0.3]])
     values = np.array([[2.0, 4.0, 8.0, 0.5], [1.0, 16.0, 0.0, np.nan]])  # powers of 2: the ratio is exactly known
     over, under = Data(label="over"), Data(label="under")

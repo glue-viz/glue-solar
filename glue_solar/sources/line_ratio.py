@@ -3,6 +3,8 @@
 same grid, as a new dataset; from a table, or from CHIANTI's O IV ratio through fiasco.
 """
 
+import os
+
 import numpy as np
 from glue.core.component import Component
 from glue.core.data import Data
@@ -11,6 +13,7 @@ from qtpy import QtWidgets
 
 import astropy.units as u
 from astropy.io import ascii
+from astropy.utils.data import get_readable_fileobj
 
 from glue_solar import describe
 from glue_solar.glue_patches import layer_action
@@ -284,7 +287,9 @@ def _ask(datasets):
         path, name = table.text().strip(), quantity.currentText().strip()
         if not path or not name:
             raise ValueError("Pick a ratio table and name its quantity.")
-        curve = ascii.read(path)  # spaces or commas, an optional header line and # comments
+        with get_readable_fileobj(os.path.expanduser(path)) as file:
+            # without the # comments, as astropy takes one of as many words as there are columns for the header line
+            curve = ascii.read([line for line in file if not line.lstrip().startswith("#")])
         if len(curve.colnames) < 2:
             raise ValueError(f"{path} is not a table of two columns: the quantity and the theoretical ratio.")
         result = line_ratio(*picked, curve.columns[0], curve.columns[1], name)
