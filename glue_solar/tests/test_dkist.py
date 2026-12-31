@@ -207,17 +207,20 @@ def test_a_dkist_raster_opens_its_quicklook_and_labels_its_axes(qtbot, monkeypat
 
     app = bare_app_for(qtbot, monkeypatch)
     data, sit_and_stare = load_data(str(small_visp())), slit_raster(0.01)
-    app.data_collection.extend([data, sit_and_stare])
-    # an Image viewer of a raster's steps and slit labels the world axes glue gives them: the small raster's longitude,
-    # as it steps 0.06", a pixel along its slit, and a sit-and-stare raster's time
-    for raster, along in ((data, "Helioprojective Longitude"), (sit_and_stare, "Time")):
+    repeated, _ = repeated_raster(["stokes", "repeat", "step", "slit", "wave"])
+    app.data_collection.extend([data, sit_and_stare, repeated])
+    # an Image viewer of a raster's steps, and of its slit or wavelengths, has the world axes glue gives them on its
+    # bottom and left edges: the small raster's longitude, as it steps 0.06", a pixel along its slit, where WCSAxes put
+    # its time, and a sit-and-stare raster's time
+    for raster, along in ((data, "Helioprojective Longitude"), (sit_and_stare, "Time"), (repeated, "Lon")):
         viewer = app.new_data_viewer(ImageViewer, data=raster)
-        state, pixel = viewer.state, raster.pixel_component_ids
-        state.x_att = pixel[0]
-        viewer.figure.canvas.draw()
-        coords = viewer.axes.coords
-        assert state.x_att_world.label == coords[3].get_axislabel() == along
-        assert state.y_att_world.label == coords[2].get_axislabel() == "Helioprojective Latitude"
+        state, (*_, step, slit, wave) = viewer.state, raster.pixel_component_ids
+        for x, y in ((step, slit), (wave, step)):
+            state.x_att, state.y_att = x, y
+            viewer.figure.canvas.draw()
+            labels = {"".join(c.get_ticklabel_position()): c.get_axislabel() for c in viewer.axes.coords}
+            assert along in (state.x_att_world.label, state.y_att_world.label)
+            assert (labels["b#"], labels["l#"]) == (state.x_att_world.label, state.y_att_world.label)
     # the small raster's quicklook: map, virtual slit and the spectrum at the map's center, step 1 and slit pixel 5
     viewers = quicklook(app, [data])
     assert [[viewer.state.title for viewer in row] for row in viewers["rows"]] == [
