@@ -83,7 +83,8 @@ in "Time", and those at the point in "Analyze".
      - Move the dataset that leads the time to its frame nearest a typed time, with or without its date.
      -
    * - Coordinate → "Loop…"
-     - Play a range of the first slider, every Nth index, or back and forth.
+     - Play a range of the first slider, or of a DKIST dataset's of time, every Nth index, or back and
+       forth.
      -
    * - Coordinate → Point → "Clear point"
      - Remove the point until the next click.
@@ -223,15 +224,17 @@ image, toolbar or browser last clicked.
    * - Key
      - Action
    * - :kbd:`D`, :kbd:`F`
-     - A frame, exposure, step or scan back and on, round from the last to the first. On IRIS data
-       whose time a dataset leads, they move that dataset, whichever viewer of its observation you
-       press them in; otherwise the viewer's slider of the data's first axis.
+     - A frame, exposure, step or scan back and on, round from the last to the first. Where a dataset
+       leads the time, as on IRIS data or an SST cube (its scans), they move that dataset, whichever
+       viewer of its observation you press them in; otherwise the viewer's slider of the data's first
+       axis, or on a DKIST dataset that of its time, such as a raster's repeats (see
+       :ref:`glue_solar_users_guide_loading_dkist_datasets`). They leave the Stokes parameter of SST
+       and DKIST data, which has its slider.
    * - :kbd:`A`, :kbd:`S`
      - A wavelength back and on: the viewer's own wavelength slider, and in a quicklook the map's.
    * - :kbd:`Space`
      - Plays the time, as the leading dataset's slider does, along its loop if "Loop…" gave it one.
-       Pressed again, it pauses. With no dataset leading, it plays the viewer's slider of the data's
-       first axis.
+       Pressed again, it pauses. With no dataset leading, it plays the slider that D and F step.
    * - :kbd:`U`, :kbd:`L`
      - "Measure" and "Path diagram", while the toolbar has the keyboard, as every tool's key: click the
        toolbar first, such as its handle at the left end, or "Point" in a quicklook's.

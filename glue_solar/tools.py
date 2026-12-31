@@ -1697,21 +1697,16 @@ class _ColumnEntry(_RowEntry):
 def _first_slider(viewer):
     """
     glue-qt's slice slider of the Image viewer's first array axis (an IRIS dataset's frames, exposures, steps or
-    scans), a DKIST pair's of its time axis, or None where it has none, as while the viewer shows that axis.
+    scans), or a DKIST dataset's of time: a pair's time axis, another's repeats, else its steps or frames, never its
+    Stokes parameters; or None where it has none, as while the viewer shows that axis.
     """
-    sliders = viewer.options_widget().slice_helper._sliders
-    axis = describe.time_axis(viewer.state.reference_data) or 0
-    return sliders[axis] if axis < len(sliders) else None
-
-
-def _time_slider(viewer):
-    """
-    The viewer's `_first_slider`, or None where it is not of time, as a DKIST dataset's without its pair may be of its
-    Stokes parameters, which the menu Time is not for.
-    """
-    data = viewer.state.reference_data
-    timeless = isinstance(data, DKISTData) and (describe.time_axis(data) or 0) not in _time_axes(data)
-    return None if timeless else _first_slider(viewer)
+    data, sliders = viewer.state.reference_data, viewer.options_widget().slice_helper._sliders
+    axis = describe.time_axis(data)
+    axes = [axis or 0]
+    if axis is None and isinstance(data, DKISTData):
+        times, held = _time_axes(data), _held_axes(data)
+        axes = [*sorted(times & held), *sorted(times - held)]
+    return next((sliders[axis] for axis in axes if axis < len(sliders) and sliders[axis] is not None), None)
 
 
 class _PlayEntry(_CoordinateEntry):
@@ -1727,7 +1722,7 @@ class _PlayEntry(_CoordinateEntry):
         return self.menu.coordinator._master(describe.observation_key(data)) if describe.timed(data) else None
 
     def offered(self):
-        return self._master() is not None or _time_slider(self.viewer) is not None
+        return self._master() is not None or _first_slider(self.viewer) is not None
 
     def run(self, coordinator):
         KEYS[self.key](self.viewer.session)
@@ -1834,7 +1829,7 @@ class _LoopEntry(_CoordinateEntry):
     tool_tip = "Make the frame, exposure, step or scan slider's playback loop over a range"
 
     def offered(self):
-        return _time_slider(self.viewer) is not None
+        return _first_slider(self.viewer) is not None
 
     @messagebox_on_error("Could not loop")
     def run(self, coordinator):
@@ -2401,6 +2396,12 @@ def _pressed(session):
     return viewer, sync, sync._master(describe.observation_key(data)) if describe.timed(data) else None
 
 
+def _no_time(viewer):
+    """Say in glue's status bar that ``viewer``, if an Image viewer, has no slider for the keys that step the time."""
+    if isinstance(viewer, ImageViewer):
+        viewer.session.application.statusBar().showMessage(f"{viewer.window_title} has no slider of time")
+
+
 def _step(slider, delta):
     """Step a glue-qt slice slider, or None, by ``delta``, round from either end as its own step buttons do."""
     if slider is not None:
@@ -2422,6 +2423,8 @@ def _frame_key(delta, session):
     elif isinstance(viewer, ImageViewer) and (slider := _first_slider(viewer)) is not None:
         sync.lead(viewer.state.reference_data)
         _step(slider, delta)
+    else:
+        _no_time(viewer)
 
 
 def _wavelength_key(delta, session):
@@ -2456,6 +2459,8 @@ def _play_key(session):
     time = [slider for each, slider in sliders.items() if master is None or each.state.reference_data is master]
     if time and not playing:
         next((slider for slider in time if hasattr(slider, "_solar_loop")), time[0]).button_forw.click()
+    elif not playing:
+        _no_time(viewer)
 
 
 # The keys glue-solar gives viewers (`glue_solar.setup`), as glue-qt's keyboard shortcuts: functions of the session

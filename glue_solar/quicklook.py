@@ -1592,6 +1592,9 @@ class QuicklookImageViewer(ImageViewer):
         for action in [action for action in time.actions() if action.menu() is not None]:  # 'Point' and 'Blink'
             time.removeAction(action)
             more.menu().addAction(action)
+        steps, none = time.actions(), time.addAction("This panel has no slider of time")  # or it would open empty
+        none.setEnabled(False)
+        time.aboutToShow.connect(lambda: none.setVisible(not any(action.isVisible() for action in steps)))
         more.setCheckable(True)
 
         def press():

@@ -323,7 +323,7 @@ has one wavelength axis and two axes of position, besides any time and Stokes ax
 "Quicklook…" in its right-click menu. Its panels are those of the SST quicklook without the second
 map. That of a DKIST spectrograph's or a SPICE raster has no wavelength against time and no light
 curve, as the raster's time runs along its steps. A DKIST raster's shows its context imager too, if
-loaded (see :ref:`glue_solar_users_guide_loading_dkist_datasets`).
+loaded: for that and what its keys step, see :ref:`glue_solar_users_guide_loading_dkist_datasets`.
 
 For CRISPEX users
 -----------------

@@ -287,7 +287,8 @@ def test_the_menus_offer_what_can_act_on_the_data(bare_app, scans, irispy_test_f
         assert [action.text() for action in actions] == entries
         submenus = [[action.text() for action in action.menu().actions()] for action in actions[-2:]]
         assert submenus == [point, ["Set blink partner here", "Blink", "Blink interval"]]
-    assert [action.text() for action in tool_menu(viewers["map"], "solar:coordinate").actions()] == [*time, "Loop…"]
+    panel = [action.text() for action in tool_menu(viewers["map"], "solar:coordinate").actions()]
+    assert panel == [*time, "Loop…", "This panel has no slider of time"]
     for tool_id in ("solar:go_to_utc", "solar:point_curves", "solar:blink"):  # found by id, as a button
         assert viewers["map"].toolbar.tools[tool_id].tool_id == tool_id
     point = ["Clear point", POINT_CURVES]

@@ -405,18 +405,60 @@ def test_a_point_on_a_dkist_raster_s_default_view_keeps_its_clicked_wavelength(q
     assert group.subset_state.slices == [slice(2, 3), slice(None), slice(400, 401), slice(851, 852)]
 
 
-def test_the_time_menu_does_not_step_a_dkist_cube_s_stokes_parameters(qtbot, monkeypatch, tmp_path):
+def test_the_keys_and_the_time_menu_step_a_dkist_dataset_s_repeats_not_its_stokes_parameters(
+    qtbot, monkeypatch, tmp_path
+):
+    from qtpy.QtCore import Qt
+
+    from glue_solar.tests.helpers import press
+    from glue_solar.tests.test_quicklook import menu_action
+
+    def key_names(slider):
+        return [re.findall(r"key (\w+)", getattr(slider, f"button_{name}").toolTip()) for name in ("prev", "next", "forw")]
+
     app = bare_app_for(qtbot, monkeypatch)
-    with pytest.warns(UserWarning, match="0 of 2752 files"):
-        visp = load_data(str(asdf_alone(tmp_path, "croppable_visp")))
+    repeated, once = visp_like(repeats=3, stokes=4), visp_like(stokes=4)
+    app.data_collection.extend([repeated, once])
+    viewers = quicklook(app, [repeated])
+    for viewer in (viewers["map"], viewers["slit"]):
+        state, sliders = viewer.state, viewer.options_widget().slice_helper._sliders
+        # the keys, and their names on the buttons, were the Stokes slider's, and the menu was empty
+        assert offered(viewer)[:4] == ["Play or stop\tSpace", "Step back\tD", "Step on\tF", "Loop…"]
+        assert [key_names(slider) for slider in sliders[:2]] == [[[], [], []], [["D"], ["F"], ["Space"]]]
+        at = state.slices[1]
+        press(viewer, Qt.Key_F)
+        assert state.slices[:2] == (0, at + 1)
+        menu_action(viewer, "Step back\tD").trigger()
+        assert state.slices[:2] == (0, at)
+        for playing in (True, False):
+            press(viewer, Qt.Key_Space)
+            assert [slider._play_timer.isActive() for slider in sliders[:2]] == [False, playing]
+        press(viewer, Qt.Key_F)
+        qtbot.waitUntil(lambda: {v.state.slices[1] for v in (viewers["map"], viewers["slit"])} == {at + 1})
+    # without repeats its steps, which are its time, on the virtual slit; the map, which shows them, says it has none
+    viewers = quicklook(app, [once])
+    state = viewers["map"].state
+    assert offered(viewers["map"])[0] == "This panel has no slider of time (grayed)"
+    at = state.slices
+    for key in (Qt.Key_D, Qt.Key_F, Qt.Key_Space):
+        app.statusBar().clearMessage()
+        press(viewers["map"], key)
+        assert (state.slices, app.statusBar().currentMessage()) == (at, f"{state.title} has no slider of time")
+    state = viewers["slit"].state
+    at = state.slices[1]
+    press(viewers["slit"], Qt.Key_F)
+    assert state.slices[:2] == (0, (at + 1) % 3)
+    # a Cryo-NIRSP dataset's measurements at each step, and a VBI tile's frames, its first axis
+    with pytest.warns(UserWarning, match="CRYO-NIRSP BMPNP: 0 of 36 files"):
+        cryo = load_data(str(asdf_alone(tmp_path, "croppable_cryo")))
     with pytest.warns(UserWarning, match="VBI AJQWW: 0 of 27 files"):
         tile = load_data(str(asdf_alone(tmp_path, "large_vbi")))[4]
-    app.data_collection.extend([visp, tile])
-    stepped = {}
-    for data in (visp, tile):
-        entries = offered(app.new_data_viewer(ImageViewer, data=data))
-        stepped[data] = [text in entries for text in ("Step on\tF", "Loop…")]
-    assert stepped == {visp: [False, False], tile: [True, True]}  # its first axis, the Stokes parameters, and a tile's frames
+    app.data_collection.extend([cryo, tile])
+    for data, stepped in ((cryo, (0, 0, 1, 0, 0)), (tile, (1, 0, 0))):
+        viewer = app.new_data_viewer(ImageViewer, data=data)
+        assert {"Step on\tF", "Loop…"} <= {*offered(viewer)}
+        press(viewer, Qt.Key_F)
+        assert viewer.state.slices == stepped
 
 
 @small_visp_dated_2044
