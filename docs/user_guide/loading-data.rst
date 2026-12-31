@@ -220,14 +220,17 @@ names of their spectral windows::
     windows = read_spice_l2_fits("solo_L2_spice-n-ras-db_20200602T081733_V01_12583760-000.fits")
     data_collection["SPICE"] = windows["WINDOW0_70.51"]  # one of list(windows)
 
-It keeps its unit and coordinates, a slice of a cube too. Its masked samples are NaN, and dask's
+In a script, import ``glue_solar`` before you call ``qglue`` with a cube, or glue refuses it.
+
+A cube keeps its unit and coordinates, and so does a slice of one. Its masked samples are NaN, and dask's
 values are computed as they are viewed. Its uncertainty, metadata and extra coordinates are left
 out. A cube of one wavelength axis and two axes of position has a "Quicklook…" (see :ref:`Other
 spectral cubes <glue_solar_users_guide_sst_quicklook>`), and "Link helioprojective coordinates"
 links it by position to data seen from the same place, which for SPICE is Solar Orbiter's (see
 `Linking`_): a region drawn on a map reaches the cube, and one drawn on the cube reaches the map
-unless the cube's steps have their own time, as a SPICE raster's do. A DKIST dataset is an NDCube too:
-open its ASDF file instead (see `DKIST datasets`_), as only then does it follow the time and stay in a
+unless the cube's steps have their own time, as a SPICE raster's do. One drawn on irispy's cube of an
+IRIS raster still reaches the loaded slit-jaw images and rasters. A DKIST dataset is an NDCube too: open
+its ASDF file instead (see `DKIST datasets`_), as only then does it follow the time and stay in a
 session. Six things are missing:
 
 - **Line labels:** "Main lines" and "Lines in this range…" know no line at EUV wavelengths. For
@@ -239,7 +242,8 @@ session. Six things are missing:
   left out. Velocities are off by the difference, up to 12 km/s in eispac's own test raster.
 - **Time sync:** its panels follow no other dataset in time, nor others its. A slice along time and the
   slit shows longitude and latitude, not time, where the pointing drifts by a pixel or more; one along time
-  and wavelength shows longitude, not time, where it drifts at all.
+  and wavelength shows longitude, not time, where it drifts at all. Along the scans of irispy's cube both
+  show time.
 - **Sessions:** glue saves only a whole cube with FITS coordinates and values in memory. A session
   with a slice, a cube on a gWCS, one with a distortion or a table of coordinates, or dask's values fails
   to save, and is not kept as glue quits.

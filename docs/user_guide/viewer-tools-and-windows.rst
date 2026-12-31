@@ -192,7 +192,8 @@ closes its diagrams.
   image's pixels on a line of its own, for a path placed exactly.
 - **Path on other data…** places the path, by its helioprojective longitude and latitude, on the
   datasets you tick, such as the other windows and the slit-jaw images. It offers those seen from the
-  same place, and takes no path of a heliographic map, such as a synoptic one.
+  same place, but no raster whose steps have their own time, such as a DKIST one or irispy's cube, and
+  takes no path of a heliographic map, such as a synoptic one.
 
 Windows and keys
 ----------------
