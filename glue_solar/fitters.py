@@ -449,6 +449,16 @@ class GaussianConstantFitter(AstropyFitter1D):
             if setting["tie"] is None
         }
 
+    def set_constraint(self, parameter_name, value=None, fixed=None, limits=None):  # glue's, into `components`
+        settings = {
+            _name(name, index, self.components): setting
+            for index, (_, each) in enumerate(self.components)
+            for name, setting in each.items()
+            if setting["tie"] is None
+        }
+        given = {"value": value, "fixed": fixed, "limits": limits}
+        settings[parameter_name].update({key: to for key, to in given.items() if to is not None})
+
     def model_cls(self, **starts):  # glue's hook, given each parameter's start
         model = functools.reduce(operator.add, [leaf.copy() for leaf, _ in self.components])
         for index, (leaf, settings) in enumerate(self.components):

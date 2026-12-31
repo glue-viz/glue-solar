@@ -3459,6 +3459,19 @@ def test_a_line_with_two_equal_top_samples_starts_one_line():
     assert [model.mean_1, model.mean_2] == pytest.approx([1334.53, 1335.71], abs=0.01)
 
 
+def test_a_script_constrains_a_fit_as_glue_s_own():
+    x = 1402.2 + 0.0255 * np.arange(48)
+    fitter = GaussianConstantFitter(mean_1=1402.85)
+    fitter.set_constraint("mean_1", fixed=True)
+    fitter.set_constraint("amplitude_1", limits=(0, 40))
+    assert fitter.constraints["mean_1"] == {"value": 1402.85, "fixed": True, "limits": None}
+    model, _ = fitter.build_and_fit(x, 3 + models.Gaussian1D(50, 1402.8, 0.1)(x))
+    assert model.mean_1 == 1402.85
+    assert model.amplitude_1 <= 40
+    with pytest.raises(KeyError, match="mean"):  # the name of a line alone, not of one of a sum
+        fitter.set_constraint("mean", fixed=True)
+
+
 def test_a_fit_of_float32_values_stays_within_its_bounds():
     x = 1402.2 + 0.0255 * np.arange(48)
     fitter = GaussianConstantFitter()
