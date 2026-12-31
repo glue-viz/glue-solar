@@ -311,11 +311,13 @@ class _Settings(QtWidgets.QDialog):
             row = grid.rowCount()
             grid.addWidget(QtWidgets.QLabel(f"<b>{index}: {_label(leaf)}</b>"), row, 0, 1, 3 if roles(leaf) else 6)
             if roles(leaf):
-                rest, chosen = QtWidgets.QComboBox(editable=True), leaf.meta.get("chosen_rest")
+                # no wavelength typed is listed: the box would complete a shorter one typed over it to it
+                rest = QtWidgets.QComboBox(editable=True, insertPolicy=QtWidgets.QComboBox.NoInsert)
+                chosen = leaf.meta.get("chosen_rest")
                 shown = next((text for text, wave in self.choices.items() if wave == chosen), str(chosen))
-                items = list(self.choices) if shown in self.choices else [*self.choices, shown]
-                rest.addItems(items)
-                rest.setCurrentIndex(items.index(shown))
+                rest.addItems(self.choices)
+                rest.setCurrentIndex(rest.findText(shown))
+                rest.setEditText(shown)
                 rest.setEnabled(self.fitter.line_choices is not None)
                 rest.setToolTip(
                     "What this line's velocity is from. Automatic: the main line its center is of; else pick a main line"

@@ -61,7 +61,7 @@ from matplotlib.colors import to_hex, to_rgb
 from matplotlib.lines import Line2D
 from matplotlib.text import Text
 from qtpy.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt
-from qtpy.QtGui import QCursor, QDesktopServices, QIcon, QKeySequence, QWheelEvent
+from qtpy.QtGui import QCursor, QDesktopServices, QFocusEvent, QIcon, QKeySequence, QWheelEvent
 from qtpy.QtTest import QTest
 from qtpy.QtWidgets import (
     QApplication,
@@ -3988,6 +3988,12 @@ def test_a_line_s_rest_wavelength_is_picked_or_typed_in_settings(app, qtbot, mon
         assert shown(dialog) == ["Automatic"] * 2
         click(dialog, "Open…")
         assert shown(dialog) == ["1335.2", names[3]]
+        edit = dialog.rests[1].lineEdit()
+        QCoreApplication.sendEvent(edit, QFocusEvent(QEvent.FocusIn))  # with the focus, the box completes what is typed
+        for typed, completed in (("1335", "1335"), ("c ii 1334", "c ii 1334.5326")):  # to a line's name, not to 1335.2
+            edit.selectAll()
+            QTest.keyClicks(edit, typed)
+            assert shown(dialog) == [completed, names[3]]
         for text, said in (("k", "could not convert string to float: 'k'"), ("0", "line 1, 0 Å, is no positive number")):
             dialog.rests[1].setEditText(text)
             with pytest.raises(ValueError, match=said):
