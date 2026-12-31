@@ -113,19 +113,38 @@ def glue_order(wcs, shape, names=()):
     the time goes to them. Each other world axis goes to the pixel axis it changes most along, of those left.
     """
     types, matrix = wcs.world_axis_physical_types, np.asarray(wcs.axis_correlation_matrix)
-    pixel = np.repeat([[size // 2 for size in shape]], 2 * len(shape), axis=0)
-    for p, size in enumerate(shape):  # the two ends of each pixel axis, at the middle of the others
-        pixel[2 * p + 1, p], pixel[2 * p, p] = size - 1, 0
-    world = np.array(_wrapped(wcs, wcs.pixel_to_world_values(*pixel.T)), float)
+    hpc = [types.index(kind) for kind in _HPC if kind in types]
+    timed = matrix[types.index("time")] if "time" in types else np.zeros(len(shape), bool)
+    size = np.array(shape)
+    middle, low, high = size // 2, 0 * size, size - 1
+
+    def world_at(pixel):
+        return np.array(_wrapped(wcs, wcs.pixel_to_world_values(*pixel.T)), float)
+
+    def world_at_ends():  # the two ends of each pixel axis, at the middle of the others
+        pixel = np.repeat([middle], 2 * len(size), axis=0)
+        np.fill_diagonal(pixel[::2], low)
+        np.fill_diagonal(pixel[1::2], high)
+        return world_at(pixel)
+
+    world = world_at_ends()
+    if np.isnan(world[hpc]).any():
+        # exposures without a pointing there, which irispy keeps where IRIS lost them: the nearest that have one
+        exposures = np.where(timed, np.indices(np.where(timed, size, 1)).reshape(len(size), -1).T, middle)
+        pointed = exposures[np.isfinite(world_at(exposures)[hpc]).all(axis=0)]
+        if len(pointed):
+            middle = pointed[abs(pointed - middle).sum(axis=1).argmin()]
+            for p in np.flatnonzero(timed):
+                along = (np.delete(pointed, p, axis=1) == np.delete(middle, p)).all(axis=1)
+                low[p], high[p] = pointed[along, p][[0, -1]]
+            world = world_at_ends()
     span = np.nan_to_num(abs(world[:, 1::2] - world[:, ::2])) * matrix
     order = {}  # pixel axis: world axis
-    hpc = [types.index(kind) for kind in _HPC if kind in types]
     repeats = [p for p, name in enumerate(names) if _is_repeat(name)]
     span[np.ix_(hpc, repeats)] = 0
     if len(hpc) == 2 and span[hpc].any():  # not of one place, as a sliced NDCube's spectrum
         lon, lat = hpc
         pointing = np.hypot(span[lon], span[lat])
-        timed = matrix[types.index("time")] if "time" in types else np.zeros(len(shape), bool)
         first, *moving = sorted(map(int, np.flatnonzero(pointing)), key=lambda p: (timed[p], -pointing[p]))
         step = pointing[first] / max(shape[first] - 1, 1)  # a pixel along the slit
         if moving and pointing[moving[0]] >= step:

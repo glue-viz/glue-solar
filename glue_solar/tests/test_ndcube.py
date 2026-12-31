@@ -279,6 +279,17 @@ def test_irispy_s_cube_of_several_scans_opens_a_map_of_its_steps_and_slit(cut, s
     assert cube_axes(data) == (None, None, 3, 2, 1)
 
 
+@pytest.mark.parametrize(
+    ("lost", "cut"), [(slice(5, 8), np.s_[0]), (slice(4, 16), np.s_[:2])], ids=["end of a scan", "scan and a half"]
+)
+def test_irispy_s_cube_of_a_raster_with_lost_exposures_keeps_its_axes(lost, cut, stack_paths):
+    # IRIS loses some in a row, which have no pointing: the scan's steps showed their time, or its slit the longitude
+    longitudes = np.tile(500 + 2.0 * np.arange(8), (3, 1))
+    longitudes.flat[lost] = 0
+    data = loaded(irispy_cube(stack_paths, longitudes)[cut])
+    assert labels(data)[-3:] == ["Longitude", "Latitude", "Wavelength"]
+
+
 def test_irispy_s_cube_of_a_sit_and_stare_raster_opens_a_map_of_its_exposures(irispy_test_files):
     # of one scan, as irispy reads any one file, and less than a slit pixel of drift: its map was one pixel wide
     path = find_irispy_test_file(irispy_test_files, "iris_l2_20210905_001833_3620258102_raster_t000_r00000.fits")
