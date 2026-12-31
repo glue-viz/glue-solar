@@ -1311,16 +1311,35 @@ def keep_hpc_linked(data_collection, others=()):
     return " ".join(filter(None, map(days_apart, linked.values())))
 
 
+def _restore_units(data):
+    """
+    Give the derived attributes glue-solar adds to ``data`` their units again, of which a session keeps none: a viewer
+    that showed one did not open, the unit saved with it not among its choices.
+    """
+    saved = {cid.label: data.get_component(cid).units for cid in data.main_components}
+    name = next(iter(saved), "")
+    units = {f"{name} DN / s": "DN / s", f"{name} minus mean spectrum": saved.get(f"{name} mean spectrum")}
+    if per_rate := saved.get(f"{name} radiance per DN / s"):
+        units[f"{name} radiance"] = str(u.Unit(per_rate) * u.Unit("DN / s"))
+    for cid in data.derived_components:
+        if cid.label in units:
+            data.get_component(cid).units = units[cid.label]
+
+
 class _LinkedCollection:
     """
-    glue's data collection as a session restores it (`_keep_restored_links`), with its links as saved and its
-    `_Relinker`, as a live one's, quicklook or not: the datasets 'Link helioprojective coordinates' linked are
-    linked again through the next IRIS dataset once the one they were linked through is removed.
+    glue's data collection as a session restores it (`_keep_restored_links`), with its links as saved, the units of its
+    derived attributes (`_restore_units`) and its `_Relinker`, as a live one's, quicklook or not: the datasets 'Link
+    helioprojective coordinates' linked are linked again through the next IRIS dataset once the one they were linked
+    through is removed.
     """
 
     @staticmethod
     def __setgluestate__(rec, context):
         collection = context.dispatch.get_version(DataCollection, rec.get("_protocol", 1))(rec, context)
+        for data in collection:
+            if isinstance(data, Data):  # not a path's diagram
+                _restore_units(data)
         _relinker(collection)
         for data in _linked_to_iris(collection):  # glue restores a plain WCS: lock it as `link_hpc` did
             if type(data.coords) is WCS:

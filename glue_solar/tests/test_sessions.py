@@ -269,22 +269,27 @@ def test_a_session_restores_the_metadata_of_a_raster_and_a_slit_jaw_image(irispy
         assert _pointing(restored[1].meta, 5) == _pointing(sji.meta, 5)  # the Frame time tooltip
 
 
-def test_sessions_lose_the_units_of_derived_attributes(scan_path):
-    """
-    The canary for the user guide's sentence (known-issues.rst, Saving) that glue-core 1.28.0 does not save them: once a
-    glue release does, this fails and that sentence goes.
-    """
+def test_a_session_restores_the_units_of_derived_attributes(app, qtbot, monkeypatch, tmp_path, scan_path):
+    # glue-core 1.28.0 saves none: a viewer that shows one did not open, its display unit not among its choices
     [raster] = raster_data([scan_path], ["Si IV 1403"])
-    derived = [
-        f"{raster.main_components[0].label} DN / s",
-        radiometric_calibration(raster).label,
-        subtract_mean_spectrum(raster).label,
+    name = raster.main_components[0].label
+    radiometric_calibration(raster)
+    subtract_mean_spectrum(raster)
+    app.data_collection.append(raster)
+    given = []
+    for label in (f"{name} DN / s", f"{name} radiance", f"{name} minus mean spectrum"):
+        image, profile = (app.new_data_viewer(kind, data=raster) for kind in (ImageViewer, ProfileViewer))
+        image.layers[0].state.attribute = profile.layers[0].state.attribute = raster.id[label]
+        given.append((image.layers[0].state.attribute_display_unit, profile.axes.get_ylabel()))
+    rate, radiance = "DN / s", "erg / (Angstrom s sr cm2)"
+    assert given == [(unit, f"Data values [{unit}]") for unit in (rate, radiance, rate)]
+    app.save_session(str(tmp_path / "units.glu"))
+    restored = restore(qtbot, monkeypatch, tmp_path / "units.glu")
+    images, profiles = restored.viewers[0][::2], restored.viewers[0][1::2]
+    assert given == [
+        (image.layers[0].state.attribute_display_unit, profile.axes.get_ylabel())
+        for image, profile in zip(images, profiles, strict=True)
     ]
-    assert all(raster.get_component(raster.id[label]).units for label in derived)
-    [restored] = next(twice(DataCollection([raster])))
-    for label in derived:
-        assert not restored.get_component(restored.id[label]).units
-        np.testing.assert_array_equal(restored[label], raster[label])
 
 
 def test_a_session_reads_each_raster_file_once_for_all_its_windows(monkeypatch, stack_paths):
