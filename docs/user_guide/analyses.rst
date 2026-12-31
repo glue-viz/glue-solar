@@ -139,11 +139,14 @@ model has free parameters is not fitted, as with "Fit". A large window takes min
 of memory.
 
 The result, such as ``<label> Moffat fit <rest>``, holds for each line ``i`` its ``velocity_i`` and
-``fwhm_velocity_i`` in km / s, from the rest wavelength, its ``fwhm_i`` in Angstrom and its
+``fwhm_velocity_i`` in km / s, from :ref:`its own rest wavelength
+<glue_solar_users_guide_iris_fit_rest_wavelengths>`, its ``fwhm_i`` in Angstrom and its
 ``integrated_intensity_i``. Then comes ``quality``: 0 for a good fit, 1 for none (too few samples),
 2 where the fitter did not converge, 3 where a parameter stopped at a bound and 4 where the spectrum
 has samples left out, missing or saturated. Then comes each parameter of the model. Each map but
-``quality`` has ``<map> error``, from the fit's covariance.
+``quality`` has ``<map> error``, from the fit's covariance. Where the lines' rest wavelengths differ, the
+name gives each line's in order, such as ``C II 1336 … Gaussian + Gaussian fit 1334.5326 + 1335.7079``, as
+does ``meta['fit_rest_wavelengths']``, with ``None`` for a background.
 
 Three of its maps open side by side, those of the model's first line: ``integrated_intensity_i``,
 ``velocity_i`` and ``fwhm_velocity_i``. For another line's or a parameter's, pick it as the layer's
@@ -214,21 +217,21 @@ multiplying. For C II 1334.53 Å and its 1335.66 and 1335.71 Å blend:
 2. Tie ``mean_2`` to ``mean_1`` by 1.1305, and ``mean_3`` to ``mean_1`` by 1.1756.
 3. Give each amplitude the lower bound 0, press "OK", drag over 1334.1 to 1336.2 Å and press "Fit".
 
-The report under the button gives each parameter, then each line's center and velocity, its
-``fwhm_velocity_i`` and its ``integrated_intensity_i``, as the maps of "Fit every spectrum" do. Each
-has its standard deviation, from the fit's covariance, unless a fixed or tied parameter enters it.
-The report starts with "Not converged", and why, where the fitter gave up: try another range, or
-give starts. The fit is drawn over the spectrum in a darker shade of its color, with each line on
-the background dashed; "Clear" removes them. Once the spectrum changes, as where the point moves, the
-curves go and the report, which stays, says so, or the fit of "Fit every spectrum" there takes their
-place. A line without a start begins at one of the most prominent peaks: emission peaks only where each
-such line's amplitude has a lower bound of 0 or more, and absorption peaks only where each has an upper
-bound of 0 or less. One whose center has bounds begins within them. Each line then starts at its peak
-among the samples nearer its center than any other line's, so give a blend's lines starts or ties. A
-line on its own whose amplitude has no start and no bounds is fitted in emission and in absorption, and
-the closer fit kept; how far each fit's center is from its start, where you gave one, counts too. Give
-the amplitude a lower bound of 0 for emission alone. The fit can be made with the x unit in Å or
-``km / s``, the starts, bounds and separations then in it.
+The report under the button gives each parameter, then each line's center, its velocity and the rest
+wavelength that is from, its ``fwhm_velocity_i`` and its ``integrated_intensity_i``, as the maps of "Fit
+every spectrum" do. Each has its standard deviation, from the fit's covariance, unless a fixed or tied
+parameter enters it. The report starts with "Not converged", and why, where the fitter gave up: try
+another range, or give starts. The fit is drawn over the spectrum in a darker shade of its color, with
+each line on the background dashed; "Clear" removes them. Once the spectrum changes, as where the point
+moves, the curves go and the report, which stays, says so, or the fit of "Fit every spectrum" there
+takes their place. A line without a start begins at one of the most prominent peaks: emission peaks only
+where each such line's amplitude has a lower bound of 0 or more, and absorption peaks only where each
+has an upper bound of 0 or less. One whose center has bounds begins within them. Each line then starts
+at its peak among the samples nearer its center than any other line's, so give a blend's lines starts or
+ties. A line on its own whose amplitude has no start and no bounds is fitted in emission and in
+absorption, and the closer fit kept; how far each fit's center is from its start, where you gave one,
+counts too. Give the amplitude a lower bound of 0 for emission alone. The fit can be made with the x
+unit in Å or ``km / s``, the starts, bounds and separations then in it.
 
 **Saving a model.** "Save…" in Settings writes the components and every start, "Fixed", bound and
 tie to a file, and "Open…" reads one back. Its values are in the x unit it was made in.
@@ -238,6 +241,31 @@ tie to a file, and "Open…" reads one back. Its values are in the x unit it was
 both in emission. The model is then two Gaussians on a constant, one for each emission peak (k2v and
 k2r, or h2v and h2r). Fit the other line in its own range. For the peaks' and line centers'
 positions without a fit, use "IRIS: Mg II features…".
+
+.. _glue_solar_users_guide_iris_fit_rest_wavelengths:
+
+**Each line's rest wavelength.** The center of each line you fitted picks the rest wavelength its
+velocity is from, in the report and then in every spectrum of the maps:
+
+- the window's (see `Rest wavelength`_), for a center within 200 km / s of it and nearer it than any other
+  main line of its ion, so that a second, shifted component of a line is measured from that line. For a
+  neutral atom's line, such as O I 1355.5977 Å, whose components are not shifted so far, within 40 km / s;
+- else that of the nearest main line: one of the window's ion within 200 km / s of the center, such as
+  C II 1334.5326 Å in ``C II 1336`` or Mg II h in ``Mg II k 2796``, or another ion's within 50 km / s, such
+  as O IV 1401.157 Å in ``Si IV 1403`` or C I 1355.8483 Å in ``O I 1356``. C II 1335.66 and 1335.71 Å are a
+  blend, taken as the stronger, 1335.7079 Å;
+- else the window's, as for a line that is not a main line.
+
+Ni II 1393.33 and Fe II 1392.817 Å, within 250 km / s of Si IV 1393.76 Å, could be shifted components of
+it, so in ``Si IV 1394`` they are measured from it. To have one from its own, tie its center to the Si IV
+line's by the separation of the two, -0.43 Å for Ni II, as the C II example above ties its blend.
+
+Fe XXI 1354.08 Å in ``O I 1356`` is measured from its own rest wavelength only within 50 km / s to the
+blue and 23 to the red, where C I 1354.2889 Å is nearer. For its flows in a flare, set the window's rest
+wavelength to 1354.08 Å: its components are then its own from 480 km / s to the blue to 280 to the red.
+
+A rest wavelength set with "Set rest wavelength…" is that of the main line within 50 km / s of it, and the
+other main lines move by as many Å, as the file's wavelengths are then off for them all.
 
 **Rest wavelength from a measured line.** Level 2 wavelengths can be off by 5 to 10 km / s, and the
 FUV and NUV drift apart. Measure the offset in a quicklook's spectrum panel, on a line nearly at
@@ -263,7 +291,8 @@ Rest wavelength
 ---------------
 
 The line maps, the Profile viewer's :ref:`Doppler velocity <glue_solar_users_guide_iris_velocity>`
-and the cursor readout's velocity take a window's rest wavelength. It is the one set with "Set rest
+and the cursor readout's velocity take a window's rest wavelength; a fit of several lines takes
+:ref:`one for each <glue_solar_users_guide_iris_fit_rest_wavelengths>`. It is the one set with "Set rest
 wavelength…" in the window's right-click menu. The dialog lists the main lines within the window and
 takes a wavelength within the window, typed in Å; a blank one removes it. A script can set
 ``meta['rest_wavelength']``, in Å, too. With none set, it is:
