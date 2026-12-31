@@ -49,7 +49,7 @@ from sunpy.coordinates import get_earth
 
 from glue_solar import describe, glue_patches
 from glue_solar.conftest import find_irispy_test_file, int16_copy
-from glue_solar.quicklook import coordinator, quicklook
+from glue_solar.quicklook import QuicklookImageViewer, coordinator, quicklook
 from glue_solar.regrid import regrid_on_time
 from glue_solar.sources.dkist import DKISTWCS, DKISTData, _close, _data, _SlitAt, _SlitPlace, dkist_data, glue_order
 from glue_solar.sources.dkist_actions import frame_quality_dkist
@@ -405,18 +405,154 @@ def test_a_point_on_a_dkist_raster_s_default_view_keeps_its_clicked_wavelength(q
     assert group.subset_state.slices == [slice(2, 3), slice(None), slice(400, 401), slice(851, 852)]
 
 
-def test_the_time_menu_does_not_step_a_dkist_cube_s_stokes_parameters(qtbot, monkeypatch, tmp_path):
+def test_the_keys_and_the_time_menu_step_a_dkist_dataset_s_repeats_not_its_stokes_parameters(
+    qtbot, monkeypatch, tmp_path
+):
+    from qtpy.QtCore import Qt
+
+    from glue_solar.tests.helpers import press
+    from glue_solar.tests.test_quicklook import menu_action
+
+    def key_names(slider):
+        return [re.findall(r"key (\w+)", getattr(slider, f"button_{name}").toolTip()) for name in ("prev", "next", "forw")]
+
     app = bare_app_for(qtbot, monkeypatch)
-    with pytest.warns(UserWarning, match="0 of 2752 files"):
-        visp = load_data(str(asdf_alone(tmp_path, "croppable_visp")))
+    repeated, once = visp_like(repeats=3, stokes=4), visp_like(stokes=4)
+    app.data_collection.extend([repeated, once])
+    viewers = quicklook(app, [repeated])
+    for viewer in (viewers["map"], viewers["slit"]):
+        state, sliders = viewer.state, viewer.options_widget().slice_helper._sliders
+        # the keys, and their names on the buttons, were the Stokes slider's, and the menu was empty
+        assert offered(viewer)[:4] == ["Play or stop\tSpace", "Step back\tD", "Step on\tF", "Loop…"]
+        assert [key_names(slider) for slider in sliders[:2]] == [[[], [], []], [["D"], ["F"], ["Space"]]]
+        at = state.slices[1]
+        press(viewer, Qt.Key_F)
+        assert state.slices[:2] == (0, at + 1)
+        menu_action(viewer, "Step back\tD").trigger()
+        assert state.slices[:2] == (0, at)
+        for playing in (True, False):
+            press(viewer, Qt.Key_Space)
+            assert [slider._play_timer.isActive() for slider in sliders[:2]] == [False, playing]
+        press(viewer, Qt.Key_F)
+        qtbot.waitUntil(lambda: {v.state.slices[1] for v in (viewers["map"], viewers["slit"])} == {at + 1})
+
+    def playing():
+        return [v.options_widget().slice_helper._sliders[1]._play_timer.isActive() for v in (viewers["map"], slit)]
+
+    # a second panel's Space pauses the first's, where both then played
+    slit = viewers["slit"]
+    press(viewers["map"], Qt.Key_Space)
+    assert playing() == [True, False]
+    press(slit, Qt.Key_Space)
+    assert playing() == [False, False]
+    # without repeats its steps, which are its time, by the virtual slit's slider, pressed on whichever panel, as on
+    # IRIS data; the map, which shows them, has nothing to loop
+    viewers = quicklook(app, [once])
+    slit = viewers["slit"]
+    play = slit.options_widget().slice_helper._sliders[1]._play_timer
+    assert offered(viewers["map"])[:3] == ["Play or stop\tSpace", "Step back\tD", "Step on\tF"]
+    assert "Loop…" not in offered(viewers["map"])
+    for viewer in (viewers["map"], slit, viewers["spectra"][0]):
+        at = slit.state.slices[1]
+        press(viewer, Qt.Key_F)
+        assert slit.state.slices[:2] == (0, (at + 1) % 3)
+        press(viewer, Qt.Key_Space)
+        assert play.isActive()
+        press(viewers["map"], Qt.Key_Space)
+        assert not play.isActive()
+    # an image without other axes has nothing to step, as an analysis's map
+    flat = Data(label="flat", x=np.ones((3, 4)))
+    app.data_collection.append(flat)
+    viewer = app.new_data_viewer(QuicklookImageViewer, data=flat)
+    assert offered(viewer)[0] == "This panel has no slider of time (grayed)"
+    for key in (Qt.Key_D, Qt.Key_F, Qt.Key_Space):
+        app.statusBar().clearMessage()
+        press(viewer, key)
+        assert app.statusBar().currentMessage() == f"{viewer.window_title} has no slider of time"
+    # a Cryo-NIRSP dataset's measurements at each step, and a VBI tile's frames, its first axis
+    with pytest.warns(UserWarning, match="CRYO-NIRSP BMPNP: 0 of 36 files"):
+        cryo = load_data(str(asdf_alone(tmp_path, "croppable_cryo")))
     with pytest.warns(UserWarning, match="VBI AJQWW: 0 of 27 files"):
         tile = load_data(str(asdf_alone(tmp_path, "large_vbi")))[4]
-    app.data_collection.extend([visp, tile])
-    stepped = {}
-    for data in (visp, tile):
-        entries = offered(app.new_data_viewer(ImageViewer, data=data))
-        stepped[data] = [text in entries for text in ("Step on\tF", "Loop…")]
-    assert stepped == {visp: [False, False], tile: [True, True]}  # its first axis, the Stokes parameters, and a tile's frames
+    app.data_collection.extend([cryo, tile])
+    for data, stepped in ((cryo, (0, 0, 1, 0, 0)), (tile, (1, 0, 0))):
+        viewer = app.new_data_viewer(ImageViewer, data=data)
+        assert {"Step on\tF", "Loop…"} <= {*offered(viewer)}
+        press(viewer, Qt.Key_F)
+        assert viewer.state.slices == stepped
+
+
+def test_the_keys_move_the_other_panels_of_a_dkist_dataset_only_where_the_point_holds_its_time(qtbot, monkeypatch):
+    from qtpy.QtCore import Qt
+
+    from glue_solar.tests.helpers import press
+    from glue_solar.tests.test_quicklook import menu_action
+
+    app = bare_app_for(qtbot, monkeypatch)
+    repeated, tile = visp_like(repeats=3, stokes=4), vbi_like("tile", program="other")
+    app.data_collection.extend([repeated, tile])
+    viewers = quicklook(app, [repeated])
+    pair, point = (viewers["map"], viewers["slit"]), coordinator(app.data_collection).point
+
+    def played(viewers, axis):
+        """Which of ``viewers`` play, once Space is pressed on each in turn; all then stopped."""
+        for viewer in viewers:
+            press(viewer, Qt.Key_Space)
+        timers = [viewer.options_widget().slice_helper._sliders[axis]._play_timer for viewer in viewers]
+        playing = [timer.isActive() for timer in timers]
+        for timer in timers:
+            timer.stop()
+        return playing
+
+    # on λ–time, which shows the repeats, the keys step them on the others, not its own slider of the raster's steps
+    waves, steps = viewers["wavelength"], [viewer.state.slices[2] for viewer in pair]
+    assert "Loop…" not in offered(waves)
+    at = pair[0].state.slices[1]
+    press(waves, Qt.Key_F)
+    qtbot.waitUntil(lambda: {viewer.state.slices[1] for viewer in pair} == {at + 1})
+    assert [viewer.state.slices[2] for viewer in pair] == steps
+    assert played(pair, 1) == [False, False]
+    # what λ–time or a spectrum, without a slider of their own, played, they pause after Clear point too, then only say so
+    for viewer in (waves, viewers["spectra"][0]):
+        slide(pair[0], 1, at + 1)
+        press(viewer, Qt.Key_Space)
+        timers = [each.options_widget().slice_helper._sliders[1]._play_timer for each in pair]
+        assert [timer.isActive() for timer in timers].count(True) == 1
+        menu_action(pair[0], "Clear point").trigger()
+        app.statusBar().clearMessage()
+        press(viewer, Qt.Key_Space)
+        assert ([timer.isActive() for timer in timers], app.statusBar().currentMessage()) == ([False, False], "")
+        press(viewer, Qt.Key_Space)
+        assert not any(timer.isActive() for timer in timers)
+        assert app.statusBar().currentMessage() == f"{viewer.window_title} has no slider of time"
+        coordinator(app.data_collection).group.subset_state = point
+        qtbot.waitUntil(lambda: coordinator(app.data_collection).point is not None)
+    # each panel is at its own repeat once the point is cleared, and has its own playback
+    menu_action(pair[0], "Clear point").trigger()
+    for viewer in pair:
+        slide(viewer, 1, at + 1)
+    press(pair[0], Qt.Key_F)
+    qtbot.wait(50)
+    assert [viewer.state.slices[1] for viewer in pair] == [(at + 2) % 3, at + 1]
+    assert played(pair, 1) == [True, True]
+    # as have two viewers of a tile, with or without a point, which is a pixel in every frame
+    pair = [app.new_data_viewer(ImageViewer, data=tile) for _ in range(2)]
+    assert played(pair, 0) == [True, True]
+    coordinator(app.data_collection).group.subset_state = PixelSubsetState(tile, [slice(None), slice(3, 4), slice(5, 6)])
+    assert coordinator(app.data_collection).point.reference_data is tile
+    assert played(pair, 0) == [True, True]
+    # a spectrum's keys play a panel of its own tab, not a viewer opened before in another, which the point moves too
+    once = visp_like(stokes=4)
+    app.data_collection.append(once)
+    app.new_tab()
+    hidden = app.new_data_viewer(ImageViewer, data=once)
+    viewers = quicklook(app, [once])
+    assert hidden.parent().mdiArea() is not app.current_tab
+    press(viewers["spectra"][0], Qt.Key_Space)
+    sliders = [viewer.options_widget().slice_helper._sliders[1] for viewer in (hidden, viewers["slit"])]
+    assert [slider._play_timer.isActive() for slider in sliders] == [False, True]
+    press(viewers["map"], Qt.Key_Space)
+    assert not any(slider._play_timer.isActive() for slider in sliders)
 
 
 @small_visp_dated_2044

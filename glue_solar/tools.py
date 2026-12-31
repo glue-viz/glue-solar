@@ -1694,28 +1694,52 @@ class _ColumnEntry(_RowEntry):
     label, back = "Column", 2  # along the slit
 
 
+def _play_axes(data):
+    """
+    The array axes of ``data`` whose slider moves its time, first to last: a time axis, else the first axis; of a DKIST
+    dataset open alone its repeats, or without any its steps or frames, never its Stokes parameters.
+    """
+    axis = describe.time_axis(data)
+    if axis is None and isinstance(data, DKISTData):
+        times, held = {each for each in _time_axes(data) if data.shape[each] > 1}, _held_axes(data)
+        return sorted(times & held) or sorted(times - held)
+    return [axis or 0]
+
+
 def _first_slider(viewer):
     """
     glue-qt's slice slider of the Image viewer's first array axis (an IRIS dataset's frames, exposures, steps or
-    scans), a DKIST pair's of its time axis, or None where it has none, as while the viewer shows that axis.
+    scans), or a DKIST dataset's of time (`_play_axes`); or None where it has none, as while the viewer shows that axis.
     """
     sliders = viewer.options_widget().slice_helper._sliders
-    axis = describe.time_axis(viewer.state.reference_data) or 0
-    return sliders[axis] if axis < len(sliders) else None
+    axes = _play_axes(viewer.state.reference_data)
+    return next((sliders[axis] for axis in axes if axis < len(sliders) and sliders[axis] is not None), None)
 
 
-def _time_slider(viewer):
+def _time_sliders(viewer, sync, master=None):
     """
-    The viewer's `_first_slider`, or None where it is not of time, as a DKIST dataset's without its pair may be of its
-    Stokes parameters, which the menu Time is not for.
+    The `_first_slider` of each Image viewer that the keys play or step, pressed on ``viewer``, its own first: those of
+    ``master``, the time master of its observation; or where none leads, its own, and those of the panels that the point
+    moves with it on a DKIST dataset, as a raster's map and virtual slit, those of its tab first, or of the maps opened
+    beside it.
     """
     data = viewer.state.reference_data
-    timeless = isinstance(data, DKISTData) and (describe.time_axis(data) or 0) not in _time_axes(data)
-    return None if timeless else _first_slider(viewer)
+    if master is None and isinstance(data, DKISTData):
+        # a point outside its quicklook leaves the steps or frames free, each viewer at its own
+        point = sync.point if sync._follows(viewer) else None
+        tied = getattr(point, "reference_data", None) is data
+        tied = tied and all(point.slices[axis].start is not None for axis in _play_axes(data))
+        tab = viewer.parent().mdiArea()
+        others = sorted(sync._viewers_of(data), key=lambda each: each.parent().mdiArea() is not tab) if tied else []
+    else:
+        others = sync.beside(viewer) if master is None else sync._viewers_of(master)
+    viewers = [each for each in dict.fromkeys([viewer, *others]) if isinstance(each, ImageViewer)]
+    sliders = [_first_slider(each) for each in viewers if master in (None, each.state.reference_data)]
+    return [slider for slider in sliders if slider is not None]
 
 
 class _PlayEntry(_CoordinateEntry):
-    """A key of `KEYS` as an entry, for the observation's time master, or without one the viewer's `_first_slider`."""
+    """A key of `KEYS` as an entry, for the observation's time master, or without one the viewer's `_time_sliders`."""
 
     tool_id = "solar:play"
     action_text = "Play or stop\tSpace"
@@ -1727,7 +1751,7 @@ class _PlayEntry(_CoordinateEntry):
         return self.menu.coordinator._master(describe.observation_key(data)) if describe.timed(data) else None
 
     def offered(self):
-        return self._master() is not None or _time_slider(self.viewer) is not None
+        return self._master() is not None or bool(_time_sliders(self.viewer, self.menu.coordinator))
 
     def run(self, coordinator):
         KEYS[self.key](self.viewer.session)
@@ -1834,7 +1858,7 @@ class _LoopEntry(_CoordinateEntry):
     tool_tip = "Make the frame, exposure, step or scan slider's playback loop over a range"
 
     def offered(self):
-        return _time_slider(self.viewer) is not None
+        return _first_slider(self.viewer) is not None
 
     @messagebox_on_error("Could not loop")
     def run(self, coordinator):
@@ -2061,8 +2085,7 @@ class SaveSequenceTool(_SaveEntry, Tool):
         if slider is _first_slider(viewer):
             sync.lead(data)  # as playing it does, or the time sync would put it back at each frame
         master = sync._master(describe.observation_key(data)) if describe.timed(data) else None
-        masters = sync.beside(viewer) if master is None else sync._viewers_of(master)
-        for each in [s for _, s in sliders] + [_first_slider(v) for v in masters if isinstance(v, ImageViewer)]:
+        for each in [s for _, s in sliders] + _time_sliders(viewer, sync, master):
             if each is not None and each._play_timer.isActive():
                 each.button_stop.click()
         per_frame = [ls for ls in state.layers if ls.layer is data and not getattr(ls, "stretch_global", True)]
@@ -2401,6 +2424,11 @@ def _pressed(session):
     return viewer, sync, sync._master(describe.observation_key(data)) if describe.timed(data) else None
 
 
+def _no_time(viewer):
+    """Say in glue's status bar, for 5 s as the next key may have one, that ``viewer`` has no slider of time."""
+    viewer.session.application.statusBar().showMessage(f"{viewer.window_title} has no slider of time", 5000)
+
+
 def _step(slider, delta):
     """Step a glue-qt slice slider, or None, by ``delta``, round from either end as its own step buttons do."""
     if slider is not None:
@@ -2411,17 +2439,19 @@ def _step(slider, delta):
 def _frame_key(delta, session):
     """
     D and F: move the time master of the active viewer's observation a frame, exposure, step or scan back or on, round
-    from either end, as Go to UTC moves it, and the others follow; without one, the viewer's own first slider, whose
-    data then leads, as from its buttons.
+    from either end, as Go to UTC moves it, and the others follow; without one, the first of `_time_sliders`, whose data
+    then leads, as from its buttons.
     """
     viewer, sync, master = _pressed(session)
     if master is not None:
         index, _ = sync._timing(master)
         # a DKIST pair's
         sync.move_master(master, (index + delta) % master.shape[describe.time_axis(master) or 0])
-    elif isinstance(viewer, ImageViewer) and (slider := _first_slider(viewer)) is not None:
+    elif sliders := _time_sliders(viewer, sync):
         sync.lead(viewer.state.reference_data)
-        _step(slider, delta)
+        _step(sliders[0], delta)
+    else:
+        _no_time(viewer)
 
 
 def _wavelength_key(delta, session):
@@ -2443,19 +2473,22 @@ def _wavelength_key(delta, session):
 
 def _play_key(session):
     """
-    Space: play the first slider of a viewer of the time master, one with a loop first, or without one the active
-    viewer's, or pause any of these playing.
+    Space: play the first slider of a viewer of the time master, one with a loop first, or without one such of the
+    `_time_sliders`, or pause any of these playing.
     """
     viewer, sync, master = _pressed(session)
-    viewers = dict.fromkeys([viewer, *(sync.beside(viewer) if master is None else sync._viewers_of(master))])
-    sliders = {each: _first_slider(each) for each in viewers if isinstance(each, ImageViewer)}
-    sliders = {each: slider for each, slider in sliders.items() if slider is not None}
-    playing = [slider for slider in sliders.values() if slider._play_timer.isActive()]
+    time, data = _time_sliders(viewer, sync, master), viewer.state.reference_data
+    sliders = [*time, *_time_sliders(viewer, sync)]
+    if not sliders and isinstance(data, DKISTData):  # what it played while the point tied them, since cleared
+        panels = [each for each in sync._viewers_of(data) if isinstance(each, ImageViewer)]
+        sliders = [slider for slider in map(_first_slider, panels) if slider is not None]
+    playing = [slider for slider in {*sliders} if slider._play_timer.isActive()]
     for slider in playing:
         slider.button_stop.click()
-    time = [slider for each, slider in sliders.items() if master is None or each.state.reference_data is master]
     if time and not playing:
         next((slider for slider in time if hasattr(slider, "_solar_loop")), time[0]).button_forw.click()
+    elif not playing and master is None:  # under a master the panel pressed may have its own slider of time
+        _no_time(viewer)
 
 
 # The keys glue-solar gives viewers (`glue_solar.setup`), as glue-qt's keyboard shortcuts: functions of the session
