@@ -181,9 +181,10 @@ next to the ASDF file: a view reads only the parts of the files it shows.
   with their noise level, as an SST cube's, at the quieter end of the wavelengths.
 - :kbd:`D`, :kbd:`F`, :kbd:`Space` and the Time menu step and play a raster's repeats, or
   Cryo-NIRSP's measurements. Change the Stokes parameter with its slider. On a raster without
-  repeats, they move the virtual slit along the steps; its map has no slider of time, and the status
-  bar says so. With the context imager loaded, they move the dataset that leads the time: the raster
-  along its steps, or the imager. Change the repeat with its slider then.
+  repeats, they step the virtual slit along the raster's steps, if that panel was clicked last. On
+  the map, which shows every step, they move nothing: the status bar says that the map has no slider
+  of time, as its Time menu does. With the context imager loaded, they move the dataset that leads
+  the time: the raster along its steps, or the imager. Change the repeat with its slider then.
 - A Profile viewer's "Main lines" mark the lines ground-based telescopes observe, such as Ca II
   854.2 nm, Fe XIII 1074.7 nm and He I 1083.0 nm, at NIST's wavelengths. They are in air or vacuum
   as the dataset's ``WAVEREF`` says, DKIST's being in air. "Lines in this range…" lists them, and

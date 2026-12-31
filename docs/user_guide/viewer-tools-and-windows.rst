@@ -229,7 +229,8 @@ image, toolbar or browser last clicked.
        viewer of its observation you press them in; otherwise the viewer's slider of the data's first
        axis, or on a DKIST dataset that of its time, such as a raster's repeats (see
        :ref:`glue_solar_users_guide_loading_dkist_datasets`). They leave the Stokes parameter of SST
-       and DKIST data, which has its slider.
+       and DKIST data, which has its slider. Where no dataset leads and the Image viewer has no
+       slider for them, they move nothing, and glue's status bar says that it has no slider of time.
    * - :kbd:`A`, :kbd:`S`
      - A wavelength back and on: the viewer's own wavelength slider, and in a quicklook the map's.
    * - :kbd:`Space`
