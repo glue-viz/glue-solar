@@ -1709,8 +1709,22 @@ def _first_slider(viewer):
     return next((sliders[axis] for axis in axes if axis < len(sliders) and sliders[axis] is not None), None)
 
 
+def _time_sliders(viewer, sync, master=None):
+    """
+    The `_first_slider` of each Image viewer that the keys play or step, pressed on ``viewer``, its own first: those of
+    ``master``, the time master of its observation; or where none leads, its own, and those of the other panels of its
+    DKIST dataset, as a raster's map and virtual slit, or of the maps opened beside it.
+    """
+    data = viewer.state.reference_data
+    together = master is not None or isinstance(data, DKISTData)
+    others = sync._viewers_of(data if master is None else master) if together else sync.beside(viewer)
+    viewers = [each for each in dict.fromkeys([viewer, *others]) if isinstance(each, ImageViewer)]
+    sliders = [_first_slider(each) for each in viewers if master in (None, each.state.reference_data)]
+    return [slider for slider in sliders if slider is not None]
+
+
 class _PlayEntry(_CoordinateEntry):
-    """A key of `KEYS` as an entry, for the observation's time master, or without one the viewer's `_first_slider`."""
+    """A key of `KEYS` as an entry, for the observation's time master, or without one the viewer's `_time_sliders`."""
 
     tool_id = "solar:play"
     action_text = "Play or stop\tSpace"
@@ -1722,7 +1736,7 @@ class _PlayEntry(_CoordinateEntry):
         return self.menu.coordinator._master(describe.observation_key(data)) if describe.timed(data) else None
 
     def offered(self):
-        return self._master() is not None or _first_slider(self.viewer) is not None
+        return self._master() is not None or bool(_time_sliders(self.viewer, self.menu.coordinator))
 
     def run(self, coordinator):
         KEYS[self.key](self.viewer.session)
@@ -2056,8 +2070,7 @@ class SaveSequenceTool(_SaveEntry, Tool):
         if slider is _first_slider(viewer):
             sync.lead(data)  # as playing it does, or the time sync would put it back at each frame
         master = sync._master(describe.observation_key(data)) if describe.timed(data) else None
-        masters = sync.beside(viewer) if master is None else sync._viewers_of(master)
-        for each in [s for _, s in sliders] + [_first_slider(v) for v in masters if isinstance(v, ImageViewer)]:
+        for each in [s for _, s in sliders] + _time_sliders(viewer, sync, master):
             if each is not None and each._play_timer.isActive():
                 each.button_stop.click()
         per_frame = [ls for ls in state.layers if ls.layer is data and not getattr(ls, "stretch_global", True)]
@@ -2412,17 +2425,17 @@ def _step(slider, delta):
 def _frame_key(delta, session):
     """
     D and F: move the time master of the active viewer's observation a frame, exposure, step or scan back or on, round
-    from either end, as Go to UTC moves it, and the others follow; without one, the viewer's own first slider, whose
-    data then leads, as from its buttons.
+    from either end, as Go to UTC moves it, and the others follow; without one, the first of `_time_sliders`, whose data
+    then leads, as from its buttons.
     """
     viewer, sync, master = _pressed(session)
     if master is not None:
         index, _ = sync._timing(master)
         # a DKIST pair's
         sync.move_master(master, (index + delta) % master.shape[describe.time_axis(master) or 0])
-    elif isinstance(viewer, ImageViewer) and (slider := _first_slider(viewer)) is not None:
+    elif sliders := _time_sliders(viewer, sync):
         sync.lead(viewer.state.reference_data)
-        _step(slider, delta)
+        _step(sliders[0], delta)
     else:
         _no_time(viewer)
 
@@ -2446,17 +2459,14 @@ def _wavelength_key(delta, session):
 
 def _play_key(session):
     """
-    Space: play the first slider of a viewer of the time master, one with a loop first, or without one the active
-    viewer's, or pause any of these playing.
+    Space: play the first slider of a viewer of the time master, one with a loop first, or without one such of the
+    `_time_sliders`, or pause any of these playing.
     """
     viewer, sync, master = _pressed(session)
-    viewers = dict.fromkeys([viewer, *(sync.beside(viewer) if master is None else sync._viewers_of(master))])
-    sliders = {each: _first_slider(each) for each in viewers if isinstance(each, ImageViewer)}
-    sliders = {each: slider for each, slider in sliders.items() if slider is not None}
-    playing = [slider for slider in sliders.values() if slider._play_timer.isActive()]
+    time = _time_sliders(viewer, sync, master)
+    playing = [slider for slider in {*time, *_time_sliders(viewer, sync)} if slider._play_timer.isActive()]
     for slider in playing:
         slider.button_stop.click()
-    time = [slider for each, slider in sliders.items() if master is None or each.state.reference_data is master]
     if time and not playing:
         next((slider for slider in time if hasattr(slider, "_solar_loop")), time[0]).button_forw.click()
     elif not playing and master is None:  # under a master the panel pressed may have its own slider of time

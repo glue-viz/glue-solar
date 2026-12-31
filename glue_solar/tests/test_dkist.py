@@ -49,7 +49,7 @@ from sunpy.coordinates import get_earth
 
 from glue_solar import describe, glue_patches
 from glue_solar.conftest import find_irispy_test_file, int16_copy
-from glue_solar.quicklook import coordinator, quicklook
+from glue_solar.quicklook import QuicklookImageViewer, coordinator, quicklook
 from glue_solar.regrid import regrid_on_time
 from glue_solar.sources.dkist import DKISTWCS, DKISTData, _close, _data, _SlitAt, _SlitPlace, dkist_data, glue_order
 from glue_solar.sources.dkist_actions import frame_quality_dkist
@@ -435,19 +435,40 @@ def test_the_keys_and_the_time_menu_step_a_dkist_dataset_s_repeats_not_its_stoke
             assert [slider._play_timer.isActive() for slider in sliders[:2]] == [False, playing]
         press(viewer, Qt.Key_F)
         qtbot.waitUntil(lambda: {v.state.slices[1] for v in (viewers["map"], viewers["slit"])} == {at + 1})
-    # without repeats its steps, which are its time, on the virtual slit; the map, which shows them, says it has none
+
+    def playing():
+        return [v.options_widget().slice_helper._sliders[1]._play_timer.isActive() for v in (viewers["map"], slit)]
+
+    # a second panel's Space pauses the first's, where both then played
+    slit = viewers["slit"]
+    press(viewers["map"], Qt.Key_Space)
+    assert playing() == [True, False]
+    press(slit, Qt.Key_Space)
+    assert playing() == [False, False]
+    # without repeats its steps, which are its time, by the virtual slit's slider, pressed on whichever panel, as on
+    # IRIS data; the map, which shows them, has nothing to loop
     viewers = quicklook(app, [once])
-    state = viewers["map"].state
-    assert offered(viewers["map"])[0] == "This panel has no slider of time (grayed)"
-    at = state.slices
+    slit = viewers["slit"]
+    play = slit.options_widget().slice_helper._sliders[1]._play_timer
+    assert offered(viewers["map"])[:3] == ["Play or stop\tSpace", "Step back\tD", "Step on\tF"]
+    assert "Loop…" not in offered(viewers["map"])
+    for viewer in (viewers["map"], slit, viewers["spectra"][0]):
+        at = slit.state.slices[1]
+        press(viewer, Qt.Key_F)
+        assert slit.state.slices[:2] == (0, (at + 1) % 3)
+        press(viewer, Qt.Key_Space)
+        assert play.isActive()
+        press(viewers["map"], Qt.Key_Space)
+        assert not play.isActive()
+    # an image without other axes has nothing to step, as an analysis's map
+    flat = Data(label="flat", x=np.ones((3, 4)))
+    app.data_collection.append(flat)
+    viewer = app.new_data_viewer(QuicklookImageViewer, data=flat)
+    assert offered(viewer)[0] == "This panel has no slider of time (grayed)"
     for key in (Qt.Key_D, Qt.Key_F, Qt.Key_Space):
         app.statusBar().clearMessage()
-        press(viewers["map"], key)
-        assert (state.slices, app.statusBar().currentMessage()) == (at, f"{state.title} has no slider of time")
-    state = viewers["slit"].state
-    at = state.slices[1]
-    press(viewers["slit"], Qt.Key_F)
-    assert state.slices[:2] == (0, (at + 1) % 3)
+        press(viewer, key)
+        assert app.statusBar().currentMessage() == f"{viewer.window_title} has no slider of time"
     # a Cryo-NIRSP dataset's measurements at each step, and a VBI tile's frames, its first axis
     with pytest.warns(UserWarning, match="CRYO-NIRSP BMPNP: 0 of 36 files"):
         cryo = load_data(str(asdf_alone(tmp_path, "croppable_cryo")))
