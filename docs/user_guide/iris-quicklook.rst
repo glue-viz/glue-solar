@@ -58,9 +58,11 @@ The raster opens as three panels, chosen from the observation:
      - wavelength against scan, at the point's step and slit
 
 Each slit-jaw channel gets a viewer titled with its channel, such as "SJI 1400". It draws the slit of
-the frame shown as a dashed line and the point as a red cross. The spectrum panel shows the spectrum
-at the point. Below the panels, the Point window gives the point's pixel, position, time, exposure,
-value and time sync in each dataset, and the Panels list turns each panel on and off.
+the frame shown as a dashed line and the point as a red cross. Its view stays at the raster's field,
+so on a wide scan the frames, which follow the slit, move across it: "Home" shows the whole. The
+spectrum panel shows the spectrum at the point. Below the panels, the Point window gives the point's
+pixel, position, time, exposure, value and time sync in each dataset, and the Panels list turns each
+panel on and off.
 
 One toolbar, above the panels, acts on the panel last clicked, whose frame is blue. Click a panel's
 title bar to choose it without moving the point. The value under the mouse shows beside the tools (see
@@ -125,14 +127,17 @@ Every Image viewer of the leading dataset moves with the one whose slider moves,
 shows the same frame.
 
 The "Frame time" line under each panel gives the time of day of the frame shown, such as
-``17:19:13``, and on a map the wavelength before it; its tooltip gives the whole line, whose end a
-narrow panel cuts, then the date and milliseconds. "no data" there means that exposure or frame
-holds only missing values and draws blank, as the later frames of some AIA cutouts do. The leading
-dataset says "leads time", or gives its step on a scanning raster; the others give their offset Δt
-from its time. A dataset with nothing within half its time step of that time keeps its frame, is
-grayed and says "NO MATCH" with that frame's offset. A slit-jaw image keeps the frame you click, and
-is not grayed, until the point moves again. While the raster leads, it says when the slit was at the
-place you clicked, such as "slit here 25.2 s later".
+``17:19:13``, and on a map the wavelength before it; first, on a cube of Stokes parameters, the one
+shown, such as "Stokes V". Its tooltip gives the whole line, whose end a narrow panel cuts, then the
+date and milliseconds. Under a mosaic, such as VBI's, it gives the time of the center tile; the
+readout beside the tools gives that of the tile under the mouse. "no data" in the line means that
+exposure or frame holds only missing values and draws blank, as the later frames of some AIA cutouts
+do. The leading dataset says "leads time", or gives its step on a scanning raster and its exposure on
+a sit-and-stare raster; the others give their offset Δt from its time. A dataset with nothing within
+half its time step of that time keeps its frame, is grayed and says "NO MATCH" with that frame's
+offset. A slit-jaw image keeps the frame you click, and is not grayed, until the point moves again.
+While the raster leads, it says when the slit was at the place you clicked, such as "slit here
+25.2 s later".
 
 - **Go to a time.** "Go to UTC…" in the Time menu moves the dataset that leads the time to its
   frame nearest a typed time, such as ``2013-09-02T17:00:00``, or ``17:00:00`` alone.
@@ -284,7 +289,8 @@ as "SST Ca II 8542". Its panels are in three rows:
 - the map at the line core, the tuning nearest the cube's line; a second map at the first tuning,
   the blue wing; and the virtual slit, wavelength against y at the point's x;
 - the spectra at the point of Stokes I, Q, U and V;
-- wavelength against scan at the point, and the light curve at the point against UTC clock time. The
+- wavelength against scan at the point, and the light curve at the point against UTC clock time: that
+  of each scan's first tuning, so a later tuning is drawn early, by up to the scan's duration. The
   scan slider, "Scan Time", counts the s since the cube's ``DATEREF``.
 
 Both maps open zoomed to the field, without a mosaic's NaN border. The second map opens with

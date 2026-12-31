@@ -16,7 +16,7 @@ from glue.config import settings, viewer_tool
 from glue.core import Data, Subset
 from glue.core.command import ApplySubsetState
 from glue.core.edit_subset_mode import ReplaceMode
-from glue.core.fixed_resolution_buffer import ARRAY_CACHE
+from glue.core.fixed_resolution_buffer import ARRAY_CACHE, PIXEL_CACHE
 from glue.core.hub import HubListener
 from glue.core.link_manager import is_convertible_to_single_pixel_cid
 from glue.core.message import (
@@ -204,7 +204,11 @@ def _world_position(axes, x, y, keep, data, place_ticks):
             texts.append(_world_text(value))
         else:
             place_ticks()
-            texts.append(coord.format_coord(world[coord.coord_index], format="ascii"))
+            text = coord.format_coord(world[coord.coord_index], format="ascii")
+            if coord.coord_type == "scalar" and data.coords is not None:  # glue names both axes 'x' without coordinates
+                # by its name, or its type's, as '2798.548 Å 47' does not say 47 is the scan
+                text = f"{coord.default_label.split('.')[-1].lower()} {text} {coord.get_format_unit()}".strip()
+            texts.append(text)
     return " ".join(texts) + " (world)" + velocity
 
 
@@ -371,6 +375,7 @@ class FrameTimeTool(Tool, HubListener):
             Rectangle((0, 0), 1, 1, transform=viewer.axes.transAxes, color="0.6", alpha=0.6, zorder=1000, visible=False)
         )
         self._waves = (None, None)  # the dataset shown, and its wavelengths once shown at one
+        self._parameters = (None, None)  # and its Stokes parameters
         self.coordinator = coordinator(viewer._data)
         self.coordinator.add_listener(self._synced)
         # a viewer torn down without closing its tools must not be called back
@@ -430,14 +435,7 @@ class FrameTimeTool(Tool, HubListener):
             self._place_ticks()
             text = self._format_coord(x, y)
         pixel = describe.hovered(state, x, y)
-        if pixel is None:
-            return text
-        cid, exposure = describe.time_component(data), data.find_component_id("Exposure time")
-        if cid is not None:
-            text += f" · {_time_text(data[cid, pixel])}"
-        if exposure is not None:
-            text += f" · exp {_seconds_text(data[exposure, pixel])}"
-        return text
+        return text if pixel is None else text + _taken(data, pixel)
 
     def _place_ticks(self):
         """Place the ticks, by which WCSAxes formats, unless done: hidden axes and those glue reset have none (#90)."""
@@ -501,6 +499,17 @@ class FrameTimeTool(Tool, HubListener):
             ticks.set_axislabel(label, color=color, size=size, weight=weight)
             self.viewer.figure.canvas.draw_idle()
 
+    def _stokes(self):
+        """The Stokes parameter, or those a Collapse takes, at which the viewer shows data of several, or None."""
+        state, data = self.viewer.state, self.viewer.state.reference_data
+        if self._parameters[0] is not data:
+            self._parameters = data, None if data is None else describe.stokes(data)
+        names, axis = self._parameters[1] or ((), None)
+        if len(names) < 2 or axis in _shown(state) or len(state.slices) != data.ndim:
+            return None
+        at = state.slices[axis]
+        return f"Stokes {''.join(names[at.slice] if isinstance(at, AggregateSlice) else names[at])}"
+
     def _wavelength(self):
         """The wavelength, or band, at which the viewer shows a cube, or None, as where it varies along two axes."""
         state, data = self.viewer.state, self.viewer.state.reference_data
@@ -536,8 +545,8 @@ class FrameTimeTool(Tool, HubListener):
     def _refresh(self, *_):
         state = self.viewer.state
         data = state.reference_data
-        wavelength = self._wavelength()
-        self.enabled = wavelength is not None or data is not None and describe.time_component(data) is not None
+        held = " · ".join(filter(None, (self._stokes(), self._wavelength())))
+        self.enabled = bool(held) or data is not None and describe.time_component(data) is not None
         status = self.coordinator.time_status(self.viewer)
         unmatched = status is not None and status[0] == "no match"
         # but one the user clicked and looks at, or one being saved, whose series follows nothing
@@ -549,7 +558,7 @@ class FrameTimeTool(Tool, HubListener):
         view = _shown_slice(state)
         text = _frame_time(data, view, clock=True)  # short, as a narrow quicklook panel shows it
         if not text:
-            self.label.setText(wavelength or "")
+            self.label.setText(held)
             self.label.setToolTip("")
             return
         if isinstance(data, DKISTData):  # its frames of no file, which read as NaN, so draw nothing
@@ -564,13 +573,13 @@ class FrameTimeTool(Tool, HubListener):
         if self.coordinator.outside_raster(self.viewer):
             text += " · outside raster FOV"
         if status is not None:
-            text += f" · {_sync_text(status)}"
+            text += f" · {_sync_text(status, data)}"
         exposure = data.find_component_id("Exposure time")
         if exposure is not None:  # last, as a narrow panel cuts the end
             seconds = unbroadcast(data[exposure, view])  # one per frame, as the time
             shortest, longest = f"{np.nanmin(seconds):.4g}", f"{np.nanmax(seconds):.4g}"
             text += f" · exp {shortest} s" if shortest == longest else f" · exp {shortest}–{longest} s"
-        text = " · ".join(filter(None, (wavelength, text)))
+        text = " · ".join(filter(None, (held, text)))
         self.label.setText(text)
         # the whole line first, whose end a narrow panel cuts
         self.label.setToolTip("\n".join(filter(None, (text, _frame_time(data, view), _pointing(data.meta, view[0])))))
@@ -587,6 +596,31 @@ def _pointing(meta, frame):
     )
 
 
+def _taken(data, pixel):
+    """' · <time> UTC · exp <exposure time>', those ``data`` has at ``pixel``, as the readout ends."""
+    text, cid, exposure = "", describe.time_component(data), data.find_component_id("Exposure time")
+    if cid is not None:
+        text += f" · {_time_text(data[cid, pixel])}"
+    if exposure is not None:
+        text += f" · exp {_seconds_text(data[exposure, pixel])}"
+    return text
+
+
+def _drawn(layer, x, y):
+    """
+    The y and x bounds of the image last drawn of ``layer``, an Image viewer's `ImageLayerState` of another dataset than
+    the reference data, and the pixel of it nearest ``x, y``, or None.
+    """
+    if layer.uuid not in ARRAY_CACHE:  # under an opaque layer, so not drawn
+        return None
+    state, drawn = layer.viewer_state, ARRAY_CACHE[layer.uuid]["hash"][1]
+    bounds = [drawn[state.y_att.axis], drawn[state.x_att.axis]]
+    index = [round((at - low) / (high - low) * (size - 1)) for at, (low, high, size) in zip((y, x), bounds)]
+    if any(not 0 <= i < size for i, (*_, size) in zip(index, bounds)):  # zoomed out since
+        return None
+    return bounds, tuple(index)
+
+
 def _layer_value(layer, x, y):
     """
     The value at ``x, y`` of the displayed axes of ``layer``, an Image viewer's `ImageLayerState`, sampled and collapsed
@@ -598,14 +632,17 @@ def _layer_value(layer, x, y):
         # without the ``uuid``, under which glue would drop the buffer it keeps of the image for this one
         layer = SimpleNamespace(viewer_state=state, layer=layer.layer, attribute=layer.attribute, uuid=None)
         return ImageLayerState.get_sliced_data(layer, bounds=[(y, y, 1), (x, x, 1)]).item()
-    if layer.uuid not in ARRAY_CACHE:  # under an opaque layer, so not drawn
-        return np.nan
-    drawn = ARRAY_CACHE[layer.uuid]["hash"][1]
-    bounds = [drawn[state.y_att.axis], drawn[state.x_att.axis]]
-    index = [round((at - low) / (high - low) * (size - 1)) for at, (low, high, size) in zip((y, x), bounds)]
-    if any(not 0 <= i < size for i, (*_, size) in zip(index, bounds)):  # zoomed out since
-        return np.nan
-    return layer.get_sliced_data(bounds=bounds)[tuple(index)]
+    drawn = _drawn(layer, x, y)
+    return np.nan if drawn is None else layer.get_sliced_data(bounds=drawn[0])[drawn[1]]
+
+
+def _layer_pixel(layer, x, y):
+    """The pixel of ``layer``'s dataset, not the reference data, whose value `_layer_value` gives."""
+    state, (_, index) = layer.viewer_state, _drawn(layer, x, y)
+    at = dict(zip((state.y_att.axis, state.x_att.axis), index))
+    # one array an axis on the reference data's, 1 long along those it does not change on; the middle of a Collapse
+    coords = [PIXEL_CACHE[layer.uuid][axis]["translated_coord"] for axis in range(layer.layer.ndim)]
+    return tuple(int(c[tuple(min(at.get(k, n // 2), n - 1) for k, n in enumerate(c.shape))]) for c in coords)
 
 
 def _unit(data, attribute):
@@ -703,6 +740,12 @@ class CursorReadoutTool(Tool):
             data, attribute, value = image.layer, image.state.attribute, _layer_value(image.state, x, y)
         if attribute is None or np.isnan(value) and describe.hovered(state, x, y) is None:
             return text
+        reference = state.reference_data
+        if data is not reference and data in getattr(reference, "_mosaic", ()) and not np.isnan(value):
+            # another tile of the mosaic, drawn at its own frame nearest the shown one: its time, not that one's
+            if (pixel := describe.hovered(state, x, y)) is not None:
+                text = text.removesuffix(_taken(reference, pixel))
+            text += _taken(data, _layer_pixel(image.state, x, y))
         if data.get_kind(attribute) == "datetime" and not np.isnan(value):
             # which glue samples as a number of its unit, of ns to 256 ns
             value = np.int64(value).astype(data[attribute, (0,) * data.ndim].dtype)
@@ -2091,13 +2134,18 @@ class SaveSequenceTool(_SaveEntry, Tool):
                     started = movie(fps=_MOVIE_FPS)
                     started.setup(figure, os.path.join(os.path.dirname(path), f"saving_{uuid4().hex}{suffix}"))
                     writer = started  # finished once set up
-                if stamp is not None:
-                    # a raster's first and last on two lines, as one runs off a narrow map
-                    stamp.set_text(_frame_time(data, _shown_slice(state), 2).replace(" – ", " –\n"))
                 if number is not None:
                     number.set_text(f"frame {index}/{top}")
                 if bar is not None:
                     _place_scale_bar(viewer, *bar)
+                if stamp is not None:
+                    # a raster's first and last on two lines, as one runs off a narrow map
+                    stamp.set_text(_frame_time(data, _shown_slice(state), 2).replace(" – ", " –\n"))
+                    ends = [artist.get_window_extent().x0 for artist in bar or () if artist.get_visible()]
+                    # and broken after the date, then before 'UTC', where it runs off a narrow panel or under the bar
+                    for at in (r"T(?=\d)", r" (?=UTC)"):
+                        if stamp.get_window_extent().x1 > min([viewer.axes.bbox.x1, *ends]):
+                            stamp.set_text(re.sub(at, "\n", stamp.get_text()))
                 for image in viewer.axes.images:
                     if isinstance(image, BaseImageArtist):  # glue's image or density map, held 0.5 s after a resize
                         image.on_release()

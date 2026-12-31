@@ -2200,10 +2200,10 @@ def _cube_table(app, cube):
         panels.append(_Panel("imager", imager, title, imager.ndim - 1, imager.ndim - 2, tuple(at), "equal"))
     if t is not None:
         panels.append(_Panel("wavelength", cube, f"{name} λ–time", w, t, tuple(start), "auto"))
-    spectra = {"spectrum": None}
-    if s is not None:  # shortcut: I, Q, U and V in that order, as SST's; from the WCS for a Stokes axis of others
-        spectra = {f"Stokes {stokes}": {s: k} for k, stokes in enumerate("IQUV"[: cube.shape[s]])}
-    for label, at in spectra.items():
+    spectra = [("spectrum", None)]
+    if s is not None:
+        spectra = [(f"Stokes {stokes}", {s: k}) for k, stokes in enumerate(describe.stokes(cube)[0])]
+    for label, at in spectra:
         cut = (f"{name} {label} at the point", w, at, None, cube.world_component_ids[w])
         panels.append(_Panel("spectra", cube, f"{name} {label}", cut=cut))
     if t is not None:
@@ -3842,11 +3842,13 @@ def _value_text(value):
         return str(value)
 
 
-def _sync_text(status):
-    """A `Coordinator.time_status` as the Frame time readout gives it."""
+def _sync_text(status, data):
+    """A `Coordinator.time_status` of ``data`` as the Frame time readout gives it."""
     kind, value = status
+    if kind == "master" and value is None:
+        return "leads time"  # those it leads give their offset from it
     if kind == "master":
-        return "leads time" if value is None else f"step {value}"  # those it leads give their offset from it
+        return f"{'exposure' if data.ndim == 3 and describe.is_sit_and_stare(data) else 'step'} {value}"
     if kind == "match":
         return f"Δt {value / np.timedelta64(1, 's'):+z.1f} s"
     if kind == "clicked":  # the slit passed the place clicked at the master's time
@@ -3949,7 +3951,7 @@ class _PointWindow(QTableWidget):
             return ["no match", "", "", "", "", ""]
         viewer = next((v for v in viewers if not describe.spectral_axes(data) & _shown(v.state)), viewers[0])
         status = self.coordinator.time_status(viewer)
-        sync = "" if status is None else _sync_text(status)
+        sync = "" if status is None else _sync_text(status, data)
         pixel = None if point is None else self._pixel(point, data, viewer)
         if pixel is None:
             return ["", "", "", "", "", sync]

@@ -183,6 +183,33 @@ def test_the_line_moments_open_readable(app, qtbot, monkeypatch, scan_path):
     assert (viewers[0].parent().windowTitle(), intensity.v_max, intensity.cmap) == (titles[0], high / 2, gray)
 
 
+def test_a_percentage_leaves_a_velocity_s_zero_white(app, stack_paths):
+    # glue cuts each end alone: 95 % gave -26 to 28 km / s, and drew gas at rest faintly blue
+    maps = line_moments(raster_data(stack_paths, ["Si IV 1403"], stack=True)[0], 1402.77)
+    app.data_collection.append(maps)
+    viewer = analysis.view(app.data_collection, maps)
+    layer = viewer.state.layers[0]
+
+    def even(values, percentile):
+        low, high = np.nanpercentile(values, [50 - percentile / 2, 50 + percentile / 2])
+        return pytest.approx(-max(-low, high)), pytest.approx(max(-low, high)), percentile
+
+    for percentile in (95, 90, 100, 99):
+        layer.percentile = percentile
+        assert (layer.v_min, layer.v_max, layer.percentile) == even(maps["velocity"], percentile)
+    viewer.toolbar.actions["solar:per_frame_limits"].trigger()
+    for scan in (1, 2):
+        viewer.state.slices = (scan, 0, 0)
+        assert (layer.v_min, layer.v_max, layer.percentile) == even(maps["velocity"][scan], 99)
+    layer.v_min = -5  # typed
+    typed = (-5, layer.v_max, "Custom")
+    layer.attribute = maps.id["intensity"]
+    layer.percentile = 95
+    assert layer.v_min == 0  # as glue gives them
+    layer.attribute = maps.id["velocity"]
+    assert (layer.v_min, layer.v_max, layer.percentile) == typed
+
+
 def test_the_typed_velocity_range_and_cancel(app, qtbot, monkeypatch, scan_path):
     [raster] = raster_data([scan_path], ["Si IV 1403"])
     collection = app.data_collection

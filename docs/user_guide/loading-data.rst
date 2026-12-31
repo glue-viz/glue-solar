@@ -137,9 +137,12 @@ observation, the instrument as its OBSID.
 
 The cube's quicklook is described under :ref:`Other spectral cubes
 <glue_solar_users_guide_sst_quicklook>`. For a spectrum in a Profile viewer, draw a region on the
-cube: a cube's own profile reads the whole file, so glue-solar adds the cube hidden. The IRIS–SST
-Level 3 files made for CRISPEX (``iris_l3_…_im.fits``) open with glue's "FITS file" reader, without
-these coordinates.
+cube: a cube's own profile reads the whole file, so glue-solar adds the cube hidden. The region's
+spectrum takes every scan, and I, Q, U and V together: on a cube with Stokes parameters its mean is
+about a quarter of the intensity.
+
+The IRIS–SST Level 3 files made for CRISPEX (``iris_l3_…_im.fits``) open with glue's "FITS file"
+reader, without these coordinates.
 
 .. _glue_solar_users_guide_loading_dkist_datasets:
 
@@ -166,7 +169,8 @@ next to the ASDF file: a view reads only the parts of the files it shows.
   pixels are transparent, as IRIS data's, so a mosaic's tiles in one Image viewer don't hide each
   other.
 - Each frame's time and exposure, from its FITS headers (``DATE-AVG`` and ``XPOSURE``), show in the
-  "Frame time" line, the cursor readout and the quicklook's Point window.
+  "Frame time" line, the cursor readout and the quicklook's Point window. Over a mosaic the cursor
+  readout gives those of the tile under the mouse, which can be taken half a minute from the others.
 - A point on a dataset of Stokes parameters, repeats or Cryo-NIRSP measurements is taken at
   the Image viewer's Stokes parameter, repeat and measurement, and moves with their sliders. Its
   Profile runs along the wavelength, raster step or time alone.

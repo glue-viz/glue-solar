@@ -61,6 +61,7 @@ from glue_solar.tests.test_quicklook import (
     menu_action,
     panels_list,
     point_window,
+    readout,
     rows,
     settle,
     slide,
@@ -949,6 +950,8 @@ def test_q_u_and_v_show_scaled_with_their_noise_level(sst_app, qtbot, tmp_path):
     for stokes in (1, 2, 3, 0):
         slide(viewers["map"], 1, stokes)
         qtbot.waitUntil(lambda: all(layer.viewer_state.slices[1] == stokes for layer in layers))
+        for role in ("map", "wing", "slit", "wavelength"):  # which said nothing of it
+            assert readout(viewers[role]).startswith(f"Stokes {'IQUV'[stokes]} · ")
         if stokes == 0:  # glue's again
             assert [(layer.v_min, layer.v_max, layer.percentile) for layer in layers] == [(*w, 99.5) for w in whole]
             continue

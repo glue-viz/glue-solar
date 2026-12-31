@@ -146,6 +146,27 @@ def test_a_png_has_the_movies_pixels_and_a_rasters_times_on_two_lines(qtbot, mon
         assert png.size == plot.size != figure.canvas.get_width_height(physical=True)
 
 
+@pytest.mark.parametrize(("width", "lines"), [(700, 1), (250, 2), (150, 3)])
+def test_the_time_is_whole_and_beside_the_scale_bar(viewer, qtbot, monkeypatch, tmp_path, width, lines):
+    # beside four slit-jaw images it ran off the frame before 'UTC', under the bar
+    viewer.viewer_size = (width, 250)
+    viewer.state.show_axes = False  # as a quicklook's panels open
+    resized(qtbot, [viewer])
+    figure, axes, drawn, savefig = viewer.figure, viewer.axes, [], viewer.figure.savefig
+
+    def record(*args, **kwargs):
+        [stamp] = [text for text in figure.texts if "UTC" in text.get_text()]
+        ends = [artist.get_window_extent().x0 for artist in (axes.lines[-1], axes.texts[-1])]
+        drawn.append((stamp.get_text(), stamp.get_window_extent().x1 <= min(ends)))
+        savefig(*args, **kwargs)
+
+    monkeypatch.setattr(figure, "savefig", record)
+    save(monkeypatch, viewer, tmp_path / "sji.png", "0 0", tick=True)
+    qtbot.waitUntil(saved)
+    whole = ("2021-09-05T00:18:47.39 UTC", "2021-09-05\n00:18:47.39 UTC", "2021-09-05\n00:18:47.39\nUTC")
+    assert drawn == [(whole[lines - 1], True)]
+
+
 def test_a_panel_leads_the_time_as_its_frames_are_saved_none_under_anothers_index(
     qtbot, monkeypatch, tmp_path, irispy_test_files
 ):

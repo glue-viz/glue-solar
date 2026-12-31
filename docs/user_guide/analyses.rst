@@ -19,9 +19,9 @@ a map of one scan with its coordinates, see :ref:`Exporting derived data
 
 The title of the viewer names the map it shows; pick another as the layer's "attribute". The maps
 fill the viewer, at 99 % limits and with a color bar. Velocities are blue toward us and red away, in
-the color map "Blue-Red", with limits as far each side of 0. So are Doppler images and red-blue
-asymmetries, blue or red where that wing of the line is the brighter. Bursts, and a map of flags
-such as ``quality``, are white wherever they are not 0.
+the color map "Blue-Red", with limits as far each side of 0, whichever percentage you choose. So are
+Doppler images and red-blue asymmetries, blue or red where that wing of the line is the brighter.
+Bursts, and a map of flags such as ``quality``, are white wherever they are not 0.
 
 Should an analysis refuse its data, glue says why and adds nothing. A setting it refuses is said over
 its dialog, which stays open with everything typed.
