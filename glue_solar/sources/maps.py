@@ -56,7 +56,6 @@ class _Style(VisualAttributes):
         return style
 
 
-@qglue_parser(_GenericMap)
 def _parse_sunpy_map(data, label):
     """
     Parse sunpy map so that it can be loaded by ``glue``.
@@ -76,6 +75,12 @@ def _parse_sunpy_map(data, label):
     result.style = _Style(color="#FDB813", preferred_cmap=scan_map.cmap)
 
     return result
+
+
+@qglue_parser(_GenericMap)
+def _qglue_sunpy_map(data, label):
+    """The datasets of a sunpy map given to ``qglue``: a list, as glue adds each item of what a parser returns."""
+    return [_parse_sunpy_map(data, label)]
 
 
 @data_factory("sunpy Map", is_fits)

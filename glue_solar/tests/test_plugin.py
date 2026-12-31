@@ -572,7 +572,8 @@ import sunpy.data.test
 import sunpy.map
 from glue.core.parsers import parse_data
 
-print(parse_data(sunpy.map.Map(sunpy.data.test.get_test_filepath("aia_171_level1.fits")), "aia").label)
+# as ``qglue`` adds what a parser gives
+print(*[data.label for data in parse_data(sunpy.map.Map(sunpy.data.test.get_test_filepath("aia_171_level1.fits")), "aia")])
 
 from glue_qt.app import GlueApplication
 from glue_qt.config import keyboard_shortcut
