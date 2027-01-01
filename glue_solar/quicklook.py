@@ -544,8 +544,10 @@ class Coordinator(HubListener):
         subset = message.subset
         state = subset.subset_state
         on = getattr(state, "reference_data", None)
-        if not describe.is_context_image(on):  # a click on a slit-jaw image or DKIST context image aside
-            self._before[getattr(subset, "group", None)] = state
+        # a click on a slit-jaw image or DKIST context image aside; of a quicklook's point alone, as any other group's
+        # state would keep its dataset once that is removed
+        if getattr(subset, "group", None) in self._owners and not describe.is_context_image(on):
+            self._before[subset.group] = state
         if getattr(subset, "group", None) is self.group and not isinstance(state, PixelSubsetState):
             self._timer.start()  # another selection replaced the point: readouts follow
         # a group sends one message per dataset; answer the one of the point's own dataset
@@ -2413,7 +2415,7 @@ class _TabWatch(QObject, HubListener):
 
     def __init__(self, app, tab):
         super().__init__(tab)
-        self.app, self.tab = app, tab
+        self.app, self.tab, self._closed = app, tab, 0  # how many of its panels are closed
         tab.installEventFilter(self)
         app.data_collection.hub.subscribe(self, DataCollectionDeleteMessage, handler=self._removed)
 
@@ -2427,6 +2429,10 @@ class _TabWatch(QObject, HubListener):
         if any(data in app.data_collection for data in self.tab._solar_quicklook.datasets):
             for panels in self.tab.findChildren(_Panels):
                 panels.apply()
+            closed = sum(viewer._closed for viewer in _viewers(self.tab._solar_quicklook.viewers))
+            if closed != self._closed:  # into their room; else the panels stay as the user placed them
+                self._closed = closed
+                _arrange_soon(self.tab)
         elif all(viewer._closed for viewer in app.viewers[index]):
             if app.tab_count == 1:
                 app.new_tab()  # as glue closes no last tab
@@ -2452,6 +2458,8 @@ class _TabWatch(QObject, HubListener):
         gone = [group for group, cut in cuts.items() if group is point or cut is not None and cut.point is point]
         for group in gone:
             collection.remove_subset_group(group)
+        for kept in (coordinator(collection)._owners, coordinator(collection)._before):
+            kept.pop(point, None)  # with no dataset left, no subset says that the point is deleted
         # with no dataset left, glue does not tell its data list of a group removed
         self.app._layer_widget.ui.layerTree.model().invalidate()
         mode.edit_subset = [group for group in edit if group not in gone]  # which that empties
@@ -2633,22 +2641,25 @@ def _reopen_quicklooks(session):
 
 
 class _Application:
-    """glue-qt's application as a session restores it, each quicklook opened again before its tab's other viewers."""
+    """glue-qt's application as a session restores it, its quicklooks opened again before any other viewer."""
 
     @staticmethod
     def __setgluestate__(rec, context):
         from glue_qt.app.application import GlueApplication
 
         app = GlueApplication.__setgluestate__({**rec, "viewers": [[] for _ in rec["viewers"]]}, context)
+        # first, as a quicklook that opens takes its point off the viewers open then
+        for i, recipe in sorted(rec["quicklooks"].items()):
+            app.tab_widget.setCurrentIndex(i)  # glue opens viewers in the current tab
+            _reopen(app, app.tab(i), recipe, context)
+            app.tab(i).installEventFilter(_ArrangeShown(app.tab(i)))
         for i, names in enumerate(rec["viewers"]):
-            if i in rec["quicklooks"]:
-                app.tab_widget.setCurrentIndex(i)  # glue opens viewers in the current tab
-                _reopen(app, app.tab(i), rec["quicklooks"][i], context)
-                app.tab(i).installEventFilter(_ArrangeShown(app.tab(i)))
             for name in names:  # as glue-qt adds them, over the panels
                 app.add_widget(context.object(name), tab=i, hold_position=True)
                 if name in rec["quicklooks"].get(i, {}).get("results", ()):  # none in an older session
                     _keep_result(app.tab(i), context.object(name))  # until `_ArrangeShown`
+        filled = [i for i, names in enumerate(rec["viewers"]) if names or i in rec["quicklooks"]]
+        app.tab_widget.setCurrentIndex(filled[-1])  # as glue leaves it
         # the cuts made again (`_reopen`), as every viewer is back, which then drops their layers
         mode = app.session.edit_subset_mode
         edit = mode.edit_subset  # the point, which glue-qt's removal empties
@@ -3954,6 +3965,17 @@ class _PointWindow(QTableWidget):
         self.destroyed.connect(partial(self._detach, coordinator, viewers, self._schedule))
 
     _PROPS = ("reference_data", "x_att", "y_att", "slices", "layers")  # layers: such as the shown component
+
+    def keyPressEvent(self, event):
+        """Give the time and wavelength keys to the panel with the toolbar and blue frame, as before the click here."""
+        from glue_solar.tools import KEYS  # which imports this module
+
+        area = self.parent().mdiArea()
+        bar = getattr(getattr(area, "_solar_toolbar", None), "bar", None)
+        if bar is None or event.modifiers() or event.key() not in KEYS:
+            return super().keyPressEvent(event)  # such as copying a cell
+        area.setActiveSubWindow(bar.parent().parent())
+        QApplication.sendEvent(bar.parent(), event)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

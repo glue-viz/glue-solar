@@ -122,8 +122,8 @@ SST CRISP and CHROMIS cubes
 ---------------------------
 
 Open an SST archive cube, a SOLARNET FITS file from SSTRED (``nb_8542_…_im.fits``), with "File →
-Open Data Set". Or point the observation browser at a folder of the archive: its cubes list as one
-observation, the instrument as its OBSID.
+Open Data Set". Or point the observation browser at your cubes: those of one folder, instrument
+and start time list as one observation, the instrument as its OBSID.
 
 - The axes are scan, Stokes, tuning, y and x, without Stokes for a cube of intensities such as
   CHROMIS's.
@@ -175,10 +175,11 @@ next to the ASDF file: a view reads only the parts of the files it shows.
   the Image viewer's Stokes parameter, repeat and measurement, and moves with their sliders. Its
   Profile runs along the wavelength, raster step or time alone.
 - "Quicklook…" opens a ViSP or Cryo-NIRSP spectrograph dataset as any spectral cube: its map,
-  virtual slit and spectra, and of a raster with repeats whose pointing stays, its wavelength
-  against time and light curve. The map is drawn as IRIS's, the steps across and the slit up, and
+  virtual slit and spectra. The map is drawn as IRIS's, the steps across and the slit up, and
   the virtual slit is wavelength against the slit. A raster's repeats, or Cryo-NIRSP's measurements
-  at each step, have a slider, as Stokes does. Of a full-Stokes dataset, Q, U and V show scaled
+  at each step, have a slider, as Stokes does. Only a raster whose coordinates give every repeat
+  the same pointing also shows its wavelength against time and light curve: a drift between
+  repeats, however small, leaves out both. Of a full-Stokes dataset, Q, U and V show scaled
   with their noise level, as an SST cube's, at the quieter end of the wavelengths.
 - :kbd:`D`, :kbd:`F`, :kbd:`Space` and the Time menu step and play a raster's repeats, or
   Cryo-NIRSP's measurements, whichever of its panels you press them in; on a raster without repeats

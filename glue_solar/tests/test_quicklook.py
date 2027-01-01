@@ -2647,6 +2647,19 @@ def test_the_coordinator_lets_a_region_on_a_removed_raster_go(qtbot, irispy_test
     assert freed() is None
 
 
+def test_the_coordinator_keeps_the_last_state_of_a_quicklook_s_point_alone(qtbot):
+    # another group's would keep its dataset, or a cut its map, once removed: no subset is left to say the group goes
+    data = Data(x=np.arange(6.0), label="plain")
+    collection = DataCollection([data])
+    coord = coordinator(collection)
+    group = collection.new_subset_group(label="typed", subset_state=data.id["x"] > 1)
+    group.subset_state = data.id["x"] > 2
+    assert group not in coord._before
+    coord.own(group, [])
+    group.subset_state = data.id["x"] > 3
+    assert coord._before[group] is group.subset_state
+
+
 @pytest.mark.parametrize("shown", [True, False], ids=["shown", "hidden"])
 def test_a_closed_tab_takes_its_point_and_cuts_along(bare_app, qtbot, irispy_test_files, shown):
     raster, sji = sit_and_stare(irispy_test_files)
@@ -5227,14 +5240,15 @@ def test_space_plays_the_time_master_round_its_loop(bare_app, qtbot, monkeypatch
     frame = sji_viewer.state.slices[0]
     shown = space(viewers["spectrogram"], sji_viewer, 3)
     assert shown == [(frame + 1 + i) % sji.shape[0] for i in range(len(shown))]
-    # the raster leading with its spectrogram off, no panel is left to play: Space says nothing of the slit-jaw panel,
-    # which has its slider of time
+    # the raster leading with its spectrogram off, no panel is left to play: Space says so, and nothing of the slit-jaw
+    # panel, which has its slider of time
     lead(viewers["map"])
     tick(panels_list(bare_app), viewers["spectrogram"].state.title, on=False)
     qtbot.wait(20)
     bare_app.statusBar().clearMessage()
     press(sji_viewer, Qt.Key_Space)
-    assert bare_app.statusBar().currentMessage() == ""
+    note = f"No panel shown can play {raster.label}, which leads the time"
+    assert bare_app.statusBar().currentMessage() == note
     assert not sji_viewer.options_widget().slice_helper._sliders[0]._play_timer.isActive()
     # a stack's map and spectrogram both have its scan slider: pressed on the map, Space plays the one with a loop
     viewers = quicklook(bare_app, [scans[1]])
@@ -6522,6 +6536,30 @@ def test_each_quicklook_has_its_own_point_window(bare_app, qtbot, monkeypatch, s
     assert refreshes(lambda: select_point(first["map"], 7, 20)) == [windows[0]]
 
 
+def test_the_keys_act_after_a_click_in_the_point_window(bare_app, qtbot, scans):
+    # they did nothing, while the panel clicked before kept its toolbar and blue frame
+    viewers = quicklook(bare_app, [scans[1]])
+    raster_map, window = viewers["map"], point_window(bare_app)
+    settle(qtbot, window)
+    press(raster_map, Qt.Key_F)
+    assert raster_map.state.slices[0] == 1
+    area = window.parent().mdiArea()
+
+    def click():
+        area.setActiveSubWindow(window.parent())
+        cell = window.visualItemRect(window.item(0, 1)).center()
+        QTest.mouseClick(window.viewport(), Qt.LeftButton, Qt.NoModifier, cell)
+
+    click()
+    QTest.keyClick(window, Qt.Key_F)
+    assert raster_map.state.slices[0] == 2
+    assert area.activeSubWindow() is raster_map.parent()
+    click()
+    QTest.keyClick(window, Qt.Key_F, Qt.ControlModifier)  # Qt's own, as the one that copies a cell
+    assert raster_map.state.slices[0] == 2
+    assert area.activeSubWindow() is window.parent()
+
+
 @pytest.mark.parametrize("first", [0, 1], ids=["raster", "slit-jaw"])
 def test_the_point_window_drops_a_removed_dataset_s_row(bare_app, qtbot, irispy_test_files, first):
     # the raster's removal empties the point, and the slit-jaw image's row with it
@@ -6938,6 +6976,20 @@ def test_a_stacks_line_maps_open_at_the_scan_shown(bare_app, scans):
     assert [[layer.layer.label for layer in viewer.state.layers[1:]] for viewer in maps] == [["Point"]] * 2
 
 
+def test_a_stacks_line_maps_of_another_window_open_at_the_scan_shown(bare_app, irispy_test_files):
+    # at the first, as no panel has that window's scan slider, and a click on them took the quicklook back to it
+    files = sorted(str(p) for p in irispy_test_files if "3860258481_raster" in p.name)
+    main, other = raster_data(files, ["C II 1336", "Si IV 1403"], stack=True)
+    bare_app.data_collection.extend([main, other])
+    viewers = quicklook(bare_app, [main])
+    viewers["map"].state.slices = (2, *viewers["map"].state.slices[1:])
+    before = list(bare_app.viewers[-1])
+    bare_app.data_collection.append(moments := line_moments(other, 1402.77))
+    analysis.view(bare_app.data_collection, moments)
+    maps = [viewer for viewer in bare_app.viewers[-1] if viewer not in before]
+    assert [viewer.state.slices for viewer in maps] == [(2, 0, 0)] * 2
+
+
 def test_the_maps_of_an_analysis_of_a_stack_change_scan_together(bare_app, qtbot, monkeypatch, tmp_path, scans):
     from matplotlib import rcParams
 
@@ -7105,6 +7157,21 @@ def test_a_removed_dataset_s_rows_turn_gray_and_the_others_still_tick(bare_app, 
     assert viewers["windows"][0]["spectrum"].state.reference_data is windows[1]
     assert viewers["windows"][1]["sji"].state.reference_data is cutouts[1]
     assert entries(panels)[-1] == ("AIA", False, [("AIA 1600", False), ("AIA 1700", True)])
+
+
+def test_the_panels_take_the_room_of_a_removed_dataset_s(bare_app, qtbot, irispy_test_files):
+    raster, sji = sit_and_stare(irispy_test_files)
+    viewers = quicklook(bare_app, [raster, sji])
+    bare_app.show()
+    spectrum = viewers["spectrum"].parent()
+    qtbot.waitUntil(lambda: spectrum.x() > 0)  # right of the slit-jaw image
+    spectrum.move(30, 40)
+    bare_app.data_collection.append(other := Data(x=[1, 2], label="other"))
+    bare_app.data_collection.remove(other)  # which has no panel: they stay as placed
+    qtbot.wait(50)
+    assert (spectrum.x(), spectrum.y()) == (30, 40)
+    bare_app.data_collection.remove(sji)
+    qtbot.waitUntil(lambda: spectrum.x() == 0)
 
 
 def test_a_window_ticked_leaves_the_regions_shown_on_the_panels_open(bare_app, qtbot, irispy_test_files):
@@ -8716,6 +8783,64 @@ def test_blink_in_time(bare_app, qtbot, irispy_test_files):
     assert changes(bare_app, qtbot, viewers, tool._flip) == {"sji0": (10, None, None)}
     menu_action(sji_viewer, "Blink").trigger()
     assert not tool._blink.isActive()
+
+
+def test_a_blink_of_two_wavelengths_stays_at_one_scan(bare_app, qtbot, scans):
+    # F moved the scan shown alone: the next flip showed the scan before, and the map was left a scan behind the others
+    viewers = quicklook(bare_app, [scans[1]])
+    raster_map, spectrogram = viewers["map"], viewers["spectrogram"]
+    state, tool = raster_map.state, raster_map.toolbar.tools["solar:coordinate"]
+    wavelength = state.slices[3]
+    slide(raster_map, 3, 10)
+    menu_action(raster_map, "Set blink partner here").trigger()
+    slide(raster_map, 3, wavelength)
+    tool._blink.setInterval(60_000)  # no tick of its own between the flips by hand, however slow the machine
+    menu_action(raster_map, "Blink").trigger()
+    for scan in (1, 2):
+        press(raster_map, Qt.Key_F)
+        qtbot.wait(20)
+        assert spectrogram.state.slices[0] == scan
+        shown = [(state.slices[0], state.slices[3])]
+        for _ in range(2):
+            tool._flip()
+            shown.append((state.slices[0], state.slices[3]))
+        assert {each[0] for each in shown} == {scan}
+        assert {each[1] for each in shown} == {10, wavelength}
+    menu_action(raster_map, "Blink").trigger()
+    # also begun at the partner's own position, the wavelength moved since
+    menu_action(raster_map, "Set blink partner here").trigger()
+    menu_action(raster_map, "Blink").trigger()
+    press(raster_map, Qt.Key_S)
+    tool._flip()
+    press(raster_map, Qt.Key_D)
+    tool._flip()
+    assert state.slices[0] == spectrogram.state.slices[0] == 1
+    menu_action(raster_map, "Blink").trigger()
+
+
+def test_a_blink_of_two_windows_stays_at_one_scan(bare_app, qtbot, irispy_test_files):
+    files = sorted(str(p) for p in irispy_test_files if "3860258481_raster" in p.name)
+    main, other = raster_data(files, ["C II 1336", "Si IV 1403"], stack=True)
+    bare_app.data_collection.extend([main, other])
+    viewers = quicklook(bare_app, [main])
+    raster_map, wavelength = viewers["map"], viewers["map"].state.slices[3]
+    raster_map.add_data(other)
+    show(raster_map, other, (0, 0, 0, wavelength + 3))
+    menu_action(raster_map, "Set blink partner here").trigger()
+    show(raster_map, main, (0, 0, 0, wavelength))
+    qtbot.wait(20)
+    tool = raster_map.toolbar.tools["solar:coordinate"]
+    tool._blink.setInterval(60_000)
+    menu_action(raster_map, "Blink").trigger()
+    for scan in (1, 2):
+        press(raster_map, Qt.Key_F)
+        qtbot.wait(20)
+        assert viewers["spectrogram"].state.slices[0] == scan
+        for _ in range(2):
+            tool._flip()
+            at = wavelength if raster_map.state.reference_data is main else wavelength + 3
+            assert (raster_map.state.slices[0], raster_map.state.slices[3]) == (scan, at)
+    menu_action(raster_map, "Blink").trigger()
 
 
 def test_blink_two_slit_jaw_channels_in_playback(bare_app, qtbot, irispy_test_files):

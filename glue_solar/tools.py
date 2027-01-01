@@ -2044,6 +2044,7 @@ class SaveSequenceTool(_SaveEntry, Tool):
         if _SAVING:
             raise ValueError("Frames are being saved: wait for them, or press Cancel in their progress dialog.")
         viewer = self.viewer
+        viewer.toolbar.tools[CoordinateTool.tool_id].blink(False)  # whose flips would save the partner in some frames
         state, figure = viewer.state, viewer.figure
         sliders = [(axis, s) for axis, s in enumerate(viewer.options_widget().slice_helper._sliders) if s is not None]
         if not sliders:
@@ -2489,6 +2490,9 @@ def _play_key(session):
         next((slider for slider in time if hasattr(slider, "_solar_loop")), time[0]).button_forw.click()
     elif not playing and master is None:  # under a master the panel pressed may have its own slider of time
         _no_time(viewer)
+    elif not playing:  # as with a raster's spectrogram turned off in the Panels list: D and F still step it
+        note = f"No panel shown can play {master.label}, which leads the time"
+        session.application.statusBar().showMessage(note, 5000)
 
 
 # The keys glue-solar gives viewers (`glue_solar.setup`), as glue-qt's keyboard shortcuts: functions of the session
@@ -2581,6 +2585,7 @@ class CoordinateTool(_ToolMenu):
         self.coordinator.register(viewer)
         viewer.destroyed.connect(self._forget)
         self.partner = None  # the position the viewer does not show, which the blink shows next
+        self._shared = ()  # whether each slider moves for both positions (`_flip`)
         self._blink = QtCore.QTimer(viewer)
         self._blink.setInterval(500)
         self._blink.timeout.connect(self._flip)
@@ -2659,6 +2664,7 @@ class CoordinateTool(_ToolMenu):
             elif not self._valid():
                 raise ValueError("Choose 'Set blink partner here' first, at the position to blink against.")
             else:
+                self._shared = ()
                 self._flip()
                 self._blink.start()
         finally:
@@ -2686,8 +2692,15 @@ class CoordinateTool(_ToolMenu):
             self.blink(False)
             self.partner = None
             return
-        shown = _position(self.viewer)
-        _show_position(self.viewer, self.coordinator, *self.partner)
+        shown, (data, slices, *layers) = _position(self.viewer), self.partner
+        if describe.same_file(data, shown[0]):
+            # a slider at one index in both where they first differ, such as the scan of two wavelengths, moves for
+            # both, but the wavelength of another window
+            if all(self._shared):
+                self._shared = [a == b for a, b in zip(shown[1], slices, strict=True)]
+            both = tuple(a if same else b for a, b, same in zip(shown[1], slices, self._shared, strict=True))
+            slices = both if data is shown[0] else (*both[:-1], slices[-1])
+        _show_position(self.viewer, self.coordinator, data, slices, *layers)
         self.partner = shown
 
     def _forget(self, *_):
