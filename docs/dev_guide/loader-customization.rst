@@ -1,14 +1,8 @@
 .. _glue_solar_dev_docs_loader_customization:
 
-===============================
-Data Loader Customization Guide
-===============================
-
-``glue`` can discover file readers through data factories and interactive tools through
-menu plugins. The IRIS support provides a compact example of both.
-
-Current IRIS loader structure
------------------------------
+=========================
+How the IRIS readers work
+=========================
 
 ``glue_solar/sources/iris.py`` registers the IRIS Level 2 data factory used by
 "File → Open Data Set" and the "Browse observations…" menu action.
@@ -50,15 +44,3 @@ Setting ``glue_solar.sources.loaders.iris.LAZY = False`` before loading reads da
 in memory too, as files of any other type load, for example to compare the two or for files on a
 drive that may disconnect. Lazy loading raises the process's soft limit on open files
 (``lazy.allow_open_files``), as every memory-mapped file stays open.
-
-Extending a loader
-------------------
-
-Register a focused data factory for a new file type and convert the authoritative
-reader's output into one or more :class:`glue.core.data.Data` objects. Add a Qt menu
-plugin only when users need selection beyond "File → Open Data Set". Keep inexpensive
-file discovery separate from full data decoding, and test the registered production
-path with a representative file.
-
-For the available registration hooks, see
-`Glue's customization guide <https://docs.glueviz.org/en/stable/customizing_guide/customization.html>`__.
