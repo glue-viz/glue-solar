@@ -1969,6 +1969,7 @@ def _place_scale_bar(viewer, line, label):
         label.set_text(f"{length}{sign}")
 
 
+# until glue-qt #72, merged after 0.4.2, for the hiding: `offered` is asked as the menu opens
 class _SaveEntry:
     """
     An entry of glue's save menu, shown while it is `offered`, as glue-qt 0.4.2 hides no entry of a menu by its tool's
@@ -2508,9 +2509,9 @@ KEYS = {
 class _ToolMenu(SimpleToolMenu):
     """
     glue's tool menu, its tools also in the toolbar's ``tools`` and ``actions`` as a button's are (#222): an entry shows
-    while ``enabled``, as glue-qt 0.4.2 does for buttons only (glue-viz/glue-qt#72, draft), from ``offered`` as the menu
-    opens, with a check mark from ``checked`` and its key while the toolbar has the keyboard; a plain entry runs its
-    tool itself, where glue-qt's toolbar would first end the mouse mode, and an unfinished path with it.
+    while ``enabled``, as glue-qt 0.4.2 does for buttons only, from ``offered`` as the menu opens, with a check mark from
+    ``checked`` and its key while the toolbar has the keyboard; a plain entry runs its tool itself, where glue-qt's
+    toolbar would first end the mouse mode, and an unfinished path with it.
     """
 
     def __init__(self, viewer, subtools=()):
@@ -2526,6 +2527,7 @@ class _ToolMenu(SimpleToolMenu):
                 action.triggered.disconnect()
                 action.triggered.connect(lambda _checked, tool=tool: tool.activate())
 
+            # until glue-qt #72, merged after 0.4.2, but for the first state, `show(tool.enabled)`, which it does not set
             def show(enabled, action=action):
                 action.setVisible(enabled)
                 action.setEnabled(enabled)

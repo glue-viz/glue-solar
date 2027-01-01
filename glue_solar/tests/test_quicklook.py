@@ -587,7 +587,7 @@ def test_a_sit_and_stare_exposure_axis(bare_app, monkeypatch, irispy_test_files)
     assert exposures._axislabels.get_size() == 12
     wavelength.state.x_ticklabel_size = 7
     assert exposures._ticklabels.get_size() == 7
-    monkeypatch.setitem(settings._members, "FOREGROUND_COLOR", "#ff0000")  # as pytest 9.2 undoes setattr (#10644)
+    monkeypatch.setitem(settings._members, "FOREGROUND_COLOR", "#ff0000")  # until pytest #15403, merged after 9.2.0
     bare_app.session.hub.broadcast(SettingsChangeMessage(bare_app, ("FOREGROUND_COLOR",)))
     parts = (exposures._axislabels, exposures._ticklabels, exposures._ticks)
     assert {part.get_color() for part in parts} == {"#ff0000"}
@@ -4021,8 +4021,7 @@ def test_the_three_entry_points_open_the_same_quicklook(qtbot, monkeypatch, tmp_
         if path == "browser":  # one raster window ticked: the others would join its quicklook
             browse(qtbot, app, monkeypatch, folder, [0], only=("Mg II k", "SJI"))
         else:
-            # glue loads command-line files with add_datasets, whose autolinker has nothing to suggest for
-            # IRIS data on glue-core (with glue-viz/glue#2595 it asks, before any startup action)
+            # glue loads command-line files with add_datasets, whose autolinker has nothing to suggest for IRIS data
             app.data_collection.extend([data for p in sorted(folder.iterdir()) for data in as_list(load_data(str(p)))])
             if path == "action":  # 'Quicklook…' on the slit-jaw image
                 # by name: Windows sorts the files without regard to case, the raster first

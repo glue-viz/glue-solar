@@ -138,8 +138,8 @@ def browse_iris(session, data_collection):
     try:
         if dialog.exec() != QtWidgets.QDialog.Accepted:  # accepted only once it has loaded something
             return
-        # not app.add_datasets: its autolinker would ask about WCS links in a dialog before the quicklook
-        # opens (with glue-viz/glue#2595), and keep_hpc_linked links IRIS datasets
+        # not app.add_datasets: its autolinker suggests no link of IRIS data, which keep_hpc_linked links, and would ask
+        # again, before the quicklook opens, about other data left unlinked, such as two maps
         data_collection.extend(dialog.datasets)
         note = keep_hpc_linked(data_collection)
         quicklooks = _quicklooks(dialog.loaded) if dialog.quicklook.isChecked() else []

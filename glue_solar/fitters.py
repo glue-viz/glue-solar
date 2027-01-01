@@ -522,6 +522,7 @@ class GaussianConstantFitter(AstropyFitter1D):
                     other = _name(_tied_to(leaf, name, self.components[target][0]), target, self.components)
                     # to the root of a chain, through its target's tie, set above: astropy computes each tie from the
                     # values before any tie (fitting.py `fitter_to_model_params_array`), so a tie to a tied one is stale
+                    # until astropy #20726, for the fit: `line_rests` also reads a tie's line as the root of its chain
                     root, factor, offset = getattr(getattr(model, other).tied, "args", (other, 1, 0))
                     ratio, separation = (1, by or 0) if role == "center" else (1 if by is None else by, 0)
                     parameter.tied = _tie(root, factor * ratio, offset * ratio + separation)
