@@ -480,6 +480,8 @@ class _PointFit(HubListener):
         return text + "</pre>"
 
 
+# glue-qt's ProfileTools, the Fit tab, is patched in two more places: glue_patches.py patches `_fit`, `_on_settings` and
+# `_plot_fit`, and fitters.py wraps the first two again
 _original_enable = ProfileTools.enable
 
 

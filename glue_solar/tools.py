@@ -1,5 +1,9 @@
 """
-Toolbar tools for glue's viewers.
+The tools of glue's viewers, but for those of paths (`glue_solar.paths`) and of spectral lines (`glue_solar.lines`): the
+View menu (`ViewTool`) and its display tools; the menu of mouse modes (`ModesTool`), `MeasureTool` and `FollowLockTool`;
+the Coordinate menu (`CoordinateTool`), whose entries (`_CoordinateEntry`) play and step the time, act on the point and
+blink; a quicklook panel's Analyze menu (`AnalyzeTool`); the viewers' keys (`KEYS`); and the saving of frames and movies
+(`SaveSequenceTool`) and of profiles (`SaveProfileTool`). `glue_solar.setup` gives each viewer its own.
 """
 
 import os

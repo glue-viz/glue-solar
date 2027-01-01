@@ -1,6 +1,10 @@
 """
-The IRIS quicklook: a preset of glue viewers for one observation, kept on one selected point; the SST quicklook, of one
-CRISP or CHROMIS cube; and the DKIST quicklook, of a spectrograph's dataset and its context imager's.
+The quicklook, a tab of glue viewers for one observation kept on one selected point (`quicklook`): of IRIS data, of one
+SST or other spectral cube, or of a DKIST spectrograph's dataset and its context imager's. It holds too what moves the
+viewers to the point and its time (`Coordinator`), the Image panels (`QuicklookImageViewer`), what opens the panels and
+lays them out (`_fill`, `_arrange`), their lines, cuts and light curves (`_SpectralLines`, `_Cut`, `_PointCurves`), the
+Point window (`_PointWindow`), the Panels list (`_Panels`), the toolbar they share (`_Toolbar`), and what a session
+keeps of a quicklook (`_recipe`, `_reopen`).
 """
 
 import sys
