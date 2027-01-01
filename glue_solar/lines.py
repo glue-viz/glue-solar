@@ -46,10 +46,10 @@ _NAMES = {2796.352: "Mg II k", 2803.53: "Mg II h"}  # irispy names both "Mg II"
 
 @cache
 def main_lines():
-    """irispy's documented IRIS lines, as (name, vacuum wavelength in Angstrom)."""
-    from irispy.utils.lines import get_lines
+    """irispy's IRIS lines from publications, as (name, vacuum wavelength in Angstrom)."""
+    from irispy.lines import get_lines
 
-    lines = get_lines(main_only=True)
+    lines = get_lines(published_only=True)
     waves = lines["wavelength"].to_value(u.AA).tolist()
     return tuple((_NAMES.get(wave, str(ion)), wave) for ion, wave in zip(lines["ion"], waves, strict=True))
 
@@ -236,7 +236,7 @@ class LinesInRangeTool(Tool):
 
     @messagebox_on_error("Could not list the lines")
     def activate(self):
-        from irispy.utils.lines import get_lines
+        from irispy.lines import get_lines
 
         if self.dialog is not None:  # one list per viewer, of the range it was asked for last
             self.dialog.close()
@@ -272,8 +272,8 @@ class LinesInRangeTool(Tool):
             listing.clear()
             if iris:
                 model = _REGIONS[region.currentText()], abundance.currentText().lower()
-                catalog = get_lines([low, high] * u.AA, region=model[0], abundance=model[1], minimum_strength=0)
-                strengths = np.asarray(catalog["intensity_{}_{}".format(*model)], float)
+                catalog = get_lines([low, high] * u.AA, region=model[0], abundance=model[1], min_strength=0)
+                strengths = np.asarray(catalog["strength_{}_{}".format(*model)], float)
                 rows = zip(catalog["ion"], catalog["wavelength"].to_value(u.AA).tolist(), strengths)
             else:  # irispy's catalog is of IRIS's wavelengths only
                 rows = [(name, wave, -1) for name, wave in ours if low <= wave <= high]
@@ -353,16 +353,22 @@ class DopplerConverter(SimpleAstropyUnitConverter):
     """
     glue's own unit converter, with `VELOCITY` too for the wavelength of data with a `rest_wavelength`: the optical
     Doppler velocity from it, c (λ / rest - 1). glue-solar makes it glue's 'default' converter, so a Profile viewer
-    offers it as an x unit, after the lengths; data without a rest wavelength get the lengths only.
+    offers it as an x unit, after the lengths; data without a rest wavelength get the lengths only. IRIS counts keep
+    their own unit, the one the fits and maps are in.
     """
 
     VELOCITY = KM_S.to_string()  # 'km / s', as glue lists units
 
     def equivalent_units(self, data, cid, units):
+        if "DN_IRIS_" in units:  # a line's integrated intensity too, in Angstrom DN_IRIS_FUV
+            return [units]
         units = list(super().equivalent_units(data, cid, units))
         return units if _doppler_rest(data, cid) is None else [*units, self.VELOCITY]
 
     def to_unit(self, data, cid, values, original_units, target_units):
+        # they convert through photons, which would draw a NUV window beside an FUV one at 4.5 times its counts
+        if "DN_IRIS_" in original_units:
+            raise u.UnitConversionError(f"{original_units} is shown in no other unit, not in {target_units}")
         try:
             return super().to_unit(data, cid, values, original_units, target_units)
         except u.UnitConversionError:  # a wavelength to or from km / s
