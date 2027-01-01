@@ -114,19 +114,15 @@ def read(data, rows, wavelengths, rate=None):
     return per_second(values.astype(float), seconds), seconds, at_ceiling(values)
 
 
-def cube(data, values, rows, wavelengths, unit, saturated, sigma=None, shift=0):
+def cube(data, values, rows, wavelengths, unit, saturated, sigma=None):
     """
     irispy's cube of ``values`` in ``unit``, of ``data`` at ``rows`` and ``wavelengths``, those not finite and the
     ``saturated`` masked, and ``saturated`` in ``meta['saturated']`` too, where irispy finds saturation (#239); with
-    ``sigma``, each value's standard deviation (`_sigma`), and with ``shift``, each wavelength that of the pixel
-    ``shift`` pixels further along.
+    ``sigma``, each value's standard deviation (`_sigma`).
     """
     from irispy.spectrograph import SGCube
-    from ndcube.wcs.wrappers import ResampledLowLevelWCS
 
     view = SlicedLowLevelWCS(data.coords._wcs, (*rows, wavelengths))
-    if shift:  # the wavelength is the first pixel axis
-        view = ResampledLowLevelWCS(view, 1, (shift, 0, 0))
     uncertainty = None if sigma is None else StdDevUncertainty(sigma)
     mask = ~np.isfinite(values) | saturated
     return SGCube(values, view, uncertainty=uncertainty, unit=unit, mask=mask, meta={"saturated": saturated})

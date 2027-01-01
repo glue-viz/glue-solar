@@ -167,7 +167,7 @@ def radiometric_calibration(data):
     rate, unit = data.id[f"{cid.label} DN / s"], analysis.unit(data)
     meta = _irispy_meta(data, (0,) * (data.ndim - 3))  # its DATE_OBS, a stack's first scan's
     factor = calculate_dn_to_radiance_factor(  # of 1 DN / s
-        iris_response=get_response(meta.date_start),
+        response=get_response(meta.date_start),
         wavelength=describe.wavelengths(data)[0] * u.AA,  # a bin's at its middle, its pixels' mean
         detector_band=meta.detector_band,
         # the window's pixels', of which a bin is the mean, as irispy's cube has them

@@ -8,15 +8,12 @@ import numpy as np
 import pytest
 from glue.core import Data
 from irispy.constants import DN_UNIT
-from irispy.mg_features import _REST_WAVELENGTH, calculate_mg_features
-from irispy.spectrograph import SGCube
-from ndcube.wcs.wrappers import ResampledLowLevelWCS
+from irispy.mg_features import calculate_mg_features
 from qtpy import QtWidgets
 
 import astropy.units as u
 from astropy import constants
 
-from glue_solar import describe
 from glue_solar.conftest import SCAN, find_irispy_test_file, int16_copy
 from glue_solar.sources import mg_features
 from glue_solar.sources.loaders import iris
@@ -30,6 +27,7 @@ ACTION = "IRIS: Mg II features…"
 # 4000005156 cut to Mg II k and to Mg II h, the line's ±44 km / s only, as two windows; 150 spectra of each hold -200
 FEATURES = "iris_l2_20130902_182935_4000005156_raster_t000_r00000_mg_features.fits"
 KH = ("k", "h")
+REST = {"k": 2796.352, "h": 2803.53}  # in irispy's line catalog, in Angstrom
 
 
 def answer(monkeypatch, velocities=(), ticks=(), accept=True):
@@ -43,14 +41,14 @@ def run(app, qtbot, data, message=""):
     return maps
 
 
-def assert_irispys(maps, raster, velocities=(-40, 40), lines=KH, cube=None):
+def assert_irispys(maps, raster, velocities=(-40, 40), lines=KH, rest=0):
     """
-    ``maps`` are irispy's own, in one call, on the whole of ``raster``'s DN / s, or on ``cube``, its saturated maps as
-    glue's int64 named 'k saturated' and 'h saturated'.
+    ``maps`` are irispy's own, in one call, on the whole of ``raster``'s DN / s, with rest wavelengths ``rest`` Å redder,
+    its saturated maps as glue's int64 named 'k saturated' and 'h saturated'.
     """
-    if cube is None:
-        cube = dn_per_second_cube(raster, DN_UNIT["NUV"])
-    direct = calculate_mg_features(cube, velocity_range=velocities * u.km / u.s, lines=lines)
+    cube = dn_per_second_cube(raster, DN_UNIT["NUV"])
+    rests = {line: (wave + rest) * u.AA for line, wave in REST.items()} if rest else None  # else irispy's own
+    direct = calculate_mg_features(cube, velocity_range=velocities * u.km / u.s, lines=lines, rest_wavelength=rests)
     names = [key.replace("_saturated", " saturated") for key in direct]
     assert [cid.label for cid in maps.main_components] == [*names, "Time"]
     for name, cube in zip(names, direct.values()):
@@ -130,7 +128,7 @@ def test_a_stack_gives_each_scans_maps_at_its_coordinates(app, qtbot, monkeypatc
     monkeypatch.setattr("glue_solar.sources.analysis.SLAB", 3 * 109 * 33)
     [stack] = raster_data(stack_paths, ["Mg II k 2796"], stack=True)
     collection = app.data_collection
-    rest = _REST_WAVELENGTH["k"].to_value(u.AA) + 0.3
+    rest = REST["k"] + 0.3
     stack.meta["rest_wavelength"] = rest
     collection.append(stack)
     keep_hpc_linked(collection)
@@ -149,11 +147,11 @@ def test_a_stack_gives_each_scans_maps_at_its_coordinates(app, qtbot, monkeypatc
             np.testing.assert_allclose(maps[cid.label][k], alone[cid], rtol=0, atol=1e-9)
 
 
-def test_a_rest_wavelength_set_shifts_the_wavelengths_irispy_is_given(app, qtbot, monkeypatch, irispy_test_files):
+def test_a_rest_wavelength_set_is_k_s_and_h_s_moves_with_it(app, qtbot, monkeypatch, irispy_test_files):
     """
-    A rest wavelength set 0.01 Å redder than irispy's Mg II k gives irispy the window's wavelengths 0.01 Å shorter, as
-    irispy advises for IDL's wave_comp: k's velocities 1.07 km / s lower, h's by 0.01 Å at h; none set gives irispy's own
-    again, and one over 1 Å from k is refused before asking.
+    A rest wavelength set 0.01 Å redder than irispy's Mg II k gives k's velocities from it, 1.07 km / s lower, and h's
+    from 0.01 Å redder than irispy's h; none set gives irispy's own again, and one over 1 Å from k is refused before
+    asking.
     """
     # the test file's own float32: the int16 copy's rounding leaves spectra with equal samples, whose features jump
     [raster] = raster_data([find_irispy_test_file(irispy_test_files, SCAN)], ["Mg II k 2796"])
@@ -161,10 +159,9 @@ def test_a_rest_wavelength_set_shifts_the_wavelengths_irispy_is_given(app, qtbot
     collection.append(raster)
     answer(monkeypatch)
     plain = run(app, qtbot, raster)
-    rest = {line: _REST_WAVELENGTH[line].to_value(u.AA) for line in KH}
-    raster.meta["rest_wavelength"] = rest["k"] + 0.01
+    raster.meta["rest_wavelength"] = REST["k"] + 0.01
     shifted = run(app, qtbot, raster)
-    assert shifted.meta["mg_features_rest_wavelength"] == rest["k"] + 0.01
+    assert shifted.meta["mg_features_rest_wavelength"] == REST["k"] + 0.01
     c = constants.c.to_value(u.km / u.s)
     for line in KH:
         for feature in ("2v", "3", "2r"):
@@ -172,17 +169,13 @@ def test_a_rest_wavelength_set_shifts_the_wavelengths_irispy_is_given(app, qtbot
             found = np.isfinite(plain[name])
             assert found.sum() > 200  # of 872
             np.testing.assert_array_equal(np.isfinite(shifted[name]), found)
-            np.testing.assert_allclose(shifted[name][found] - plain[name][found], -c * 0.01 / rest[line], atol=1e-5)
+            redder = (c + plain[name][found]) * REST[line] / (REST[line] + 0.01) - c
+            np.testing.assert_allclose(shifted[name][found], redder, atol=1e-5)
             np.testing.assert_allclose(shifted[f"{line}{feature}_intensity"], plain[f"{line}{feature}_intensity"])
-    # over a pixel, 0.3 Å, in slabs of 3 steps: what irispy finds on the whole window shifted so, its crop shifted too
+    # over a pixel, 0.3 Å, in slabs of 3 steps: what irispy finds on the whole window, its crop moved too
     monkeypatch.setattr("glue_solar.sources.analysis.SLAB", 3 * 109 * 33)
-    raster.meta["rest_wavelength"] = rest["k"] + 0.3
-    wavelengths, _ = describe.wavelengths(raster)
-    shift = -(raster.meta["rest_wavelength"] - rest["k"]) * (wavelengths.size - 1) / (wavelengths[-1] - wavelengths[0])
-    cube = dn_per_second_cube(raster, DN_UNIT["NUV"])
-    wcs = ResampledLowLevelWCS(cube.wcs.low_level_wcs, 1, (shift, 0, 0))
-    cube = SGCube(cube.data, wcs, unit=cube.unit, mask=cube.mask)
-    assert_irispys(mg_features.mg_features(raster), raster, cube=cube)
+    raster.meta["rest_wavelength"] = REST["k"] + 0.3
+    assert_irispys(mg_features.mg_features(raster), raster, rest=0.3)
     del raster.meta["rest_wavelength"]
     again = run(app, qtbot, raster)
     assert again.meta == plain.meta
@@ -199,7 +192,7 @@ def test_a_rest_wavelength_set_shifts_the_wavelengths_irispy_is_given(app, qtbot
     tree._actions[ACTION].trigger()
     why = (
         f"The rest wavelength set for {raster.label}, 2803.53 Å, is not Mg II k's: Mg II features take one within 1 Å "
-        f"of 2796.351 Å. Change or clear it with 'Set rest wavelength…'."
+        f"of 2796.352 Å. Change or clear it with 'Set rest wavelength…'."
     )
     assert shown == [f"Could not compute Mg II features\n{why}"]
     assert opened == []
