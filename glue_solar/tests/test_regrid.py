@@ -439,14 +439,10 @@ def test_rebin_takes_each_bins_mean_of_its_values_and_keeps_the_finite_mean(
         path = int16_raster_copy(find_irispy_test_file(irispy_test_files, SCAN), tmp_path / SCAN)
         [data] = raster_data([zero_exposure(path, 4)], ["Si IV 1403"])
         bins = (3, 2, 1)
-    elif kind == "stack":  # in folders that sort in scan order
+    elif kind == "stack":
         sources = sorted(path for path in irispy_test_files if "3860258481_raster_t000_r" in path.name)
-        paths = [
-            int16_raster_copy(sources[source], tmp_path / f"scan{scan}" / sources[source].name)
-            for scan, source in enumerate((0, 1, 2))
-        ]
-        (tmp_path / "scan3").mkdir()
-        paths.append(later_scan(paths[0], tmp_path / "scan3" / sources[0].name, 86400))
+        paths = [int16_raster_copy(source, tmp_path / source.name) for source in sources[:3]]
+        paths.append(later_scan(paths[0], tmp_path / sources[0].name.replace("r00000", "r00003"), 86400))
         [data] = raster_data(paths, ["Si IV 1403"], stack=True)
         bins = (2, 3, 1, 4)
     else:
