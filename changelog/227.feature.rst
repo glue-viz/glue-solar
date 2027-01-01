@@ -1,0 +1,1 @@
+SST CRISP and CHROMIS cubes open as one dataset, with a quicklook of their maps, spectra and light curve.

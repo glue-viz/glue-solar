@@ -880,6 +880,8 @@ class VoigtConstantFitter(GaussianConstantFitter):
     lines = ("Voigt",)
 
 
+# glue-qt's ProfileTools, the Fit tab, is patched in two more places: glue_patches.py, whose `_fit` and `_on_settings`
+# these wrap where glue-qt needs them, and sources/fit_maps.py, which wraps `enable` and `_report_fit`
 _profile_fit = ProfileTools._fit
 
 

@@ -32,3 +32,9 @@ Start glue with ``glue`` and press "Browse observations" in its toolbar, or give
     glue raster.fits sji.fits
 
 "File → Open Data Set" inside glue reads them too.
+
+Developing
+----------
+
+The `developer guide <https://glue-solar.readthedocs.io/en/latest/dev_guide/index.html>`__ says how the code works, how
+to add a feature or a reader, and how to run the tests.

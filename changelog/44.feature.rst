@@ -1,0 +1,1 @@
+IRIS Level 2 rasters, slit-jaw images and aligned AIA and Hinode/SOT cubes open with "File → Open Data Set", or with "Browse observations…", which lists the files of a folder by observation.

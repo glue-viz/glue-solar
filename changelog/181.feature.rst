@@ -1,0 +1,1 @@
+Sessions keep IRIS, SST and DKIST data, their links and their quicklooks. "Restore last session" opens the one glue last quit with.

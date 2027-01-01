@@ -1,0 +1,1 @@
+AIA, HMI and other solar images open as sunpy maps. "Link helioprojective coordinates" links them with IRIS, SST and DKIST data, so that a region drawn on one selects the same place on the Sun in the others.

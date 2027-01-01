@@ -1713,6 +1713,8 @@ def _get_fitter(self, cls):
     return fitters[cls]
 
 
+# glue-qt's ProfileTools, the Fit tab, is patched in two more places: fitters.py, which glue loads later, wraps the
+# `_fit` and `_on_settings` left here, and sources/fit_maps.py wraps `enable` and `_report_fit`
 _original_on_settings = ProfileTools._on_settings
 
 

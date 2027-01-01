@@ -8,23 +8,26 @@ import re
 
 import numpy as np
 import pytest
-from glue.config import viewer_tool
+from glue.config import data_factory, viewer_tool
+from glue.core.data_factories import load_data
 from glue.core.subset import RangeSubsetState
 from glue.viewers.image.pixel_selection_subset_state import PixelSubsetState
 from glue_qt.app.application import GlueApplication
+from glue_qt.config import keyboard_shortcut
 from glue_qt.config import layer_action as glue_layer_action
 from glue_qt.viewers.image import ImageViewer
 from glue_qt.viewers.profile import ProfileViewer
 from qtpy.QtCore import Qt
 
 import glue_solar
-from glue_solar import glue_patches
+from glue_solar import glue_patches, tools
 from glue_solar.conftest import find_irispy_test_file
-from glue_solar.quicklook import sji_to_raster
+from glue_solar.quicklook import QuicklookImageViewer, sji_to_raster
 from glue_solar.sources.loaders.iris import QtIRISImporter, image_data, keep_hpc_linked, link_hpc, raster_data
 from glue_solar.tests.helpers import (
     linked_data,
     load_selected,
+    press,
     raster_point_on_sji,
     refused,
     run_action,
@@ -123,16 +126,20 @@ def test_browser_stacks_scans_into_4d_data_with_per_pixel_time(qtbot, irispy_tes
 
 
 @pytest.fixture
-def registries(monkeypatch):
+def registries(app, monkeypatch):
     """
     glue-solar set up, and what an example of the developer guide registers gone once its test ends: glue's data
-    actions and viewer tools, and the Profile viewer's buttons, are copies until then.
+    actions, readers and viewer tools, the Profile viewer's buttons and the viewers' keys are copies until then. After
+    `app`, whose first window loads glue's other plugins, which register readers of their own.
     """
-    glue_solar.setup()
     monkeypatch.setattr(glue_layer_action, "_members", list(glue_layer_action.members))
     monkeypatch.setattr(glue_patches, "_APPLIES", dict(glue_patches._APPLIES))  # each data action's guard
+    monkeypatch.setattr(data_factory, "_members", list(data_factory.members))
     monkeypatch.setattr(viewer_tool, "_members", dict(viewer_tool.members))
     monkeypatch.setattr(ProfileViewer, "tools", list(ProfileViewer.tools))
+    monkeypatch.setattr(tools, "KEYS", dict(tools.KEYS))
+    keys = {viewer: dict(functions) for viewer, functions in keyboard_shortcut.members.items()}
+    monkeypatch.setattr(keyboard_shortcut, "_members", keys)
 
 
 def test_adding_a_data_action(qtbot, registries, sns):
@@ -218,6 +225,36 @@ def test_adding_a_viewer_tool(qtbot, registries, sns):
     assert viewer.axes.get_yscale() == "linear"
 
 
+def test_adding_a_key(qtbot, registries, sns):
+    # docs/dev_guide/adding-features.rst, "A key": its example, then the key in each viewer `setup` gives it to
+    from qtpy import QtCore
+
+    from glue_solar.tools import KEYS
+
+    def _whole_key(session):
+        """N: show the whole of the active viewer's data."""
+        viewer = session.application.current_tab.activeSubWindow().widget()
+        viewer.state.reset_limits()
+
+    KEYS[QtCore.Qt.Key_N] = _whole_key
+
+    glue_solar.setup()
+    app = GlueApplication()
+    qtbot.addWidget(app)
+    _, raster = sns
+    app.data_collection.append(raster)
+    viewers = [app.new_data_viewer(cls, data=raster) for cls in (ImageViewer, QuicklookImageViewer, ProfileViewer)]
+    states = [viewer.state for viewer in viewers]
+    whole = [(state.x_min, state.x_max) for state in states]
+    zoomed = [(low + (high - low) / 4, high - (high - low) / 4) for low, high in whole]
+    for state, limits in zip(states, zoomed, strict=True):
+        state.x_min, state.x_max = limits
+    for i, viewer in enumerate(viewers):  # the viewer pressed alone
+        assert [(state.x_min, state.x_max) for state in states] == [*whole[:i], *zoomed[i:]]
+        press(viewer, Qt.Key_N)
+    assert [(state.x_min, state.x_max) for state in states] == whole
+
+
 def test_adding_an_analysis(qtbot, registries, sns):
     # docs/dev_guide/adding-features.rst, "An analysis": its example, then the entry's dataset
     import numpy as np
@@ -279,16 +316,80 @@ def test_adding_an_analysis(qtbot, registries, sns):
     assert viewer.state.reference_data is maps
 
 
+def test_adding_a_reader(app, registries, tmp_path):
+    # docs/dev_guide/adding-a-reader.rst, "The reader": its example, then a file of its kind opened as glue opens one
+    import warnings
+    from pathlib import Path
+
+    import numpy as np
+    from glue.config import data_factory
+    from glue.core.component import Component
+    from glue.core.data import Data
+
+    from astropy.io import fits
+    from astropy.wcs import WCS, FITSFixedWarning
+
+    def is_heliocam_fits(filename, **_kwargs):
+        """Whether ``filename`` is a Heliocam image cube."""
+        try:
+            return fits.getheader(filename).get("INSTRUME") == "HELIOCAM"
+        except (OSError, ValueError, EOFError):  # not a FITS file
+            return False
+
+    @data_factory("Heliocam image cube (FITS)", is_heliocam_fits, priority=200)
+    def heliocam_data(path):
+        """Load a Heliocam file as one dataset of axes time, y and x, its values left in the file."""
+        if not is_heliocam_fits(path):
+            raise ValueError(f"{path} is not a Heliocam image cube: choose another file type")
+        with fits.open(path, memmap=True, mode="denywrite") as hdulist:
+            header = hdulist[0].header
+            with warnings.catch_warnings(action="ignore", category=FITSFixedWarning):
+                data = Data(label=Path(path).stem, coords=WCS(header))
+            data.meta.update(header.items())
+            data.add_component(Component(hdulist[0].data, units=header.get("BUNIT")), "Intensity")
+            times = np.array(hdulist["FRAMES"].data["DATE-AVG"], dtype="datetime64[ns]")
+        data.add_component(np.broadcast_to(times[:, None, None], data.shape), "Time")
+        return data
+
+    header = fits.Header({"INSTRUME": "HELIOCAM", "DATEREF": "2011-02-15T00:00:00", "BUNIT": "DN"})
+    axes = [("HPLN-TAN", "arcsec", 2, -100), ("HPLT-TAN", "arcsec", 2, 50), ("TIME", "s", 10, 0)]
+    for n, (ctype, unit, step, value) in enumerate(axes, 1):
+        header.update({f"CTYPE{n}": ctype, f"CUNIT{n}": unit, f"CDELT{n}": step, f"CRPIX{n}": 1, f"CRVAL{n}": value})
+    values = np.arange(60, dtype=np.float32).reshape(3, 4, 5)
+    times = np.datetime64("2011-02-15T00:00:00", "ms") + np.array([0, 10, 21], "timedelta64[s]")
+    column = fits.Column("DATE-AVG", "23A", array=np.datetime_as_string(times))
+    frames = fits.BinTableHDU.from_columns([column], name="FRAMES")
+    fits.HDUList([fits.PrimaryHDU(values, header), frames]).writeto(tmp_path / "cube.fits")
+    fits.PrimaryHDU(values).writeto(tmp_path / "other.fits")
+    (tmp_path / "text").write_text("no FITS file")
+
+    data = load_data(str(tmp_path / "cube.fits"))  # File → Open Data Set's choice of reader
+    assert (data.label, [cid.label for cid in data.main_components]) == ("cube", ["Intensity", "Time"])
+    assert data.get_component("Intensity").units == "DN"
+    np.testing.assert_array_equal(data["Intensity"], values)
+    np.testing.assert_array_equal(data["Time"][:, 0, 0], times)
+    app.data_collection.append(data)
+    viewer = app.new_data_viewer(ImageViewer, data=data)
+    viewer.state.slices = (2, 0, 0)
+    assert viewer.toolbar.tools["solar:frame_time"].label.text() == "00:00:21"
+    assert not any(is_heliocam_fits(tmp_path / name) for name in ("other.fits", "text", "missing"))
+    with pytest.raises(ValueError, match="other.fits is not a Heliocam image cube"):
+        heliocam_data(tmp_path / "other.fits")
+
+
 def test_the_developer_guides_examples_are_the_lines_tested(request):
-    # docs/dev_guide/adding-features.rst: each section's example is, line for line, what starts its test
-    page = request.config.rootpath / "docs" / "dev_guide" / "adding-features.rst"
-    if not page.exists():
+    # docs/dev_guide: the example of each of these sections is, line for line, what starts its test
+    folder = request.config.rootpath / "docs" / "dev_guide"
+    if not folder.exists():
         pytest.skip("the package is installed without its docs")
-    sections = re.split(r"\n(?=[^\n]+\n-+\n)", page.read_text(encoding="utf-8"))
+    pages = [(folder / page).read_text(encoding="utf-8") for page in ("adding-features.rst", "adding-a-reader.rst")]
+    sections = [section for page in pages for section in re.split(r"\n(?=[^\n]+\n-+\n)", page)]
     tests = {
         "A data action": test_adding_a_data_action,
         "A viewer tool": test_adding_a_viewer_tool,
+        "A key": test_adding_a_key,
         "An analysis": test_adding_an_analysis,
+        "The reader": test_adding_a_reader,
     }
     for title, test in tests.items():
         [section] = [section for section in sections if section.startswith(f"{title}\n")]

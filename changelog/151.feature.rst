@@ -1,0 +1,1 @@
+"Path diagram" shows the data along a path drawn on an image, and "Slope" measures the speed of a track in it.

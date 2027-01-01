@@ -1,0 +1,1 @@
+IRIS data can be rebinned, put on an even time step, turned north up, shifted in pointing and calibrated to radiance, and slit-jaw images cleaned of dust.
