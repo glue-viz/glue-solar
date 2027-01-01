@@ -710,7 +710,7 @@ def test_readout_reads_the_time_along_sit_and_stare_exposures_and_slit_jaw_frame
     for exposure in (0, 90, 186):
         pixel = (exposure, slit, k)
         wavelength, latitude, _ = raster.coords.pixel_to_world_values(k, slit, exposure)
-        # λ–time: the wavelength, its Doppler velocity (test_plugin) and the hovered exposure's time, not where the
+        # λ–time: the wavelength, its Doppler velocity (test_lines) and the hovered exposure's time, not where the
         # slit pixel was then
         viewer.state.x_att, viewer.state.y_att = raster.pixel_component_ids[2], raster.pixel_component_ids[0]
         viewer.state.slices = (0, slit, 0)
