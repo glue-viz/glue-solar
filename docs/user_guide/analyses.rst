@@ -230,10 +230,11 @@ takes their place. A line without a start begins at one of the most prominent pe
 where each such line's amplitude has a lower bound of 0 or more, and absorption peaks only where each
 has an upper bound of 0 or less. One whose center has bounds begins within them. Each line then starts
 at its peak among the samples nearer its center than any other line's, so give a blend's lines starts or
-ties. A line on its own whose amplitude has no start and no bounds is fitted in emission and in
+ties. Lines whose centers are tied are fitted twice, the second time from the centers the first fit found, and
+the closer fit kept. A line on its own whose amplitude has no start and no bounds is fitted in emission and in
 absorption, and the closer fit kept; how far each fit's center is from its start, where you gave one,
 counts too. Give the amplitude a lower bound of 0 for emission alone. The fit can be made with the x
-unit in Å or ``km / s``, the starts, bounds and separations then in it.
+unit in a length, such as Å, or in ``km / s``, the starts, bounds and separations then in it.
 
 **Saving a model.** "Save…" in Settings writes the components and every start, "Fixed", bound, tie
 and rest wavelength to a file, and "Open…" reads one back. Its values are in the x unit it was made in, its

@@ -463,11 +463,12 @@ class GaussianConstantFitter(AstropyFitter1D):
     nearer its center than any other line's and within the center's bounds, the center its start, its tie, or else one
     of the most prominent peaks, of the sign the amplitude bounds of the lines so started agree on, if any, and its full
     width at half maximum that of its samples above half the peak (`_measures`). An amplitude with no bounds keeps its
-    start's sign, as a blend otherwise fits as one line up and one down, but a line alone is fitted each way. The
-    summary says why a fit did not converge and adds each line's center, its Doppler velocity and full width at half
-    maximum from its rest wavelength (`line_rests`) and its integrated intensity, as irispy's ``maps_from_fit`` gives
-    them, each value's standard deviation, from the fit's covariance to first order, but for those a fixed or tied
-    parameter enters, how many saturated samples were left out and how many kept include saturated pixels.
+    start's sign, as a blend otherwise fits as one line up and one down, but a line alone is fitted each way, and lines
+    tied by their centers twice, the second time from the centers found. The summary says why a fit did not converge and
+    adds each line's center, its Doppler velocity and full width at half maximum from its rest wavelength
+    (`line_rests`) and its integrated intensity, as irispy's ``maps_from_fit`` gives them, each value's standard
+    deviation, from the fit's covariance to first order, but for those a fixed or tied parameter enters, how many
+    saturated samples were left out and how many kept include saturated pixels.
     """
 
     label = "Gaussian + constant"
@@ -526,7 +527,8 @@ class GaussianConstantFitter(AstropyFitter1D):
                     parameter.tied = _tie(root, factor * ratio, offset * ratio + separation)
         return model
 
-    def fit(self, x, y, dy, constraints, saturated=False, **options):  # the options are read from the fitter
+    # the options are read from the fitter; ``again``: lines tied by their centers are fitted twice
+    def fit(self, x, y, dy, constraints, saturated=False, again=True, **options):
         lines = [(index, _of_role(leaf, "height")) for index, (leaf, _) in enumerate(self.components) if roles(leaf)]
         heights = [self.components[index][1][name] for index, name in lines]
         # a line alone that may be up or down: each way, and the closer, as no level of its samples tells which where it
@@ -550,6 +552,23 @@ class GaussianConstantFitter(AstropyFitter1D):
                     return fit[1].fit_info["cost"] * (1 + 2 * way / np.ptp(x))
 
                 return min(fits, key=cost)
+        # lines tied by their centers, as a blend's, once more, from the centers the first fit found: from ones some
+        # km / s off, a tied line starts from a sample or two of its neighbor's wing and ends as a spike or a
+        # background, the others off. The second is kept only if it converged and is closer
+        tied = [settings[_of_role(leaf, "center")]["tie"] for leaf, settings in self.components if roles(leaf)]
+        if again and any(tied):
+            with warnings.catch_warnings():  # the report says why the one kept did not converge
+                warnings.simplefilter("ignore")
+                first = self.fit(x, y, dy, constraints, saturated, again=False)
+                moved = GaussianConstantFitter(components=copy.deepcopy(self.components))
+                for (leaf, settings), found in zip(moved.components, _leaves(first[0]), strict=True):
+                    if roles(leaf):
+                        settings[_of_role(leaf, "center")]["value"] = getattr(found, _of_role(leaf, "center")).value
+                with contextlib.suppress(ValueError):  # the first stands
+                    second = moved.fit(x, y, dy, moved.constraints, saturated, again=False)
+                    if second[1].fit_info["success"] and 1.001 * second[1].fit_info["cost"] < first[1].fit_info["cost"]:
+                        return second
+            return first
         keep = np.isfinite(y)
         fitted = (keep & np.logical_not(saturated))[keep]
         free, finite = sum(not constraint["fixed"] for constraint in constraints.values()), np.count_nonzero(fitted)
@@ -589,27 +608,34 @@ class GaussianConstantFitter(AstropyFitter1D):
         # in units of the largest value, and back: scipy stops where the squares' slope is under 1e-8, which is where it
         # starts for an SST cube's values, of 1e-8
         size = float(np.max(np.abs(y)) or 1)  # not float32, which would round the bounds alone
-        scaled = {
-            _name(name, index, self.components)
+        # x too where it is tiny, as an NDCube's wavelengths, in metres: scipy moves a start less than 1e-10 from its
+        # bound that far off it, which made every line an Angstrom wide; no other x, as its fits then keep every figure
+        span = float(np.max(np.abs(x)))
+        span = span if 0 < span < 1e-3 else 1
+        units = {  # of each parameter, but a Moffat's alpha, which has none
+            _name(name, index, self.components): unit
             for index, (leaf, _) in enumerate(self.components)
-            for name in ([_of_role(leaf, "height")] if roles(leaf) else leaf.param_names)
+            for name, unit in leaf._parameter_units_for_data_units({"x": span}, {"y": size}).items()
         }
-        bounds = {name: model.bounds[name] for name in scaled}
-        for name, limits in bounds.items():
+        kept = {name: (model.bounds[name], model.tied[name]) for name in units}
+        for name, (limits, tie) in kept.items():
             parameter = getattr(model, name)
-            parameter.value /= size
-            parameter.bounds = [None if limit is None else limit / size for limit in limits]
+            parameter.value /= units[name]
+            parameter.bounds = [None if limit is None else limit / units[name] for limit in limits]
+            if tie:
+                other, factor, offset = tie.args
+                parameter.tied = _tie(other, factor, offset / units[name])
         weights = None if dy is None else size * self._sigma_to_weights(dy)
         # a Voigt takes up to some 600, not astropy's 100, as its height and widths make up for each other
-        model = fitter(model, x, y / size, weights=weights, maxiter=1000 if voigt else 100)
-        for name, limits in bounds.items():
+        model = fitter(model, x / span, y / size, weights=weights, maxiter=1000 if voigt else 100)
+        for name, (limits, tie) in kept.items():
             parameter = getattr(model, name)
-            parameter.value *= size
-            parameter.bounds = limits
+            parameter.value *= units[name]
+            parameter.bounds, parameter.tied = limits, tie
         if fitter.fit_info["param_cov"] is not None:  # of the free parameters
             free = [name for name in model.param_names if not (model.fixed[name] or model.tied[name])]
-            units = np.array([size if name in scaled else 1 for name in free])
-            fitter.fit_info["param_cov"] *= np.outer(units, units)
+            scales = [units.get(name, 1) for name in free]
+            fitter.fit_info["param_cov"] *= np.outer(scales, scales)
         return model, fitter
 
     def parameter_guesses(self, x, y, dy):
@@ -744,7 +770,7 @@ class GaussianConstantFitter(AstropyFitter1D):
             ]
             center = _of_role(leaf, "center")
             middle, moved = getattr(leaf, center).value, {_name(center, index, leaves): 1}
-            text += f"\ncenter_{index} = {middle:.6f}{error(moved)}"
+            text += f"\ncenter_{index} = {middle:#.10g}{error(moved)}"  # in any unit, as metres
             if rest is not None:
                 speed = constants.c.to_value(KM_S) / rests[index] * angstrom
                 velocity = speed / angstrom * (zero + angstrom * middle - rests[index])
