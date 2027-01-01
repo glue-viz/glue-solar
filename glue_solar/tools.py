@@ -2490,6 +2490,9 @@ def _play_key(session):
         next((slider for slider in time if hasattr(slider, "_solar_loop")), time[0]).button_forw.click()
     elif not playing and master is None:  # under a master the panel pressed may have its own slider of time
         _no_time(viewer)
+    elif not playing:  # as with a raster's spectrogram turned off in the Panels list: D and F still step it
+        note = f"No panel shown can play {master.label}, which leads the time"
+        session.application.statusBar().showMessage(note, 5000)
 
 
 # The keys glue-solar gives viewers (`glue_solar.setup`), as glue-qt's keyboard shortcuts: functions of the session
