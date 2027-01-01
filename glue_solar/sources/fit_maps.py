@@ -28,7 +28,7 @@ import astropy.units as u
 from astropy import constants
 
 from glue_solar import describe
-from glue_solar.glue_patches import _application
+from glue_solar.actions import application
 from glue_solar.lines import DopplerConverter, lines_of, rest_wavelength
 from glue_solar.sources import analysis
 from glue_solar.sources.loaders.iris import _RUNNING
@@ -325,7 +325,7 @@ def _fit_every_spectrum(tools, *_):
     data_collection = tools.viewer.session.data_collection
     progress = _Progress(len(analysis.slab_rows(data, crop, scans=True)))
     text = f"Fitting every spectrum of {data.label}…"
-    dialog = QtWidgets.QProgressDialog(text, "Cancel", 0, 0, _application(data_collection))
+    dialog = QtWidgets.QProgressDialog(text, "Cancel", 0, 0, application(data_collection))
     dialog.canceled.connect(progress.cancel)
     tools.viewer.session.application.destroyed.connect(progress.cancel)  # its window closed, or another session's opened
     timer = QtCore.QTimer(dialog, interval=100)

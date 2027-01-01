@@ -11,7 +11,7 @@ A data action
 -------------
 
 A data action is an entry in a dataset's right-click menu: a function of the dataset and the data
-collection, registered with ``layer_action`` from ``glue_solar.glue_patches``. Its ``check`` raises a
+collection, registered with ``layer_action`` from ``glue_solar.actions``. Its ``check`` raises a
 ``ValueError`` saying why it refuses a dataset: the entry shows only for the data it takes, and the
 action calls it first. ``single=True`` and ``data=True`` are glue's own, for one dataset selected.
 ``messagebox_on_error`` shows an error in a box. A label starts with "IRIS: " where the action takes
@@ -23,7 +23,7 @@ This one says a slit-jaw image's cadence in glue's status bar::
     from glue_qt.utils.decorators import messagebox_on_error
 
     from glue_solar import describe
-    from glue_solar.glue_patches import layer_action
+    from glue_solar.actions import layer_action
     from glue_solar.sources import analysis
 
 
@@ -160,7 +160,7 @@ This one maps the largest value of each spectrum::
     from glue.core.component import Component
     from glue_qt.utils.decorators import messagebox_on_error
 
-    from glue_solar.glue_patches import layer_action
+    from glue_solar.actions import layer_action
     from glue_solar.sources import analysis
 
 

@@ -11,7 +11,7 @@ from qtpy import QtWidgets
 import astropy.units as u
 
 from glue_solar import describe
-from glue_solar.glue_patches import layer_action
+from glue_solar.actions import layer_action
 from glue_solar.sources import analysis
 
 __all__ = ["mg_features", "mg_features_iris"]

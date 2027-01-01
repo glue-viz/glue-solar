@@ -20,7 +20,7 @@ from glue_qt.viewers.profile import ProfileViewer
 from qtpy.QtCore import Qt
 
 import glue_solar
-from glue_solar import glue_patches, tools
+from glue_solar import tools
 from glue_solar.conftest import find_irispy_test_file
 from glue_solar.quicklook import QuicklookImageViewer, sji_to_raster
 from glue_solar.sources.loaders.iris import QtIRISImporter, image_data, keep_hpc_linked, link_hpc, raster_data
@@ -133,7 +133,6 @@ def registries(app, monkeypatch):
     `app`, whose first window loads glue's other plugins, which register readers of their own.
     """
     monkeypatch.setattr(glue_layer_action, "_members", list(glue_layer_action.members))
-    monkeypatch.setattr(glue_patches, "_APPLIES", dict(glue_patches._APPLIES))  # each data action's guard
     monkeypatch.setattr(data_factory, "_members", list(data_factory.members))
     monkeypatch.setattr(viewer_tool, "_members", dict(viewer_tool.members))
     monkeypatch.setattr(ProfileViewer, "tools", list(ProfileViewer.tools))
@@ -148,7 +147,7 @@ def test_adding_a_data_action(qtbot, registries, sns):
     from glue_qt.utils.decorators import messagebox_on_error
 
     from glue_solar import describe
-    from glue_solar.glue_patches import layer_action
+    from glue_solar.actions import layer_action
     from glue_solar.sources import analysis
 
     def _check(data):
@@ -261,7 +260,7 @@ def test_adding_an_analysis(qtbot, registries, sns):
     from glue.core.component import Component
     from glue_qt.utils.decorators import messagebox_on_error
 
-    from glue_solar.glue_patches import layer_action
+    from glue_solar.actions import layer_action
     from glue_solar.sources import analysis
 
     def peak(data):

@@ -27,7 +27,7 @@ from qtpy.QtCore import Qt
 import astropy.units as u
 
 from glue_solar import describe
-from glue_solar.glue_patches import layer_action
+from glue_solar.actions import layer_action
 
 __all__ = [
     "ClockTicks",

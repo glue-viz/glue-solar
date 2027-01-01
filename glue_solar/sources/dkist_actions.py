@@ -27,7 +27,7 @@ from astropy.wcs.utils import fit_wcs_from_points
 from astropy.wcs.wcsapi import HighLevelWCSWrapper, SlicedLowLevelWCS
 
 from glue_solar import describe
-from glue_solar.glue_patches import _application, layer_action
+from glue_solar.actions import application, layer_action
 from glue_solar.quicklook import PERCENTILE, add_result, coordinator
 from glue_solar.sources import analysis
 from glue_solar.sources.dkist import _ARRIVING, QUALITY, _frame_axis, _note_missing, _time_axes
@@ -47,7 +47,7 @@ def _slice_shown(tiles, data_collection):
     The indices of the axes but the last two of ``tiles``, a DKIST mosaic's, at which the first Image viewer of one of
     them along those two shows it, such as its frame, or Stokes parameter, repeat and wavelength; else their first.
     """
-    app = _application(data_collection)
+    app = application(data_collection)
     for viewer in (viewer for tab in getattr(app, "viewers", ()) for viewer in tab):
         state, tile = viewer.state, viewer.state.reference_data
         if isinstance(viewer, MatplotlibImageMixin) and tile in tiles:
@@ -189,7 +189,7 @@ def mosaic_dkist(data, data_collection):
     tiles = [tile for tile in data._mosaic if tile in data_collection]
     at = _slice_shown(tiles, data_collection)
     text = f"Reprojecting the tiles of {data.label.rsplit(' (', 1)[0]}…"
-    tab = getattr(_application(data_collection), "current_tab", None)
+    tab = getattr(application(data_collection), "current_tab", None)
     add = partial(_add_mosaic, data_collection, tiles, at, tab)
     analysis.start(data_collection, text, "Could not make the mosaic", _mosaic_image, tiles, at, add=add)
 
@@ -400,7 +400,7 @@ def frame_quality_dkist(data, data_collection):
         time = data.find_component_id("Time")
         if time is not None:
             data_collection.add_link(LinkSame(frames.id["Time"], time))
-    profile = _application(data_collection).new_data_viewer(ProfileViewer, data=frames)
+    profile = application(data_collection).new_data_viewer(ProfileViewer, data=frames)
     _FrameCurves(profile, frames, data)
     add_result(profile)
 
@@ -425,7 +425,7 @@ def _shown_at(tiles, data_collection):
     The slider indices, one per array axis, of the first Image viewer of one of ``tiles``, a DKIST dataset or a
     mosaic's tiles, such as its Stokes parameter and repeat; else their first.
     """
-    app = _application(data_collection)
+    app = application(data_collection)
     for viewer in (viewer for tab in getattr(app, "viewers", ()) for viewer in tab):
         if isinstance(viewer, MatplotlibImageMixin) and viewer.state.reference_data in tiles:
             return tuple(int(getattr(s, "center", s)) for s in viewer.state.slices)
@@ -528,7 +528,7 @@ def _watch_download(data_collection, label, pending):
     for 'Download these frames…' to offer them again.
     """
     # shortcut: a transfer stalled one look mid-file reads as whole; Globus's task status if that happens
-    app, total, seen, idle = _application(data_collection), len(pending), {}, 0
+    app, total, seen, idle = application(data_collection), len(pending), {}, 0
     datasets, folder = next(iter(pending.values()))[0]._mosaic, Path(next(iter(pending))).parent
     _ARRIVING.update(pending)
     timer = QtCore.QTimer(app)  # gone with glue's window, its files then read as they are, as a session restores them

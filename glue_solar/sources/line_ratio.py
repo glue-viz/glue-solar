@@ -16,7 +16,7 @@ from astropy.io import ascii
 from astropy.utils.data import get_readable_fileobj
 
 from glue_solar import describe
-from glue_solar.glue_patches import layer_action
+from glue_solar.actions import application, layer_action
 from glue_solar.sources import analysis
 from glue_solar.sources.dkist import DKISTData
 from glue_solar.sources.loaders.iris import one_observer
@@ -338,4 +338,4 @@ def line_ratio_iris(layers, data_collection):
         text, title = f"Mapping the O IV density{first}…", "Could not map the line ratio"
         analysis.start(data_collection, text, title, o_iv_density, *asked, view=True)
         return
-    analysis._add(data_collection, analysis._application(data_collection), None, None, True, None, asked)
+    analysis._add(data_collection, application(data_collection), None, None, True, None, asked)
