@@ -21,7 +21,7 @@ from astropy.wcs import WCS
 from astropy.wcs.wcsapi.wrappers import BaseWCSWrapper, SlicedLowLevelWCS
 
 from glue_solar import describe
-from glue_solar.glue_patches import _application, layer_action
+from glue_solar.actions import application, layer_action
 from glue_solar.quicklook import add_note, add_result
 from glue_solar.sources import analysis
 from glue_solar.sources.loaders.iris import (
@@ -279,7 +279,7 @@ def north_up_iris(data, data_collection):
             LinkSame(grid.pixel_component_ids[0], data.pixel_component_ids[0]),
         ]
     )
-    app = _application(data_collection)
+    app = application(data_collection)
     if app is not None:
         viewer = app.new_data_viewer(ImageViewer, data=grid)
         viewer.add_data(data)

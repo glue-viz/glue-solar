@@ -23,7 +23,8 @@ from astropy.wcs.utils import celestial_frame_to_wcs
 from astropy.wcs.wcsapi import HighLevelWCSWrapper
 
 from glue_solar import describe
-from glue_solar.glue_patches import _application, export_fits, layer_action
+from glue_solar.actions import application, layer_action
+from glue_solar.glue_patches import export_fits
 from glue_solar.quicklook import PERCENTILE, _pick_sjis, _pick_windows, add_note, coordinator, quicklook
 from glue_solar.regrid import _NorthUp
 from glue_solar.sources import analysis
@@ -420,7 +421,7 @@ def quicklook_cube(data, data_collection):
         others = [other for other in datasets if other is not data]
         datasets = [data, *(d for d in others if describe.role(d) != "raster" or describe.same_file(data, d))]
         window = describe.window(data)[0]
-    quicklook(_application(data_collection), datasets, window=window)
+    quicklook(application(data_collection), datasets, window=window)
 
 
 @menubar_plugin("glue-solar user guide and issues")

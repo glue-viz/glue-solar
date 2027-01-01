@@ -17,7 +17,7 @@ import astropy.units as u
 from astropy import constants
 
 from glue_solar import describe
-from glue_solar.glue_patches import _application, layer_action
+from glue_solar.actions import application, layer_action
 from glue_solar.lines import _wavelength, main_lines, rest_wavelength
 from glue_solar.sources import analysis, doppler, red_blue
 from glue_solar.sources.loaders.iris import _RUNNING, _BroadcastComponent, per_second
@@ -168,7 +168,7 @@ def _profile_range(data, data_collection):
     The wavelengths, from and to, in Angstrom, of the range shown on a Profile of ``data`` against its wavelength,
     glue-qt's Fit and Collapse range, or None.
     """
-    app = _application(data_collection)
+    app = application(data_collection)
     for viewer in (viewer for tab in getattr(app, "viewers", ()) for viewer in tab):
         state = viewer.state
         if not isinstance(viewer, ProfileViewer) or state.reference_data is not data:

@@ -12,7 +12,7 @@ import astropy.units as u
 from astropy.wcs.wcsapi.wrappers import SlicedLowLevelWCS
 
 from glue_solar import describe
-from glue_solar.glue_patches import layer_action
+from glue_solar.actions import layer_action
 from glue_solar.sources import analysis
 from glue_solar.sources.loaders.iris import (
     WCS_LOCK,

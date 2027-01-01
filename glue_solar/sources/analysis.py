@@ -24,7 +24,7 @@ from astropy.nddata import StdDevUncertainty
 from astropy.wcs.wcsapi.wrappers import SlicedLowLevelWCS
 
 from glue_solar import describe
-from glue_solar.glue_patches import _application, refresh_layer_actions
+from glue_solar.actions import application, refresh_layer_actions
 from glue_solar.quicklook import QuicklookImageViewer, _show, add_result, coordinator, zoom_to
 from glue_solar.sources.loaders.iris import (
     _HPC,
@@ -282,7 +282,7 @@ def view(data_collection, result, tab=None, names=None):
     those of the dataset it is made from: through the helioprojective links alone, glue inverts the WCS for the Point, 5
     exposures off and 0.2 s more a step on 4000255147's sit-and-stare. Return the last viewer opened, or None.
     """
-    app, viewer = _application(data_collection), None
+    app, viewer = application(data_collection), None
     if app is None:  # a script's, without a window
         return
     coord = coordinator(data_collection)
@@ -342,7 +342,7 @@ def view(data_collection, result, tab=None, names=None):
 
 
 def _add(data_collection, app, said, add, to_view, tab, result):
-    if result is None or _application(data_collection) is not app:  # a run canceled, or its window closed meanwhile
+    if result is None or application(data_collection) is not app:  # a run canceled, or its window closed meanwhile
         return
     if add is None:
         for data in result if isinstance(result, list) else [result]:  # each run of an analysis its own name
@@ -361,7 +361,7 @@ def _add(data_collection, app, said, add, to_view, tab, result):
 
 def status_bar(data_collection):
     """The status bar of the glue window of ``data_collection``, or None."""
-    app = _application(data_collection)
+    app = application(data_collection)
     return None if app is None else app.statusBar()
 
 
@@ -372,7 +372,7 @@ def clear(data_collection, text):
 
 
 def reraise(data_collection, app, exc_info):
-    if _application(data_collection) is app:  # else its window closed meanwhile
+    if application(data_collection) is app:  # else its window closed meanwhile
         raise exc_info[1]
 
 
@@ -386,7 +386,7 @@ def start(data_collection, text, title, function, *args, said=None, add=None, vi
     shows nothing.
     """
     worker = Worker(function, *args)
-    app, status = _application(data_collection), status_bar(data_collection)
+    app, status = application(data_collection), status_bar(data_collection)
     worker.result.connect(partial(_add, data_collection, app, said, add, view, getattr(app, "current_tab", None)))
     # glue-qt's decorator, as its GLUE_TESTING bypass is in it alone
     worker.error.connect(messagebox_on_error(title)(partial(reraise, data_collection, app)))

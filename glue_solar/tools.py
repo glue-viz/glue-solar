@@ -62,7 +62,8 @@ from astropy.table import Column, Table, hstack
 from astropy.time import Time
 
 from glue_solar import describe
-from glue_solar.glue_patches import _takes, actions_on, stop_playing
+from glue_solar.actions import actions_on, takes
+from glue_solar.glue_patches import stop_playing
 from glue_solar.lines import KM_S, _icon, rest_wavelength
 from glue_solar.paths import PathData, PathTool, SlopeTool, open_path, reuse_path, reused, save_path, sky_at, typed_path
 from glue_solar.quicklook import (
@@ -1674,7 +1675,7 @@ class _PointCurvesEntry(_CoordinateEntry):
     def offered(self):
         # on a viewer of IRIS, AIA or SOT data, where the point has curves to plot, as `_point_curves` checks
         role = describe.role(self.viewer.state.reference_data)
-        return role in ("raster", "sji", "aia") and _takes(_curve_sources, self.viewer.session.application)
+        return role in ("raster", "sji", "aia") and takes(_curve_sources, self.viewer.session.application)
 
 
 class _RowEntry(_CoordinateEntry):
@@ -1688,7 +1689,7 @@ class _RowEntry(_CoordinateEntry):
         _cut(self.viewer, self.viewer.state.reference_data.ndim - self.back, self.label)
 
     def offered(self):
-        return _takes(_check_cut, self.viewer)
+        return takes(_check_cut, self.viewer)
 
 
 class _ColumnEntry(_RowEntry):

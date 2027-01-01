@@ -20,7 +20,8 @@ In ``glue_solar``:
 - ``lines.py``: the main lines, rest wavelengths and Doppler velocities.
 - ``fitters.py``: the fit functions of a Profile viewer's Fit tab, and their Settings.
 - ``regrid.py``: the data actions "regrid on time", "north up" and "rebin…".
-- ``glue_patches.py``: fixes for glue and its libraries, and ``layer_action``, for data actions.
+- ``actions.py``: ``layer_action``, which registers a data action, and the glue window it acts in.
+- ``glue_patches.py``: fixes for glue and its libraries.
 - ``conftest.py`` and ``tests``: the tests' fixtures, and a file of tests for each topic.
 
 In ``glue_solar/sources``:
