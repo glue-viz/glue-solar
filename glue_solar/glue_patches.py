@@ -2,8 +2,9 @@
 Fixes for the faults of glue-core, glue-qt and the libraries under them that IRIS, SST and DKIST data hit.
 
 A fix with a probe installs, or acts, only when its probe finds the fault (a `needs_*` probe that raises counts as
-finding it: `_needs`); one without is always on. Each names its PR; the workaround register, ``WORKAROUNDS.rst`` on
-the repository's ``plan`` branch, names its switch and the upstream change that retires it.
+finding it: `_needs`); one without is always on. Each names its PR, and where an upstream pull request has its fix, here
+or in another module, a comment says so: ``# until glue #2598``. The workaround register, ``WORKAROUNDS.rst`` on the
+repository's ``plan`` branch, names its switch and the upstream change that retires it.
 """
 
 import builtins
@@ -122,11 +123,12 @@ def _needs(probe):
 _original_world2pixel_single_axis = coordinate_helpers.world2pixel_single_axis
 
 
+# until glue #2598
 def world2pixel_single_axis(wcs, *world, pixel_axis=None):
     """
     glue-core's ``world2pixel_single_axis``, also keeping the world axes that share a pixel axis with those of
-    ``pixel_axis``: glue-core inverted each slit-jaw frame, whose pointing moves with time, at exposure 0 (#71,
-    glue-viz/glue#2598). Installed holding `WCS_LOCK` (`_hold_wcs_lock`).
+    ``pixel_axis``: glue-core inverted each slit-jaw frame, whose pointing moves with time, at exposure 0 (#71).
+    Installed holding `WCS_LOCK` (`_hold_wcs_lock`).
     """
     if pixel_axis is None:
         raise ValueError("pixel_axis needs to be set")
@@ -205,6 +207,7 @@ WCS._all_pix2world = _all_pix2world
 # astropy 8.1 switches this to "never" for the whole process while it reads a table. Two threads reading one at once, as
 # a worker reads irispy's lines for `main_lines`, could leave it so: `180 * u.deg` was then a whole number, which
 # `Angle.wrap_at` refuses, and saving a path failed. "always", as astropy 8.0 did, is never switched.
+# until astropy #20471
 units_conf.quantity_convert_int_to_float = "always"
 
 
@@ -384,6 +387,7 @@ def _hold_wcs_lock():
     astropy/astropy#19174). A point to or on a WCS ``link_hpc`` has not locked takes none, so no unlinked map or SST
     cube waits for IRIS data's threads.
     """
+    # until glue #2598
     inverse = world2pixel_single_axis if _needs(needs_inverse_workaround) else _original_world2pixel_single_axis
     point = _to_linked_pixel_coords if _needs(needs_pixel_point_workaround) else _original_to_linked_pixel_coords
 
@@ -824,6 +828,7 @@ def sync_sliders_from_state(self, *args):
         return
     for slider in filter(None, sliders):
         slider.hide()
+    # until glue-qt #75, for the world values
     data = self.data
     worlds = getattr(data.coords, "world_n_dim", 0)
     if worlds <= data.ndim or not _needs(needs_slider_world_workaround):
@@ -865,8 +870,9 @@ def needs_slider_world_workaround(sync=_original_sync_sliders):
 MultiSliceWidgetHelper.sync_sliders_from_state = sync_sliders_from_state
 
 
-# glue-core #2599: glue counts dates in days from 0001-01-01, matplotlib's epoch before 3.3, so a Scatter or
-# Histogram of 2021 times ticks in year 3990 (#128). The modules that import the conversions by name, glue.utils first.
+# glue counts dates in days from 0001-01-01, matplotlib's epoch before 3.3, so a Scatter or Histogram of 2021 times
+# ticks in year 3990 (#128). The modules that import the conversions by name, glue.utils first.
+# until glue #2599
 _DATE_MODULES = (glue.utils, glue.utils.matplotlib, scatter_viewer, scatter_layer_artist, matplotlib_viewer,
                  histogram_viewer, histogram_state)
 _original_datetime64_to_mpl = glue.utils.datetime64_to_mpl

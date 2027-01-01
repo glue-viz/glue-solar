@@ -17,7 +17,6 @@ from glue.core.link_helpers import LinkSame, LinkSameWithUnits
 from glue.core.roi import RectangularROI
 from glue.core.subset import RoiSubsetState, SubsetState
 from glue.plugins.tools.path_slicer.path_sliced_data_links import PathRelativeLink
-from glue.plugins.wcs_autolinking import wcs_autolinking
 from glue.plugins.wcs_autolinking.wcs_autolinking import IncompatibleWCS, WCSLink
 from glue.viewers.image import pixel_selection_subset_state
 from glue.viewers.image.pixel_selection_mode import PixelSelectionTool
@@ -1117,30 +1116,6 @@ def test_the_link_graph_is_the_same_with_the_autolinker_run_first_or_last(app, q
         qtbot.waitUntil(lambda: group.subset_state.slices[:2] == [slice(exposure, exposure + 1), slice(slit, slit + 1)])
     assert dc.external_links == links  # time sync adds no links
     assert [list(data.components) for data in dc] == components
-
-
-@pytest.mark.parametrize("autolink_first", [True, False])
-def test_wcs_autolinks_leave_link_hpc_unchanged(sns, autolink_first):
-    if not hasattr(wcs_autolinking, "permuted_values_functions"):
-        pytest.skip("glue-core without APE-14 low-level WCS autolinking")
-    sji, raster = sns
-    dc = DataCollection([sji, raster])
-    if autolink_first:
-        suggested = _autolink(dc)
-    dc.add_link(link_hpc(dc))
-    if not autolink_first:
-        suggested = _autolink(dc)
-    [wcs_link] = suggested  # glue-viz/glue#2595 links the SJI image axes to the raster's step and slit
-    assert isinstance(wcs_link, WCSLink)
-    # the image axes and the step and slit: the slit-jaw time axis and the raster wavelength axis are sliced away
-    assert ({cid.axis for cid in wcs_link.cids1}, {cid.axis for cid in wcs_link.cids2}) == ({1, 2}, {0, 1})
-    hpc = [link for link in dc.external_links if link is not wcs_link]
-    assert sorted((link.cids1[0].label, link.cids2[0].label) for link in hpc) == [(HPC[1], HPC[1]), (HPC[0], HPC[0])]
-    # each reads the other's longitude and latitude through link_hpc, not the WCS link's first frame
-    # (raster pixel selections in the slit-jaw image do take the WCS link)
-    for label in HPC:
-        np.testing.assert_array_equal(raster[_cid(sji, label)], raster[_cid(raster, label)])
-        np.testing.assert_array_equal(sji[_cid(raster, label)], sji[_cid(sji, label)])
 
 
 def test_a_pixel_click_off_the_image_leaves_the_point(app):

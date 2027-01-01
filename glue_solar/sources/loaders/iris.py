@@ -186,7 +186,7 @@ class _GlueWCS(BaseWCSWrapper):
 
     # glue's WCS link falls back to astropy FITS-WCS attributes (celestial, wcs.lng, ...) when a
     # WCS says it has celestial axes; this wrapper has none of them, so send glue down its APE-14 path.
-    # Always on, and harmless once glue checks for an astropy WCS instead (glue-viz/glue#2595, draft).
+    # Always on, and harmless once glue checks for an astropy WCS instead.
     has_celestial = False
     # Arcsec added to the wrapped WCS's helioprojective longitude and latitude ('IRIS: shift pointing…'): a shift in
     # the plane of the sky, small enough to add to both. Set it whole, never in place: the memo keys on it.

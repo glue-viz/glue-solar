@@ -39,6 +39,7 @@ def _add_colormap(name):
         matplotlib.colormaps.register(ctable, name=ctable.name)
 
 
+# until glue #2597
 class _Style(VisualAttributes):
     """
     glue's style of a dataset, which a session saves with its preferred colormap: glue-core writes that colormap
