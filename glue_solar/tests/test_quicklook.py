@@ -6522,6 +6522,30 @@ def test_each_quicklook_has_its_own_point_window(bare_app, qtbot, monkeypatch, s
     assert refreshes(lambda: select_point(first["map"], 7, 20)) == [windows[0]]
 
 
+def test_the_keys_act_after_a_click_in_the_point_window(bare_app, qtbot, scans):
+    # they did nothing, while the panel clicked before kept its toolbar and blue frame
+    viewers = quicklook(bare_app, [scans[1]])
+    raster_map, window = viewers["map"], point_window(bare_app)
+    settle(qtbot, window)
+    press(raster_map, Qt.Key_F)
+    assert raster_map.state.slices[0] == 1
+    area = window.parent().mdiArea()
+
+    def click():
+        area.setActiveSubWindow(window.parent())
+        cell = window.visualItemRect(window.item(0, 1)).center()
+        QTest.mouseClick(window.viewport(), Qt.LeftButton, Qt.NoModifier, cell)
+
+    click()
+    QTest.keyClick(window, Qt.Key_F)
+    assert raster_map.state.slices[0] == 2
+    assert area.activeSubWindow() is raster_map.parent()
+    click()
+    QTest.keyClick(window, Qt.Key_F, Qt.ControlModifier)  # Qt's own, as the one that copies a cell
+    assert raster_map.state.slices[0] == 2
+    assert area.activeSubWindow() is window.parent()
+
+
 @pytest.mark.parametrize("first", [0, 1], ids=["raster", "slit-jaw"])
 def test_the_point_window_drops_a_removed_dataset_s_row(bare_app, qtbot, irispy_test_files, first):
     # the raster's removal empties the point, and the slit-jaw image's row with it

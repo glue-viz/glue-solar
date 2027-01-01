@@ -3955,6 +3955,17 @@ class _PointWindow(QTableWidget):
 
     _PROPS = ("reference_data", "x_att", "y_att", "slices", "layers")  # layers: such as the shown component
 
+    def keyPressEvent(self, event):
+        """Give the time and wavelength keys to the panel with the toolbar and blue frame, as before the click here."""
+        from glue_solar.tools import KEYS  # which imports this module
+
+        area = self.parent().mdiArea()
+        bar = getattr(getattr(area, "_solar_toolbar", None), "bar", None)
+        if bar is None or event.modifiers() or event.key() not in KEYS:
+            return super().keyPressEvent(event)  # such as copying a cell
+        area.setActiveSubWindow(bar.parent().parent())
+        QApplication.sendEvent(bar.parent(), event)
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._fit_labels()
