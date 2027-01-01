@@ -1,0 +1,1 @@
+"Save frames or movie…" saves an image viewer's frames as PNG files, a GIF or, with ffmpeg, an MP4. Profiles save as ECSV, and maps derived from IRIS data as FITS.

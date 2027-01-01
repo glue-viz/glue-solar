@@ -1,1 +1,0 @@
-The documentation has a user guide of ten task pages (getting started, a DKIST tutorial, loading data, the quicklook, viewer tools, analyses, data actions, saving, scripting and known issues) and a developer guide on how the code works, and on adding features and readers.

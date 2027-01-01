@@ -1,0 +1,1 @@
+IRIS analyses map the intensity, velocity and width of a line, its red-blue asymmetry, the features of Mg II h and k, UV bursts, and the density or temperature from a line ratio.

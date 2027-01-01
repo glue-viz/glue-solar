@@ -1,0 +1,1 @@
+Image viewers can show the time of each frame, average a wavelength band, draw a color bar and give an image its true proportions on the sky. Keys step and play the time and step the wavelength.

@@ -1,0 +1,1 @@
+The Profile viewer fits spectral lines on a background, and "Fit every spectrum" maps the result over an IRIS raster.

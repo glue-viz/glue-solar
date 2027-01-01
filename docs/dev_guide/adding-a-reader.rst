@@ -100,7 +100,7 @@ Its tests and documentation
   says what is linked); that a session restores the data (``restore`` in ``helpers.py``); and, for a spectral
   cube, that its quicklook follows a click.
 - Add the module to ``docs/api_reference.rst``, with the names for scripts in its ``__all__``, the format to
-  ``docs/user_guide/loading-data.rst``, and a sentence to ``changelog/+loading.feature.rst``.
+  ``docs/user_guide/loading-data.rst``, and an entry to ``changelog``: see ``changelog/README.rst``.
 
 The observation browser lists only the files that ``scan_directory`` in
 ``glue_solar/sources/loaders/scan.py`` knows. For glue's other hooks, see

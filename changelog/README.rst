@@ -16,7 +16,7 @@ Make sure to use full sentences with correct case and punctuation, for example::
 
 Please try to use Sphinx intersphinx using backticks.
 
-Each file is for one topic and is named ``+<TOPIC>.<TYPE>.rst``: edit the one that fits your change, or add one if none does. ``<TYPE>`` is one of:
+Each file should be named like ``<PULL REQUEST>.<TYPE>[.<COUNTER>].rst``, where ``<PULL REQUEST>`` is a pull request number, ``COUNTER`` is an optional number if a PR needs multiple entries with the same type and ``<TYPE>`` is one of:
 
 * ``breaking``: A change which requires users to change code and is not backwards compatible. (Not to be used for removal of deprecated features.)
 * ``feature``: New user facing features and any new behavior.
@@ -26,7 +26,7 @@ Each file is for one topic and is named ``+<TOPIC>.<TYPE>.rst``: edit the one th
 * ``removal``: Feature removal.
 * ``trivial``: A change which has no user facing effect or is tiny change.
 
-So for example: ``+loading.feature.rst``, ``+guides.doc.rst``.
+So for example: ``123.feature.rst``, ``456.bugfix.rst``.
 
 If you are unsure what pull request type to use, don't hesitate to ask in your PR.
 
