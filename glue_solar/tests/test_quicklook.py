@@ -6938,6 +6938,20 @@ def test_a_stacks_line_maps_open_at_the_scan_shown(bare_app, scans):
     assert [[layer.layer.label for layer in viewer.state.layers[1:]] for viewer in maps] == [["Point"]] * 2
 
 
+def test_a_stacks_line_maps_of_another_window_open_at_the_scan_shown(bare_app, irispy_test_files):
+    # at the first, as no panel has that window's scan slider, and a click on them took the quicklook back to it
+    files = sorted(str(p) for p in irispy_test_files if "3860258481_raster" in p.name)
+    main, other = raster_data(files, ["C II 1336", "Si IV 1403"], stack=True)
+    bare_app.data_collection.extend([main, other])
+    viewers = quicklook(bare_app, [main])
+    viewers["map"].state.slices = (2, *viewers["map"].state.slices[1:])
+    before = list(bare_app.viewers[-1])
+    bare_app.data_collection.append(moments := line_moments(other, 1402.77))
+    analysis.view(bare_app.data_collection, moments)
+    maps = [viewer for viewer in bare_app.viewers[-1] if viewer not in before]
+    assert [viewer.state.slices for viewer in maps] == [(2, 0, 0)] * 2
+
+
 def test_the_maps_of_an_analysis_of_a_stack_change_scan_together(bare_app, qtbot, monkeypatch, tmp_path, scans):
     from matplotlib import rcParams
 

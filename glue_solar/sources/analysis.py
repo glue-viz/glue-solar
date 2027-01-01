@@ -315,7 +315,10 @@ def view(data_collection, result, tab=None, names=None):
                     state.x_att_world = world
             if source is not None:
                 shown = (state.x_att.axis, state.y_att.axis)  # and the others where the data's are, such as its scan
-                state.slices = tuple(0 if a in shown else coord._index(source, a) for a in range(data.ndim))
+                # another window of the point's file or stack is at the point's scan, and may have no slider of it
+                at = getattr(coord.point, "reference_data", None)
+                at = at if describe.same_file(at, source) else source
+                state.slices = tuple(0 if a in shown else coord._index(at, a) for a in range(data.ndim))
                 # a raster's: its few steps are a sliver at square pixels
                 state.aspect = "auto"
                 state.reset_limits()
