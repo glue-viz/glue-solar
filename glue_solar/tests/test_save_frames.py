@@ -109,6 +109,25 @@ def test_a_resize_ends_the_save(viewer, qtbot, monkeypatch, tmp_path):
     np.testing.assert_allclose(viewer.figure.bbox.max, shown)
 
 
+def test_a_save_stops_a_blink(viewer, qtbot, monkeypatch, tmp_path):
+    # else the partner's position lay in some of the frames, or ended the save
+    tool, state, shown = viewer.toolbar.tools["solar:coordinate"], viewer.state, []
+    tool.partner = (state.reference_data, (40, 0, 0), (), ())
+    tool._blink.setInterval(1)
+    tool.blink(True)
+    state.slices = (20, 0, 0)
+    savefig = viewer.figure.savefig
+    monkeypatch.setattr(
+        viewer.figure, "savefig", lambda *a, **k: shown.append(state.slices[0]) or qtbot.wait(5) or savefig(*a, **k)
+    )
+    save(monkeypatch, viewer, tmp_path / "sji.png")
+    qtbot.waitUntil(saved)
+    assert shown == [0, 1, 2, 3, 4]
+    assert len(list(tmp_path.glob("sji_*.png"))) == 5
+    assert not tool._blink.isActive()
+    assert state.slices == (20, 0, 0)
+
+
 def test_cancel_between_frames_keeps_those_saved(viewer, qtbot, monkeypatch, tmp_path):
     save(monkeypatch, viewer, tmp_path / "sji.png")  # frame 0 saved, frame 1 at the next turn of the event loop
     [progress] = viewer.session.application.findChildren(QtWidgets.QProgressDialog)

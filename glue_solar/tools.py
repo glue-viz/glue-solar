@@ -2044,6 +2044,7 @@ class SaveSequenceTool(_SaveEntry, Tool):
         if _SAVING:
             raise ValueError("Frames are being saved: wait for them, or press Cancel in their progress dialog.")
         viewer = self.viewer
+        viewer.toolbar.tools[CoordinateTool.tool_id].blink(False)  # whose flips would save the partner in some frames
         state, figure = viewer.state, viewer.figure
         sliders = [(axis, s) for axis, s in enumerate(viewer.options_widget().slice_helper._sliders) if s is not None]
         if not sliders:
