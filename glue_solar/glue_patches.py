@@ -105,11 +105,12 @@ from glue_solar.sources.dkist import DKISTWCS, STRICT_INVERSE
 from glue_solar.sources.loaders.iris import WCS_LOCK, _HeldWCS, _LockedWCS
 
 
+@cache
 def _needs(probe):
     """
     ``probe()``, or True where it raises, as on a glue change it did not foresee: the patch installs rather than the
     import failing, which glue logs at info level only, without glue-solar, and a warning names the probe and
-    its error.
+    its error. The first answer is kept, as a probe of the class itself finds no fault once its patch is installed.
     """
     try:
         return probe()
@@ -825,7 +826,7 @@ def sync_sliders_from_state(self, *args):
         slider.hide()
     data = self.data
     worlds = getattr(data.coords, "world_n_dim", 0)
-    if worlds <= data.ndim or not _sliders_need_workaround():
+    if worlds <= data.ndim or not _needs(needs_slider_world_workaround):
         return
     for axis, slider in enumerate(self._sliders):
         if slider is not None:
@@ -859,11 +860,6 @@ def needs_slider_world_workaround(sync=_original_sync_sliders):
         MultiSliceWidgetHelper.sync_sliders_from_state = installed
     [slider] = [slider for slider in helper._sliders if slider is not None]  # array axis 0: glue's world axis 3
     return slider._world_unit != data.coords.world_axis_units[3]
-
-
-@cache
-def _sliders_need_workaround():
-    return _needs(needs_slider_world_workaround)
 
 
 MultiSliceWidgetHelper.sync_sliders_from_state = sync_sliders_from_state
@@ -1802,7 +1798,7 @@ def update_icons(self):
     draws every listed colormap at each build or resize, 30 ms with sunpy's (#177). Probed at the first combo, which
     needs Qt's application.
     """
-    if not _icons_need_workaround():
+    if not _needs(needs_icon_cache_workaround):
         return _original_update_icons(self)
     width = self.width()
     self.setIconSize(QtCore.QSize(width, 15))
@@ -1831,11 +1827,6 @@ def needs_icon_cache_workaround(method=_original_update_icons):
     finally:
         colors.cmap2pixmap = draw
     return sum(args[0] is cmap for args in drawn) > 1  # not the colormap of a probe ``method`` itself runs
-
-
-@cache
-def _icons_need_workaround():
-    return _needs(needs_icon_cache_workaround)
 
 
 colors.QColormapCombo._update_icons = update_icons

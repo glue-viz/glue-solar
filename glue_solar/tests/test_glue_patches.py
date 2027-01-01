@@ -1,6 +1,7 @@
 """glue_patches' probes: one that raises, as on a glue change it did not foresee, installs its patch."""
 
 import inspect
+import os
 import re
 import sys
 import weakref
@@ -30,6 +31,8 @@ from astropy.wcs import WCS
 
 from glue_solar import glue_patches
 
+PROBES = re.findall(r"^def (needs_\w+)\(", inspect.getsource(glue_patches), re.MULTILINE)
+
 
 def test_a_probe_that_raises_installs_its_patch(caplog):
     def probe():
@@ -48,12 +51,24 @@ def test_a_probe_that_raises_installs_its_patch(caplog):
 def test_no_probe_raises_on_the_installed_versions(qapp):
     # one that did would install its patch whatever glue, glue-qt and astropy now do
     raised = {}
-    for name in re.findall(r"^def (needs_\w+)\(", inspect.getsource(glue_patches), re.MULTILINE):
+    for name in PROBES:
         try:
             getattr(glue_patches, name)()
         except Exception as error:  # noqa: BLE001 - each probe's, named below
             raised[name] = error
     assert not raised
+
+
+def test_every_probe_finds_its_fault(qapp):
+    # by their first answers, as needs_link_restore_workaround finds none once its patch is in
+    fixed = [name for name in PROBES if not glue_patches._needs(getattr(glue_patches, name))]
+    message = (
+        f"no fault found by {', '.join(fixed)}: once a release has the fix, raise the package's floor in pyproject.toml "
+        "to it, then cut the probe and what of its patch its entry in WORKAROUNDS.rst, on the plan branch, says can go"
+    )
+    if fixed and "devdeps" in os.environ.get("TOX_ENV_NAME", ""):
+        pytest.skip(message)  # no release has the fix yet
+    assert not fixed, message
 
 
 def test_a_write_to_glue_qt_s_log_off_the_gui_thread_is_made_on_it(qtbot, monkeypatch):
@@ -71,8 +86,7 @@ def test_a_write_to_glue_qt_s_log_off_the_gui_thread_is_made_on_it(qtbot, monkey
     assert edits == [("from a worker", gui), ("from the GUI thread", gui)]
 
 
-def test_the_slider_patch_installs_where_glue_qt_reads_an_array_axis_for_a_world_axis(qapp):
-    assert glue_patches.needs_slider_world_workaround()  # glue-qt 0.4.2's own method
+def test_the_slider_patch_reads_a_world_axis_where_glue_qt_reads_an_array_axis(qapp):
     assert not glue_patches.needs_slider_world_workaround(glue_patches.sync_sliders_from_state)
 
 

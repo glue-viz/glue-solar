@@ -1144,7 +1144,6 @@ def test_wcs_autolinks_leave_link_hpc_unchanged(sns, autolink_first):
 
 
 def test_a_pixel_click_off_the_image_leaves_the_point(app):
-    assert glue_patches.needs_pixel_off_image_workaround()  # glue's own Pixel tool makes one
     assert not glue_patches.needs_pixel_off_image_workaround(glue_patches._select_pixel)
     data = Data(x=np.zeros((3, 4)), label="image")
     app.data_collection.append(data)
