@@ -201,7 +201,7 @@ def _write_image(path, header, roll=1.0):
     # slices them as blocks
     aux = _aux_hdu(
         ("TIME", "PZTX", "PZTY", "EXPTIMES", "OBS_VRIX", "OPHASEIX",
-         "SLTPX1IX", "SLTPX2IX",
+         "SLTPX1IX", "SLTPX2IX", "POFFFSJI", "POFFXSJI", "POFFYSJI",
          "XCENIX", "YCENIX", "PC1_1IX", "PC1_2IX", "PC2_1IX", "PC2_2IX"),
         {
             "TIME": np.arange(N_EXPOSURES) * 3600.0,
@@ -226,7 +226,9 @@ def _window_hdu(start, twave, xcen, ycen):
         "CTYPE3": "HPLN-TAN", "CUNIT3": "arcsec", "CRPIX3": 1.0, "CRVAL3": xcen, "CDELT3": 0.0,
         "DATE-OBS": start,
     })
-    return fits.ImageHDU(np.zeros((N_EXPOSURES, 4, 5), dtype=np.int16), header=header)
+    window = fits.ImageHDU(np.full((N_EXPOSURES, 4, 5), BZERO, dtype=np.float32), header=header)
+    window.scale("int16", bscale=BSCALE, bzero=BZERO)  # as Level 2 files store them: raw 0
+    return window
 
 
 def _write_raster(path, obsid, start, scan=0):
@@ -242,7 +244,7 @@ def _write_raster(path, obsid, start, scan=0):
     windows = [_window_hdu(start, primary.header[f"TWAVE{i}"], xcen, ycen) for i in (1, 2)]
     aux = _aux_hdu(
         ("TIME", "PZTX", "PZTY", "EXPTIMEF", "EXPTIMEN", "OBS_VRIX",
-         "OPHASEIX", "XCENIX", "YCENIX", "PC2_2IX", "PC3_2IX"),
+         "OPHASEIX", "XCENIX", "YCENIX", "PC2_2IX", "PC2_3IX", "PC3_2IX"),
         {
             "TIME": (first + np.arange(N_EXPOSURES)) * 3600.0,
             "EXPTIMEF": 2.0,

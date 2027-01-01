@@ -171,6 +171,19 @@ def test_each_function_fits_its_line_without_settings(function, line, fwhm, inte
             assert slopes.get(name, 0) == pytest.approx(slope, rel=1e-4, abs=1e-8), name
 
 
+def test_a_line_between_two_samples_has_no_errors():
+    """Its parameters change the model at no sample: astropy gives them a variance of 0, and irispy's maps NaN."""
+    x = 1401.5 + 0.025 * np.arange(105)
+    fitter = iris_fitter(models.Const1D(), models.Gaussian1D())
+    for name, start in (("amplitude", 5), ("mean", x[50] + 0.01), ("stddev", 1e-4)):
+        fitter.components[1][1][name]["value"] = start
+    fitted = fitter.build_and_fit(x, 50 + np.random.default_rng(0).normal(0, 1, x.size))
+    fitted[0].meta.update(rest_wavelength=1402.77, lines=main_lines(), x_unit="Angstrom", y_unit="DN")
+    assert (np.diag(fitted[1].fit_info["param_cov"])[1:] == 0).all()
+    report = fitter.summarize(fitted, x, x).splitlines()
+    assert [line.split(" ")[0] for line in report if "±" in line] == ["amplitude_0"]
+
+
 @pytest.mark.parametrize(
     "function",
     [

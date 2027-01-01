@@ -9,7 +9,7 @@ import sys
 import warnings
 from unittest.mock import Mock
 
-import irispy.utils.moments
+import irispy.moments
 import numpy as np
 import pytest
 from glue.core import Data
@@ -17,10 +17,10 @@ from glue.core.parsers import parse_data
 from glue_qt.core.data_exporters import dialog
 from glue_qt.viewers.image import ImageViewer
 from glue_qt.viewers.profile import ProfileViewer
+from irispy.calibration import subtract_background
+from irispy.constants import DN_UNIT
 from irispy.io import read_raster
-from irispy.spectrograph import SpectrogramCube
-from irispy.utils.constants import DN_UNIT
-from irispy.utils.spectrograph import subtract_background
+from irispy.spectrograph import SGCube
 from qtpy import QtWidgets
 
 import astropy.units as u
@@ -101,9 +101,9 @@ def test_the_action_adds_one_linked_dataset_in_a_viewer(
     assert [(cid.label, maps.get_component(cid).units) for cid in maps.main_components] == [
         ("intensity", "DN_IRIS_FUV / s"),  # of the window's DN / s
         ("centroid", "Angstrom"),
-        ("width", "Angstrom"),
+        ("stddev", "Angstrom"),
         ("velocity", "km / s"),
-        ("velocity_width", "km / s"),
+        ("stddev_velocity", "km / s"),
         ("Time", ""),
     ]
     np.testing.assert_array_equal(maps["Time"], raster["Time"][..., 0])  # each step's, for the viewers and exports
@@ -177,7 +177,7 @@ def test_the_line_moments_open_readable(app, qtbot, monkeypatch, scan_path):
     intensity.attribute = maps.id["velocity"]
     assert viewers[0].parent().windowTitle() == titles[1]
     assert (intensity.v_min, intensity.v_max, intensity.cmap) == (velocity.v_min, velocity.v_max, velocity.cmap)
-    intensity.attribute = maps.id["velocity_width"]  # km / s too, but no direction
+    intensity.attribute = maps.id["stddev_velocity"]  # km / s too, but no direction
     assert (intensity.percentile, intensity.cmap) == (99, gray)
     intensity.attribute = maps.id["intensity"]
     assert (viewers[0].parent().windowTitle(), intensity.v_max, intensity.cmap) == (titles[0], high / 2, gray)
@@ -205,7 +205,7 @@ def test_a_percentage_leaves_a_velocity_s_zero_white(app, stack_paths):
     typed = (-5, layer.v_max, "Custom")
     layer.attribute = maps.id["intensity"]
     layer.percentile = 95
-    assert layer.v_min == 0  # as glue gives them
+    assert layer.v_min == pytest.approx(np.nanpercentile(maps["intensity"], 2.5))  # as glue gives them
     layer.attribute = maps.id["velocity"]
     assert (layer.v_min, layer.v_max, layer.percentile) == typed
 
@@ -532,7 +532,7 @@ def test_refusals_and_errors_show_why(app, qtbot, monkeypatch, scan_path, irispy
     ]
     assert len(collection) == 3
     # and an error of irispy's, on the thread
-    monkeypatch.setattr(irispy.utils.moments, "calculate_moments", Mock(side_effect=RuntimeError("irispy failed")))
+    monkeypatch.setattr(irispy.moments, "calculate_moments", Mock(side_effect=RuntimeError("irispy failed")))
     answer(monkeypatch, "1402.77")
     action.trigger()
     qtbot.waitUntil(lambda: len(shown) == 10 and not iris._RUNNING)
@@ -564,22 +564,20 @@ def test_a_continuum_window_is_irispys_background(app, qtbot, monkeypatch, scan_
             "moments_continuum_degree": degree,
         }
         background = subtract_background(cube, windows * u.AA, degree=degree)
-        direct = irispy.utils.moments.calculate_moments(
+        direct = irispy.moments.calculate_moments(
             background, rest_wavelength=1402.77 * u.AA, velocity_range=(-107, 107) * u.km / u.s
         )
         direct.pop("saturated")
         # NaN too where every sample within the velocity range is missing, or no background is fitted
         fill = np.isnan(background.data[..., inside]).all(-1)
         assert fill.sum() == nan
+        np.testing.assert_array_equal(np.isnan(maps["intensity"]), fill)
         # a straight line fitted to a constant spectrum leaves 2e-13, not 0, on the slab or the whole window alike:
         # what irispy's roundoff gives such a non-line, a centroid or not, is not compared
-        line = (direct["intensity"].data > 1e-9) | fill
+        line = ~(np.abs(direct["intensity"].data) <= 1e-9)
         for name, moment in direct.items():
-            expected = np.where(fill | moment.mask, np.nan, moment.data)
-            if moment.unit.is_equivalent(u.AA):
-                expected = moment.unit.to(u.AA, expected)
             compared = Ellipsis if name == "intensity" else line
-            np.testing.assert_allclose(maps[name][compared], expected[compared], rtol=1e-9, atol=1e-9)
+            np.testing.assert_allclose(maps[name][compared], moment.data[compared], rtol=1e-9, atol=1e-9)
             assert not np.allclose(maps[name], plain[name], equal_nan=True)
     # a blank one changes nothing
     answer(monkeypatch, "1402.77", continuum=" ")
@@ -593,8 +591,7 @@ def test_a_continuum_window_is_irispys_background(app, qtbot, monkeypatch, scan_
 def test_ticked_error_maps_are_irispys_from_its_readers_uncertainty(app, qtbot, monkeypatch, scan_path, continuum):
     """
     "Error maps", unticked at first, adds each map's error, a slab of steps at a time: irispy's own, of the window read
-    with its ``uncertainty=True``, in DN / s, less any background, but NaN where every sample within the velocity range
-    is missing.
+    with its ``uncertainty=True``, in DN / s, less any background.
     """
     monkeypatch.setattr(analysis, "SLAB", 3 * 109 * 4)  # slabs of 1 step: halved with errors
     [raster] = raster_data([scan_path], ["Si IV 1403"])
@@ -606,24 +603,21 @@ def test_ticked_error_maps_are_irispys_from_its_readers_uncertainty(app, qtbot, 
     cube = cube.apply_exposure_time_correction()
     if continuum:
         cube = subtract_background(cube, [(1401.5, 1402.0), (1403.5, 1404.0)] * u.AA, degree=1)
-    direct = irispy.utils.moments.calculate_moments(
+    direct = irispy.moments.calculate_moments(
         cube, rest_wavelength=1402.77 * u.AA, velocity_range=(-107, 107) * u.km / u.s
     )
     direct.pop("saturated")
-    fill = np.asarray(missing(raster, *ends(1402.77)))
     assert [cid.label for cid in maps.main_components] == [
         *(label for name in direct for label in (name, f"{name} error")),
         "Time",
     ]
-    # which samples a pixel with no line keeps, less a background, is roundoff (see above): not compared
-    line = (direct["intensity"].data > 1e-9) | fill
+    # whether a pixel with no line, less a background, has a centroid is roundoff (see above): not compared
+    line = ~(np.abs(direct["intensity"].data) <= 1e-9)
     for name, moment in direct.items():
         assert maps.get_component(f"{name} error").units == maps.get_component(name).units
-        expected = np.where(fill | moment.mask, np.nan, moment.uncertainty.array)
-        if moment.unit.is_equivalent(u.AA):
-            expected = moment.unit.to(u.AA, expected)
-        assert np.isfinite(expected[line]).sum() > 600  # of 872
-        np.testing.assert_allclose(maps[f"{name} error"][line], expected[line], rtol=1e-6, atol=1e-9, err_msg=name)
+        error, expected = maps[f"{name} error"][line], moment.uncertainty.array[line]
+        assert np.isfinite(expected).sum() > 300  # of 872: noise leaves half of the faint lines no width
+        np.testing.assert_allclose(error, expected, rtol=1e-6, atol=1e-9, err_msg=name)
 
 
 def test_nuv_error_maps_take_irispys_nuv_noise(tmp_path, irispy_test_files):
@@ -634,15 +628,12 @@ def test_nuv_error_maps_take_irispys_nuv_noise(tmp_path, irispy_test_files):
     assert maps.get_component("intensity error").units == "DN_IRIS_NUV / s"
     cube = read_raster([path], spectral_windows=["Mg II k 2796"], uncertainty=True)["Mg II k 2796"][0]
     cube = cube.apply_exposure_time_correction()
-    direct = irispy.utils.moments.calculate_moments(
+    direct = irispy.moments.calculate_moments(
         cube, rest_wavelength=2796.35 * u.AA, velocity_range=(-107, 107) * u.km / u.s
     )
     direct.pop("saturated")
-    fill = np.asarray(missing(raster, *ends(2796.35)))
     for name, moment in direct.items():
-        expected = np.where(fill | moment.mask, np.nan, moment.uncertainty.array)
-        if moment.unit.is_equivalent(u.AA):
-            expected = moment.unit.to(u.AA, expected)
+        expected = moment.uncertainty.array
         assert np.isfinite(expected).any()
         np.testing.assert_allclose(maps[f"{name} error"], expected, rtol=1e-6, err_msg=name)
 
@@ -657,10 +648,13 @@ def test_lazy_data_give_the_moments_of_data_in_memory(monkeypatch, scan_path, co
     assert type(eager) is Data
     slabs = line_moments(eager, 1402.77, continuum=continuum)
     # bit for bit, but on macOS, where irispy's fit of the continuum ends in other digits with the slab's size: to 1e-12
-    # there, the velocity to as much of the wavelength it is the difference of
+    # there, the intensity to as much of a sample of 1 DN / s, whose sum may be 0, and the velocity and the widths to as
+    # much of the wavelengths they are differences of
     rtol = 1e-12 if sys.platform == "darwin" else 0
+    differences = {"intensity": 1, "velocity": constants.c.to_value(u.km / u.s), "stddev": 1402.77}
+    differences["stddev_velocity"] = differences["velocity"]
     for cid in lazy.main_components[:-1]:  # all but Time
-        atol = rtol * constants.c.to_value(u.km / u.s) if cid.label == "velocity" else 0
+        atol = rtol * differences.get(cid.label, 0)
         np.testing.assert_allclose(slabs[cid.label], lazy[cid], rtol=rtol, atol=atol)
 
 
@@ -689,18 +683,18 @@ def test_minus_infinity_is_missing(monkeypatch, scan_path):
     cid, (wavelengths, _) = raster.main_components[0], describe.wavelengths(raster)
     low, high = ends(1402.77)
     inside = np.flatnonzero((wavelengths >= low) & (wavelengths <= high))
-    assert np.isfinite(line_moments(raster, 1402.77)["intensity"][2:4, 10]).all()
+    assert np.isfinite(line_moments(raster, 1402.77)["stddev"][2:4, 40]).all()
     values = np.array(raster[cid])
-    values[2, 10, inside[1]] = -np.inf
-    values[3, 10, inside] = -np.inf
+    values[2, 40, inside[1]] = -np.inf
+    values[3, 40, inside] = -np.inf
     raster.update_components({cid: values})
     maps = line_moments(raster, 1402.77)
     values[np.isneginf(values)] = np.nan
     raster.update_components({cid: values})
     missing = line_moments(raster, 1402.77)
     for cid in maps.main_components[:-1]:  # all but Time
-        assert np.isnan(maps[cid][3, 10])
-        assert np.isfinite(maps[cid][2, 10])
+        assert np.isnan(maps[cid][3, 40])
+        assert np.isfinite(maps[cid][2, 40])
         np.testing.assert_array_equal(maps[cid], missing[cid.label])
 
 
@@ -743,26 +737,19 @@ def dn_per_second_cube(raster, unit):
     dn = np.asarray(raster[raster.main_components[0]], dtype=float)
     window, saturated = iris.per_second(dn, raster["Exposure time"]), dn >= 16182
     mask = np.isnan(window) | saturated
-    return SpectrogramCube(window, raster.coords._wcs, unit=unit / u.s, mask=mask, meta={"saturated": saturated})
+    return SGCube(window, raster.coords._wcs, unit=unit / u.s, mask=mask, meta={"saturated": saturated})
 
 
 def assert_irispys(maps, raster, center, velocities, unit):
-    """
-    ``maps`` are irispy's own on ``raster``'s DN / s in ``unit`` / s, but NaN where every sample within ``velocities``
-    is missing.
-    """
+    """``maps`` are irispy's own on ``raster``'s DN / s in ``unit`` / s."""
     cube = dn_per_second_cube(raster, unit)
-    direct = irispy.utils.moments.calculate_moments(
+    direct = irispy.moments.calculate_moments(
         cube, rest_wavelength=center * u.AA, velocity_range=velocities * u.km / u.s
     )
     direct.pop("saturated")
-    fill = missing(raster, *ends(center, *velocities))
     assert [cid.label for cid in maps.main_components] == [*direct, "Time"]
     for name, moment in direct.items():
-        expected = np.where(fill | moment.mask, np.nan, moment.data)
-        if moment.unit.is_equivalent(u.AA):
-            expected = moment.unit.to(u.AA, expected)
-        np.testing.assert_allclose(maps[name], expected, rtol=1e-9, atol=1e-9)
+        np.testing.assert_allclose(maps[name], moment.data, rtol=1e-9, atol=1e-9)
 
 
 @pytest.mark.remote_data

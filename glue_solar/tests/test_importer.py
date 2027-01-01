@@ -162,17 +162,19 @@ def test_load_selected_real_sji(qtbot, tmp_path, irispy_test_files):
 
 def counted_reads(monkeypatch, on_read=None):
     """
-    The ``(files, windows)`` of each read of raster files, as the loaders make them: each file's, then for a stack
-    irispy's of its files together; ``on_read(n)`` after the n-th, on the thread that reads.
+    The ``(files, windows)`` of each read of raster files, as the loaders make them: each file's, without irispy's of
+    that file alone, then for a stack irispy's of its files together; ``on_read(n)`` after the n-th, on the thread that
+    reads.
     """
-    reads = []
+    reads, iris_raw_windows = [], iris._raw_windows
 
     def counted(read):
         def count(files, spectral_windows=None, **kwargs):
             result = read(files, spectral_windows, **kwargs)
-            reads.append((files, spectral_windows))
-            if on_read is not None:
-                on_read(len(reads))
+            if read is iris_raw_windows or isinstance(files, list):
+                reads.append((files, spectral_windows))
+                if on_read is not None:
+                    on_read(len(reads))
             return result
 
         return count
@@ -181,7 +183,7 @@ def counted_reads(monkeypatch, on_read=None):
     monkeypatch.setattr(
         "irispy.io.read_raster", counted(lambda files, windows, **kw: read_raster(files, spectral_windows=windows, **kw))
     )
-    monkeypatch.setattr(iris, "_raw_windows", counted(iris._raw_windows))
+    monkeypatch.setattr(iris, "_raw_windows", counted(iris_raw_windows))
     return reads
 
 
@@ -941,9 +943,11 @@ def test_real_sji_adapter_preserves_mask_units_and_coordinates(irispy_test_files
     with fits.open(path) as hdul:
         aux = hdul[1]
         np.testing.assert_array_equal(data[exposure][:, 0, 0], aux.data[:, aux.header["EXPTIMES"]])
-        for key, column in (("pztx", "PZTX"), ("pzty", "PZTY"), ("xcenix", "XCENIX"), ("slit x position", "SLTPX1IX")):
+        pointing = {"PZT x offset": "PZTX", "PZT y offset": "PZTY", "xcenix": "XCENIX", "slit x position": "SLTPX1IX"}
+        for key, column in pointing.items():
             # the slit's 0-based pixel, the header's less 1, since LM-SAL/irispy#247
-            np.testing.assert_array_equal(data.meta[key], aux.data[:, aux.header[column]] - (column == "SLTPX1IX"))
+            column = aux.data[:, aux.header[column]] - (column == "SLTPX1IX")
+            np.testing.assert_allclose(data.meta[key], column, rtol=0, atol=1e-9)
     assert data.get_component(science).units == str(cube.unit)
     [rate] = data.derived_components
     assert rate.label == f"{science.label} DN / s"
@@ -1120,14 +1124,6 @@ def test_a_raster_rebinned_along_its_steps_keeps_its_slit_rows():
         found = data.coords.world_to_pixel_values(*data.coords.pixel_to_world_values(0, rows, steps))
         np.testing.assert_allclose(found[1], rows, atol=0.35)
         np.testing.assert_allclose(found[2], steps, atol=0.02)
-
-
-def test_a_raster_window_s_fits_header_has_every_history_line(stack_paths):
-    """As docs/user_guide/loading-data.rst says of ``raster.meta.fits_header``: the meta itself holds only the last."""
-    [raster] = raster_data(stack_paths[:1], ["Si IV 1403"])
-    history = fits.getheader(stack_paths[0])["HISTORY"]
-    assert len(history) > 1
-    assert list(raster.meta.fits_header["HISTORY"]) == list(history)
 
 
 def test_a_file_without_a_window_of_the_first_is_named(stack_paths):

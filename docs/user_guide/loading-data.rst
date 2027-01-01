@@ -227,7 +227,7 @@ NDCubes, such as Hinode/EIS and SPICE rasters
 Any ``ndcube.NDCube`` goes into glue from its terminal (see :ref:`Scripting
 <glue_solar_users_guide_scripting_iris_data>`), under the label in the brackets: a Hinode/EIS raster
 read with eispac, or a Solar Orbiter/SPICE one with sunraster, whose reader gives a file's cubes by the
-names of their spectral windows::
+names of their spectral windows. glue-solar installs neither package::
 
     import eispac
     from sunraster.instr.spice import read_spice_l2_fits
@@ -323,8 +323,11 @@ Seeing the FITS header
 Select a dataset in the data collection and press :kbd:`Ctrl+I` (:kbd:`Cmd+I` on macOS), or choose
 "View metadata/header" in its right-click menu. The window shows a raster window's or slit-jaw
 image's primary header, then the values per raster step or frame. A stack shows its first scan's.
-The window shows only the last ``HISTORY`` line: in glue's terminal, ``raster.meta.fits_header``
-gives them all.
+The window shows only the last ``HISTORY`` line. For all of them, read the file's header in glue's
+terminal::
+
+    from astropy.io import fits
+    print(fits.getheader(path)["HISTORY"])
 
 .. _glue_solar_users_guide_iris_saturation:
 

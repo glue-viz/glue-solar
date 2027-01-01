@@ -56,8 +56,7 @@ class _RasterWCS(BaseWCSWrapper):
 
     @property
     def pixel_axis_names(self):
-        # not irispy's own name of the last, "raster": irispy slices a cube with a step and a raster axis as its gWCS
-        return (*self._wcs.pixel_axis_names[:3], "scan")[: self.pixel_n_dim]
+        return self._wcs.pixel_axis_names[: self.pixel_n_dim]
 
     def _pick(self, values, scan):
         """irispy's ``values``, one per world axis, for this one's axes, with ``scan`` for a stack's ``Scan``."""

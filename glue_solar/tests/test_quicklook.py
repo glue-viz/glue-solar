@@ -630,7 +630,8 @@ def test_a_rolled_sit_and_stare_slit_gives_the_angle_along_it(bare_app, tmp_path
     path = tmp_path / SNS.format("raster_t000_r00000")
     with fits.open(find_irispy_test_file(irispy_test_files, path.name)) as hdulist:
         aux = hdulist[-2]  # before the Level 1 file names
-        aux.data[:, aux.header["PC3_2IX"]], aux.data[:, aux.header["PC2_2IX"]] = 1, 0
+        for card, value in (("PC3_2IX", 1), ("PC2_3IX", -1), ("PC2_2IX", 0)):
+            aux.data[:, aux.header[card]] = value
         hdulist.writeto(path)
     [raster] = raster_data([path], ["Si IV 1403"])
     raster_map = quicklook(bare_app, [raster])["map"]  # exposures along x
@@ -3435,7 +3436,8 @@ def repointed(path, irispy_test_files, step=0.0, drift=0.0, roll=0.0, days=0, we
         aux.data[:, aux.header["XCENIX"]] = header["XCEN"] + west + step * n
         aux.data[:, aux.header["YCENIX"]] = header["YCEN"] + drift * n
         roll = np.radians(roll)
-        aux.data[:, aux.header["PC3_2IX"]], aux.data[:, aux.header["PC2_2IX"]] = np.sin(roll), np.cos(roll)
+        for card, value in (("PC3_2IX", np.sin(roll)), ("PC2_3IX", -np.sin(roll)), ("PC2_2IX", np.cos(roll))):
+            aux.data[:, aux.header[card]] = value
         header["STEPS_AV"] = step
         header["DATE_OBS"] = (Time(header["DATE_OBS"]) + days * u.day).isot
         aux.data[:, aux.header["TIME"]] += days * 86400
@@ -7008,7 +7010,7 @@ def test_the_maps_of_an_analysis_of_a_stack_change_scan_together(bare_app, qtbot
     def slider(viewer):
         return viewer.options_widget().slice_helper._sliders[0]
 
-    maps, others = opened(["intensity", "velocity", "width"]), opened(None)  # and a second run's, of the same data
+    maps, others = opened(["intensity", "velocity", "stddev"]), opened(None)  # and a second run's, of the same data
     slide(others[0], 0, 1)
     assert (shown(maps), shown(others)) == ([0, 0, 0], [1, 1])
     maps[1].state.layers[0].attribute = maps[1].state.reference_data.id["centroid"]

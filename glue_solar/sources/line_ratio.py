@@ -57,12 +57,12 @@ def _same_grid(a, b):
 def line_ratio(numerator, denominator, quantity, ratio, name=QUANTITIES[0]):
     """
     ``name`` from the ratio of ``numerator`` to ``denominator``, two components in the same unit on the same grid,
-    mapped by irispy's `~irispy.utils.density.density_diagnostic` on the theoretical ``ratio`` at each ``quantity``,
+    mapped by irispy's `~irispy.density.calculate_density` on the theoretical ``ratio`` at each ``quantity``,
     as one dataset on that grid.
 
-    Its components are ``ratio``, NaN where the denominator is 0, and ``name``, interpolated linearly in ``quantity``,
-    NaN where the ratio is missing or outside the theoretical one, and the numerator's ``Time``, if any. ``meta`` holds
-    the numerator's ``OBSID`` and ``STARTOBS``, ``ratio_numerator`` and ``ratio_denominator``, each
+    Its components are ``ratio``, NaN where the denominator is not above 0, and ``name``, interpolated linearly in
+    ``quantity``, NaN where the ratio is missing or outside the theoretical one, and the numerator's ``Time``, if any.
+    ``meta`` holds the numerator's ``OBSID`` and ``STARTOBS``, ``ratio_numerator`` and ``ratio_denominator``, each
     ``<dataset label>: <component label>``, and ``ratio_curve``, the points of the theoretical ratio as text.
 
     Parameters
@@ -83,7 +83,7 @@ def line_ratio(numerator, denominator, quantity, ratio, name=QUANTITIES[0]):
         For components on different grids or in different units, a ``ratio`` irispy cannot map from, or a ``name`` of the
         dataset's other components.
     """
-    from irispy.utils.density import density_diagnostic
+    from irispy.density import calculate_density
 
     if name.lower() in ("ratio", "time"):  # a FITS file's extensions have them in capitals
         raise ValueError(f"{name} names another component of the map: give the quantity another name.")
@@ -98,7 +98,7 @@ def line_ratio(numerator, denominator, quantity, ratio, name=QUANTITIES[0]):
         ratio[known] = at + np.sign(at[-1] - at[0]) * np.arange(at.size) * np.spacing(np.abs(at).max())
 
     def mapped(over, under):
-        result = density_diagnostic(over, under, quantity, ratio)
+        result = calculate_density(over, under, quantity, ratio)
         return result["ratio"].value, result["density"], (u.Quantity(quantity).value[known], at)
 
     return _map(numerator, denominator, name, mapped)
@@ -147,7 +147,7 @@ def _o_iv_curve(densities, temperature):
 def o_iv_density(numerator, denominator, log_densities=LOG_DENSITIES, log_temperature=LOG_TEMPERATURE):
     """
     ``log n_e`` from the ratio of ``numerator``, O IV 1399.8 Å, to ``denominator``, O IV 1401.2 Å, two components in
-    the same unit on the same grid, by irispy's `~irispy.utils.density.density_diagnostic` on CHIANTI's ratio, which
+    the same unit on the same grid, by irispy's `~irispy.density.calculate_density` on CHIANTI's ratio, which
     fiasco computes on electron densities from and to ``log_densities``, 10^8 to 10^13 cm^-3 unless changed, 0.1 dex
     apart, at ``log_temperature``, O IV's formation temperature, 5.15, unless changed, as one dataset on that grid, as
     `line_ratio`'s; its ``meta`` holds ``ratio_preset`` too, with ``ratio_log_n_e`` and ``ratio_log_t``, the densities
@@ -163,13 +163,13 @@ def o_iv_density(numerator, denominator, log_densities=LOG_DENSITIES, log_temper
         For components on different grids or in different units, densities that do not increase, or a temperature
         outside log T 4.5 to 6.
     """
-    from irispy.utils.density import density_diagnostic
+    from irispy.density import calculate_density
 
     grid = _o_iv_grid(log_densities, log_temperature)
 
     def mapped(over, under):
         densities, ratio = _o_iv_curve(*grid)
-        result = density_diagnostic(over, under, densities, ratio)
+        result = calculate_density(over, under, densities, ratio)
         log_n_e, points = (np.log10(x.to_value(u.cm**-3)) for x in (result["density"], densities))
         return result["ratio"].value, u.Quantity(log_n_e), (points, ratio)
 
@@ -267,7 +267,7 @@ def _ask(datasets):
         preset.toggled.connect(box.setEnabled)
     preset.toggled.connect(lambda on: [widget.setDisabled(on) for widget in (table, browse, quantity)])
     if _has_fiasco():  # imports fiasco, at the first dialog rather than at the plugin's load
-        preset.setToolTip("log n_e from irispy's density_diagnostic, in place of a table")
+        preset.setToolTip("log n_e from irispy's calculate_density, in place of a table")
     else:
         preset.setEnabled(False)
         preset.setToolTip("Needs fiasco: pip install 'glue-solar[density]'")

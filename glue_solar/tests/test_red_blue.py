@@ -7,13 +7,14 @@ import re
 
 import numpy as np
 import pytest
-from irispy.utils.constants import DN_UNIT
-from irispy.utils.red_blue import RBAQualityFlag, calculate_red_blue_asymmetry
+from irispy.constants import DN_UNIT
+from irispy.red_blue import RedBlueQualityFlag, calculate_red_blue_asymmetry
 
 import astropy.units as u
 
 from glue_solar import describe
 from glue_solar.conftest import find_irispy_test_file, int16_copy
+from glue_solar.regrid import rebin
 from glue_solar.sources import analysis
 from glue_solar.sources.loaders import iris
 from glue_solar.sources.loaders.iris import image_data, keep_hpc_linked, link_hpc, raster_data
@@ -35,23 +36,18 @@ def run(app, qtbot, data):
     return maps
 
 
-def assert_irispys(maps, raster, rest, wavelengths=(1, 1), velocities=(30, 55), step=5, unit=DN_UNIT["FUV"]):
-    """``maps`` are irispy's own, in one call, on ``raster``'s DN / s within ``wavelengths`` of ``rest``."""
-    window, _ = describe.wavelengths(raster)
-    taken = np.flatnonzero((window >= rest - wavelengths[0]) & (window <= rest + wavelengths[1]))
+def assert_irispys(maps, raster, rest, velocities=(30, 55), unit=DN_UNIT["FUV"]):
+    """``maps`` are irispy's own, in one call, on ``raster``'s DN / s of the whole window."""
     direct = calculate_red_blue_asymmetry(
-        dn_per_second_cube(raster, unit)[..., taken[0] : taken[-1] + 1],
-        rest_wavelength=rest * u.AA,
-        velocity_range=velocities * u.km / u.s,
-        dv=step * u.km / u.s,
-        return_profiles=False,
+        dn_per_second_cube(raster, unit), rest_wavelength=rest * u.AA, wing_range=velocities * u.km / u.s
     )
     assert list(direct) == ["red_blue_asymmetry", "quality"]
     assert [cid.label for cid in maps.main_components] == [*direct, "Time"]
     for name, cube in direct.items():
-        np.testing.assert_array_equal(maps[name], cube.data)
+        # but for the last digits of the wavelengths, which a crop of the window starts elsewhere
+        np.testing.assert_allclose(maps[name], cube.data, rtol=1e-9, atol=1e-9)
     assert maps["quality"].dtype == np.uint8
-    assert {RBAQualityFlag.OK, RBAQualityFlag.NO_FINITE_DATA} <= set(np.unique(maps["quality"]))
+    assert {RedBlueQualityFlag.OK, RedBlueQualityFlag.NO_FINITE_DATA} <= set(np.unique(maps["quality"]))
 
 
 def test_the_action_adds_irispys_maps_as_one_linked_dataset_in_a_viewer(
@@ -71,9 +67,7 @@ def test_the_action_adds_irispys_maps_as_one_linked_dataset_in_a_viewer(
         "OBSID": raster.meta["OBSID"],
         "STARTOBS": raster.meta["STARTOBS"],
         "red_blue_rest": 1402.77,
-        "red_blue_wavelengths": (1.0, 1.0),
         "red_blue_velocities": (30.0, 55.0),
-        "red_blue_step": 5.0,
     }
     [[viewer]] = app.viewers  # glue's Image viewer of its first map
     layer = viewer.state.layers[0]
@@ -93,12 +87,13 @@ def test_the_action_adds_irispys_maps_as_one_linked_dataset_in_a_viewer(
     assert_irispys(maps, raster, 1402.77)
 
 
-def test_other_wavelengths_wing_velocities_and_step_are_the_functions(scan_path):
+def test_other_wing_velocities_are_the_functions(scan_path):
     [raster] = raster_data([scan_path], ["Si IV 1403"])
-    maps = red_blue_asymmetry(raster, 1402.77, (0.6, 1.2), (20, 60), 2.5)
-    assert maps.meta["red_blue_wavelengths"] == (0.6, 1.2)
-    assert (maps.meta["red_blue_velocities"], maps.meta["red_blue_step"]) == ((20, 60), 2.5)
-    assert_irispys(maps, raster, 1402.77, (0.6, 1.2), (20, 60), 2.5)
+    maps = red_blue_asymmetry(raster, 1402.77, (50, 150))  # which reach past 1 Å
+    assert maps.meta["red_blue_velocities"] == (50, 150)
+    assert_irispys(maps, raster, 1402.77, (50, 150))
+    with pytest.raises(ValueError, match="No wavelength of Si IV 1403 .* lies within 110 km / s of 1402.77 Å"):
+        red_blue_asymmetry(rebin(raster, (1, 1, raster.shape[-1])), 1402.77)
 
 
 def test_a_stack_gives_each_scans_maps_at_its_coordinates(app, qtbot, monkeypatch, stack_paths):
@@ -106,7 +101,7 @@ def test_a_stack_gives_each_scans_maps_at_its_coordinates(app, qtbot, monkeypatc
     A lazy stack of 3860258481's three scans, in slabs of 3 steps, gives one dataset whose maps and coordinates at
     each scan are those of the scan loaded alone.
     """
-    monkeypatch.setattr(analysis, "SLAB", 3 * 109 * 8)  # slabs of 3 steps on the crop of ±1 Å
+    monkeypatch.setattr(analysis, "SLAB", 3 * 109 * 8)  # slabs of 3 steps on the wavelengths taken
     [stack] = raster_data(stack_paths, ["Si IV 1403"], stack=True)
     collection = app.data_collection
     collection.append(stack)
@@ -128,7 +123,7 @@ def test_a_stack_gives_each_scans_maps_at_its_coordinates(app, qtbot, monkeypatc
 def test_a_rest_wavelength_the_window_does_not_reach_is_refused_naming_both_ranges(scan_path):
     [raster] = raster_data([scan_path], ["Si IV 1403"])
     span = f"{raster.label} (1398.63 to 1405.75 Å)"
-    why = f"No wavelength of {span} lies within 1.0 Å below and 1.0 Å above 3000 Å."
+    why = f"No wavelength of {span} lies within 110 km / s of 3000 Å."
     with pytest.raises(ValueError, match=f"^{re.escape(why)}$"):
         red_blue_asymmetry(raster, 3000)
 
@@ -150,7 +145,7 @@ def test_a_saturated_sample_taken_flags_its_pixel(monkeypatch, scan_path):
         if not rate:  # irispy is given the DN themselves
             raster.remove_component(raster.id[f"{raster.main_components[0].label} DN / s"])
         maps = red_blue_asymmetry(raster, 1402.77)
-        saturated = maps["quality"] == RBAQualityFlag.SATURATED
+        saturated = maps["quality"] == RedBlueQualityFlag.SATURATED
         assert np.flatnonzero(saturated).tolist() == [10]  # step 0, slit pixel 10
         assert np.isnan(maps["red_blue_asymmetry"][0, 10])
 

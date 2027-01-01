@@ -36,8 +36,8 @@ dependencies = [
   "reproject>=0.21.0",  # DKIST mosaics' stitched image
   "scipy>=1.18.1",
   "sunpy[map,net]>=8.0.2",
-  # irispy main at a commit glue-solar is tested with, while irispy changes in a batch; a PR moves it after
-  "irispy-lmsal @ git+https://github.com/LM-SAL/irispy.git@8e5ba0712dfa8a6201345676e98266aa6152229c",
+  # irispy main at a commit glue-solar is tested with, until irispy releases it
+  "irispy-lmsal @ git+https://github.com/LM-SAL/irispy.git@f1c355eb17a337d130572bcef34096dc86b1d257",
 ]
 dynamic = ["version"]
 keywords = ["solar physics", "solar", "science", "sun", "visualization", "coordinates", "glueviz"]

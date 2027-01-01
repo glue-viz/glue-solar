@@ -26,7 +26,7 @@ def _rest(data):
     The rest wavelength set for ``data`` with 'Set rest wavelength…', in Angstrom, or None; raises why for one
     over 1 Å from irispy's Mg II k.
     """
-    from irispy.utils.mg_features import _REST_WAVELENGTH
+    from irispy.mg_features import _REST_WAVELENGTH
 
     rest, k = data.meta.get("rest_wavelength"), _REST_WAVELENGTH["k"].to_value(u.AA)
     if rest is not None and abs(rest - k) > 1:
@@ -43,7 +43,7 @@ def _crop(data, velocities, lines, rest=None):
     them, a pixel wider at either end, so it finds the same within them, and the shift of its wavelengths, in pixels
     (`analysis.cube`), that has irispy measure k from ``rest``, a rest wavelength set (`_rest`); raises why for none.
     """
-    from irispy.utils.mg_features import _REST_WAVELENGTH
+    from irispy.mg_features import _REST_WAVELENGTH
 
     if not lines or not set(lines) <= set(_REST_WAVELENGTH):
         raise ValueError(f"lines must be 'k', 'h' or both, not {lines!r}")
@@ -88,7 +88,7 @@ def _mg_features(data, velocities, lines, crop, shift, unit, rest=None):
     `mg_features` of ``lines`` given ``crop`` of the wavelength pixels, ``shift`` of the wavelengths, in pixels, for
     ``rest``, the rest wavelength set, if any, and ``unit`` the unit of the values irispy is given; on any thread.
     """
-    from irispy.utils.mg_features import calculate_mg_features
+    from irispy.mg_features import calculate_mg_features
 
     maps = {}
     # irispy measures each step on its own, so a slab of steps gives what the whole window would

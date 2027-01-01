@@ -37,7 +37,7 @@ from astropy.visualization import PowerStretch
 from astropy.wcs import WCS
 
 import glue_solar
-from glue_solar import describe, glue_patches
+from glue_solar import describe, glue_patches, tools
 from glue_solar.conftest import MD5, OBS_A, find_irispy_test_file
 from glue_solar.lines import rest_wavelength_iris
 from glue_solar.regrid import north_up_iris, rebin_iris, regrid_iris, regrid_on_time
@@ -631,6 +631,8 @@ def test_open_sot_cube_through_load_data(tmp_path, irispy_test_files, name, labe
     data, cube = load_data(path), read_sji(path)
     assert isinstance(data.coords, _GlueWCS)
     assert (data.label, data.style.preferred_cmap.name) == (label, "hinodesotintensity")  # fields too, as SOTMap
+    # no slit or PZT offset, which a slit-jaw image's "Frame time" tooltip gives too
+    assert tools._pointing(data.meta, 0) == f"FOV center {data.meta['xcenix'][0]:.2f}″, {data.meta['ycenix'][0]:.2f}″"
     assert describe.role(data) == "aia"  # which follows the time as an AIA cutout
     name = data.main_components[0].label
     science = data.get_component(name)

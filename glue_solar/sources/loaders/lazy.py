@@ -58,7 +58,7 @@ def at_ceiling(values):
     Whether IRIS ``values``, in DN, are at the Level 2 ceiling, 16182 DN: saturated, which irispy's scaled reads keep
     at their value and mask.
     """
-    from irispy.utils.constants import SATURATION_LIMIT  # with the first file rather than at glue's launch
+    from irispy.constants import SATURATION_LIMIT  # with the first file rather than at glue's launch
 
     return values >= SATURATION_LIMIT.value
 
@@ -75,8 +75,8 @@ class _Scaled:
     """
 
     def __init__(self, raw, bscale, bzero, fill):
-        # shortcut: raw is irispy's memory map, whose pages stay resident once viewed and which a file cut short or a
-        # lost drive turns into SIGBUS; a reader of whole planes (os.pread) in its place bounds both
+        # shortcut: raw is a memory map of the file, whose pages stay resident once viewed and which a file cut short or
+        # a lost drive turns into SIGBUS; a reader of whole planes (os.pread) in its place bounds both
         self.raw = raw
         self.shape, self.ndim, self.dtype = raw.shape, raw.ndim, np.dtype(np.float32)
         self.bscale, self.bzero, self.fill = np.float32(bscale), np.float32(bzero), np.asarray(fill, np.int16)

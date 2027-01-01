@@ -12,8 +12,9 @@ The implementation under ``glue_solar/sources/loaders`` has five responsibilitie
    It does not load science arrays while browsing.
 2. ``iris.py`` asks ``irispy.io.read_raster`` to decode raster files, a stack's in one call, and
    ``irispy.io.read_sji`` SJI and aligned AIA and Hinode/SOT files, then converts the
-   returned cubes into :class:`glue.core.data.Data` objects. A stack's int16 pixels it maps itself,
-   as irispy opens a file again for each read of one.
+   returned cubes into :class:`glue.core.data.Data` objects. The int16 pixels it maps itself, as
+   irispy opens a file again for each read of one. Both read a ``.fits.gz`` file from one inflated
+   copy in the temporary folder, which is gone once the file is loaded.
 3. ``lazy.py`` holds data stored as int16, as Level 2 files store it, without scaling it
    in memory. ``RawComponent``, a glue ``DaskComponent``, keeps the raw integers (a
    memory map, or an array for a ``.fits.gz`` file) and scales only what a view selects,
@@ -34,11 +35,14 @@ The implementation under ``glue_solar/sources/loaders`` has five responsibilitie
 
 ``irispy`` remains responsible for instrument detection, FITS interpretation, metadata
 normalization, units, and each input cube's WCS and exposure times. The Glue adapter keeps
-those and changes only missing data: the IRIS fill values -200 and -199 become NaN, in aligned
-AIA cutouts too, while Hinode/SOT cubes keep every value, NaN where missing. Each dataset's
-``<window> mask`` component (:ref:`glue_solar_users_guide_iris_saturation`) is ``uint8``, since
-Glue would store a boolean component as ``int64``, and for int16 data a glue derived component of
-the data (``lazy.fill_mask`` or ``lazy.iris_mask``).
+those, and gives the int16 pixels it maps itself as irispy gives them: the IRIS fill values -200
+and -199 as NaN, in aligned AIA cutouts too, while Hinode/SOT cubes keep every value, NaN where
+missing. A dataset's ``meta`` is irispy's, its values per step or frame under irispy's names, such
+as ``FUV start time``, ``slit x position`` or ``PZT x offset``; an image's center is ``xcenix`` and
+``ycenix``, as in the file, and its exposure times are in ``Exposure time`` alone. Each dataset's
+``<window> mask`` component (:ref:`glue_solar_users_guide_iris_saturation`) is ``uint8``, since Glue
+would store a boolean component as ``int64``, and for int16 data a glue derived component of the
+data (``lazy.fill_mask`` or ``lazy.iris_mask``).
 
 Setting ``glue_solar.sources.loaders.iris.LAZY = False`` before loading reads data stored as int16
 in memory too, as files of any other type load, for example to compare the two or for files on a

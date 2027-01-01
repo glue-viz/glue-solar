@@ -26,7 +26,6 @@ from glue_solar.quicklook import add_note, add_result
 from glue_solar.sources import analysis
 from glue_solar.sources.loaders.iris import (
     _SJI_POINTING,
-    MISSING_VALUES,
     SAMPLED_EXPOSURE,
     WCS_LOCK,
     _add_exposure,
@@ -157,7 +156,6 @@ def regrid_on_time(data):
         name=data.main_components[0].label,
         color=data.style.color,
         cmap=data.style.preferred_cmap,
-        missing=MISSING_VALUES if scaling else (),  # in memory, NaN where missing already: SOT's -200 is data
         scaling=scaling,
     )
     regridded.coords.follow(data)
@@ -374,7 +372,6 @@ def rebin(data, bins):
         name=cid.label,
         color=data.style.color,
         cmap=data.style.preferred_cmap,
-        missing=(),
     )
     rebinned.coords.follow(data)
     lead, along = (*covered[:-2], 0, 0), bins[:-2]  # one value per exposure, frame, or scan and step

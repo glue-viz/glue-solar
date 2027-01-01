@@ -83,11 +83,10 @@ def window(data, ends, lines, continuum=None):
 
 def unit(data, rate=None):
     """The unit of the values of ``data`` that irispy is given, per second with ``rate``, as `read` takes it."""
-    from irispy.utils.constants import DN_UNIT  # with the first use rather than at glue's launch
+    import irispy.constants  # noqa: F401  # names its DN units to astropy: with the first use, not at glue's launch
 
     cid = data.main_components[0]
-    with u.add_enabled_units(DN_UNIT.values()):  # astropy's registry, global: on the calling thread
-        unit = u.Unit(data.get_component(cid).units)
+    unit = u.Unit(data.get_component(cid).units)
     if rate is None:
         rate = data.find_component_id(f"{cid.label} DN / s") is not None
     return unit / u.s if rate else unit
@@ -117,22 +116,20 @@ def read(data, rows, wavelengths, rate=None):
 
 def cube(data, values, rows, wavelengths, unit, saturated, sigma=None, shift=0):
     """
-    irispy's cube of ``values`` in ``unit``, of ``data`` at ``rows`` and ``wavelengths``, NaN, -Inf and ``saturated``
-    masked, and ``saturated`` in ``meta['saturated']`` too, where irispy finds saturation (#239); with ``sigma``, each
-    value's standard deviation (`_sigma`), and with ``shift``, each wavelength that of the pixel ``shift`` pixels
-    further along.
+    irispy's cube of ``values`` in ``unit``, of ``data`` at ``rows`` and ``wavelengths``, those not finite and the
+    ``saturated`` masked, and ``saturated`` in ``meta['saturated']`` too, where irispy finds saturation (#239); with
+    ``sigma``, each value's standard deviation (`_sigma`), and with ``shift``, each wavelength that of the pixel
+    ``shift`` pixels further along.
     """
-    from irispy.spectrograph import SpectrogramCube
+    from irispy.spectrograph import SGCube
     from ndcube.wcs.wrappers import ResampledLowLevelWCS
 
     view = SlicedLowLevelWCS(data.coords._wcs, (*rows, wavelengths))
     if shift:  # the wavelength is the first pixel axis
         view = ResampledLowLevelWCS(view, 1, (shift, 0, 0))
     uncertainty = None if sigma is None else StdDevUncertainty(sigma)
-    mask = np.isnan(values) | np.isneginf(values) | saturated
-    return SpectrogramCube(
-        values, view, uncertainty=uncertainty, unit=unit, mask=mask, meta={"saturated": saturated}
-    )
+    mask = ~np.isfinite(values) | saturated
+    return SGCube(values, view, uncertainty=uncertainty, unit=unit, mask=mask, meta={"saturated": saturated})
 
 
 def slab_rows(data, crop, factor=1, scans=False):
@@ -218,7 +215,7 @@ def form(title):
 
 def _signed(name):
     """Whether the map ``name`` says which way by its sign: a velocity, not its width or error, or a red less blue wing."""
-    return ("velocity" in name or "blue" in name) and not any(word in name for word in ("width", "fwhm", "error"))
+    return ("velocity" in name or "blue" in name) and not any(word in name for word in ("stddev", "fwhm", "error"))
 
 
 def readable(layer, seen=()):

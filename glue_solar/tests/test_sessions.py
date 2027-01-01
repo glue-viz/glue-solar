@@ -256,7 +256,7 @@ def test_a_session_restores_the_metadata_of_a_raster_and_a_slit_jaw_image(irispy
     raster = raster_data([find_irispy_test_file(irispy_test_files, SCAN)], ["C II 1336"])[0]
     sji = image_data(find_irispy_test_file(irispy_test_files, SJI))
     # glue leaves out what it cannot save: irispy's Time and SkyCoord
-    left_out = [{"auxiliary times", "exposure FOV center"}, set()]
+    left_out = [{"FUV start time", "exposure FOV center"}, set()]
     for restored in twice(DataCollection([raster, sji])):
         for data, expected, missing in zip(restored, (raster, sji), left_out, strict=True):
             assert set(expected.meta) - set(data.meta) == missing
@@ -264,8 +264,8 @@ def test_a_session_restores_the_metadata_of_a_raster_and_a_slit_jaw_image(irispy
                 if isinstance(expected.meta[key], u.Quantity):  # the exposure times and radial velocities
                     assert value.unit == expected.meta[key].unit
                 np.testing.assert_array_equal(value, expected.meta[key])
-        headers = restored[1].meta["frame_wcs_headers"]
-        assert WCS(headers[5]).to_header_string() == WCS(sji.meta["frame_wcs_headers"][5]).to_header_string()
+        headers = restored[1].meta["frame headers"]
+        assert WCS(headers[5]).to_header_string() == WCS(sji.meta["frame headers"][5]).to_header_string()
         assert _pointing(restored[1].meta, 5) == _pointing(sji.meta, 5)  # the Frame time tooltip
 
 
@@ -466,8 +466,8 @@ def test_a_session_restores_an_analysis_s_maps_titled_by_quantity(app, qtbot, mo
         assert viewer.parent().windowTitle() == f"{name}: {maps.label}"
     gray, layer = (viewer.state.layers[0] for viewer in viewers)
     assert (layer.cmap.name, layer.v_min, layer.v_max) == ("RdBu_r", -20, 20)  # as saved
-    layer.attribute = layer.layer.id["width"]  # the title follows the map shown, though it was saved at another
-    assert viewers[1].parent().windowTitle() == f"width: {maps.label}"
+    layer.attribute = layer.layer.id["stddev"]  # the title follows the map shown, though it was saved at another
+    assert viewers[1].parent().windowTitle() == f"stddev: {maps.label}"
     # and so do the colors and limits, as before the session: they stayed blue to red, at Min/Max
     assert (layer.cmap, layer.percentile) == (gray.cmap, 99)
     gray.attribute = gray.layer.id["velocity"]
@@ -1261,7 +1261,7 @@ def test_two_quicklooks_restore_twice_from_their_files(app, qtbot, monkeypatch, 
                 assert type(data.meta) is type(expected.meta)
                 assert not missing
             else:  # glue's dict, without irispy's Time and SkyCoord, of which bursts and calibration make irispy's
-                assert missing <= {"auxiliary times", "exposure FOV center"}
+                assert missing <= {"FUV start time", "exposure FOV center"}
             for key, value in data.meta.items():
                 if isinstance(expected.meta[key], u.Quantity):
                     assert value.unit == expected.meta[key].unit

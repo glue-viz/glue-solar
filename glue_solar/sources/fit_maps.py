@@ -1,7 +1,7 @@
 """
 'Fit every spectrum' on the Fit tab of glue's Profile viewer: the viewer's last IRIS fit of a spectrum of a raster
 window fitted to every spectrum of the window, or of each scan of a stack, with astropy's ``parallel_fit_dask``,
-as irispy's ``maps_from_fit`` maps in one new dataset, and their fit at the point drawn over its spectrum (`_PointFit`).
+as irispy's ``make_fit_maps`` maps in one new dataset, and their fit at the point drawn over its spectrum (`_PointFit`).
 """
 
 import html
@@ -119,7 +119,7 @@ def _viewer_fit(tools):
     """
     The data of the last IRIS fit on ``tools``, a Profile viewer's Fit tab (`glue_solar.fitters._fit`), of data in its
     collection, and the fit's model; raises why for none, for data that is not an IRIS raster window or stack, or for a
-    Voigt line, of which irispy's ``maps_from_fit`` gives no velocity, width or intensity.
+    Voigt line, of which irispy's ``make_fit_maps`` gives no width or intensity.
     """
     from astropy.modeling import models
 
@@ -182,7 +182,8 @@ def _last_fit(data, model):
     for index, leaf in enumerate(_leaves(model)):
         for name in [name for name, role in roles(leaf).items() if role == "center"]:
             center = getattr(model, name + (f"_{index}" if model.n_submodels > 1 else ""))
-            # irispy's ``starts_from_model`` takes none, once the run began; one stopped at an end may be out by rounding
+            # irispy's ``estimate_starting_values`` takes none, once the run began; one stopped at an end may be out by
+            # rounding
             if not low - 1e-6 <= center.value <= high + 1e-6:
                 raise ValueError(
                     f"{last} has a line at {center.value:.3f} Å, outside the wavelengths fitted, {low:.3f} to "
@@ -216,14 +217,14 @@ def _model_text(model):
 
 def _fit_maps(data, model, crop, unit, per_second, rests, progress):
     """
-    ``model`` fitted from irispy's ``starts_from_model`` to every spectrum of ``data`` at ``crop``, in ``unit``, with a
-    usable sample per free parameter, as `glue_solar.fitters.GaussianConstantFitter.fit` needs, a slab of steps, or of
-    a stack's whole scans, at a time (`~glue_solar.sources.analysis.slab_rows`), on dask's processes, and irispy's
-    ``maps_from_fit`` of it, each component about its own of ``rests``, without the residual cube: a dataset of its
+    ``model`` fitted from irispy's ``estimate_starting_values`` to every spectrum of ``data`` at ``crop``, in ``unit``,
+    with a usable sample per free parameter, as `glue_solar.fitters.GaussianConstantFitter.fit` needs, a slab of steps,
+    or of a stack's whole scans, at a time (`~glue_solar.sources.analysis.slab_rows`), on dask's processes, and irispy's
+    ``make_fit_maps`` of it, each component about its own of ``rests``, without the residual cube: a dataset of its
     maps, with ``<name> error`` where irispy gives one, or None once ``progress`` is canceled; on any thread.
     """
     import dask.multiprocessing
-    from irispy.utils.fitting import maps_from_fit, starts_from_model
+    from irispy.fitting import estimate_starting_values, make_fit_maps
 
     from astropy.modeling.fitting import TRFLSQFitter, parallel_fit_dask
 
@@ -249,7 +250,7 @@ def _fit_maps(data, model, crop, unit, per_second, rests, progress):
             fitter = TRFLSQFitter(calc_uncertainties=True)
             # astropy sends each chunk the slab's starts whole (ParameterContainer); chunks over its 500 fits idle processes
             fitted = parallel_fit_dask(
-                model=starts_from_model(model, cube),  # in Angstrom and unit, as `_last_fit` gives it
+                model=estimate_starting_values(model, cube),  # in Angstrom and unit, as `_last_fit` gives it
                 fitter=fitter,
                 data=spectra,
                 data_unit=unit,
@@ -262,7 +263,7 @@ def _fit_maps(data, model, crop, unit, per_second, rests, progress):
             )
             for index, leaf in enumerate(_leaves(fitted)):
                 leaf.name = str(index)
-            parts = maps_from_fit(fitted, cube, fitter=fitter, rest_wavelength=named, residual=False)
+            parts = make_fit_maps(fitted, cube, fitter=fitter, rest_wavelength=named, residual=False)
             for name, part in parts.items():
                 error = None if part.uncertainty is None else part.uncertainty.array
                 maps.setdefault(name, []).append((part.data, error, part.unit))
@@ -435,7 +436,7 @@ class _PointFit(HubListener):
 
     def _draw(self, layer, maps):
         """Draw the fit ``maps`` have at the pixel of ``layer`` over its spectrum, if any, and return its report."""
-        from irispy.utils.fitting import FitQualityFlag
+        from irispy.fitting import FitQualityFlag
 
         from glue_solar.fitters import GaussianConstantFitter, of_kinds
 
