@@ -2637,22 +2637,25 @@ def _reopen_quicklooks(session):
 
 
 class _Application:
-    """glue-qt's application as a session restores it, each quicklook opened again before its tab's other viewers."""
+    """glue-qt's application as a session restores it, its quicklooks opened again before any other viewer."""
 
     @staticmethod
     def __setgluestate__(rec, context):
         from glue_qt.app.application import GlueApplication
 
         app = GlueApplication.__setgluestate__({**rec, "viewers": [[] for _ in rec["viewers"]]}, context)
+        # first, as a quicklook that opens takes its point off the viewers open then
+        for i, recipe in sorted(rec["quicklooks"].items()):
+            app.tab_widget.setCurrentIndex(i)  # glue opens viewers in the current tab
+            _reopen(app, app.tab(i), recipe, context)
+            app.tab(i).installEventFilter(_ArrangeShown(app.tab(i)))
         for i, names in enumerate(rec["viewers"]):
-            if i in rec["quicklooks"]:
-                app.tab_widget.setCurrentIndex(i)  # glue opens viewers in the current tab
-                _reopen(app, app.tab(i), rec["quicklooks"][i], context)
-                app.tab(i).installEventFilter(_ArrangeShown(app.tab(i)))
             for name in names:  # as glue-qt adds them, over the panels
                 app.add_widget(context.object(name), tab=i, hold_position=True)
                 if name in rec["quicklooks"].get(i, {}).get("results", ()):  # none in an older session
                     _keep_result(app.tab(i), context.object(name))  # until `_ArrangeShown`
+        filled = [i for i, names in enumerate(rec["viewers"]) if names or i in rec["quicklooks"]]
+        app.tab_widget.setCurrentIndex(filled[-1])  # as glue leaves it
         # the cuts made again (`_reopen`), as every viewer is back, which then drops their layers
         mode = app.session.edit_subset_mode
         edit = mode.edit_subset  # the point, which glue-qt's removal empties

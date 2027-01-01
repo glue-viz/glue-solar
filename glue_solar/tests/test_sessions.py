@@ -1146,6 +1146,25 @@ def test_a_click_off_the_raster_leaves_a_restored_point(app, qtbot, monkeypatch,
     assert getattr(point.subset_state, "slices", None) == slices
 
 
+def test_a_viewer_in_a_tab_before_the_quicklook_keeps_its_point(app, qtbot, monkeypatch, tmp_path, irispy_test_files):
+    # restored before the quicklook, which then took its point off it
+    raster, _ = sit_and_stare(irispy_test_files)
+    app.data_collection.append(raster)
+    viewers = [app.new_data_viewer(ImageViewer, data=raster) for _ in range(2)]
+    quicklook(app, [raster])
+    [point] = app.session.edit_subset_mode.edit_subset
+
+    def shown(viewers):
+        return ["Point" in [layer.layer.label for layer in viewer.layers] for viewer in viewers]
+
+    viewers[0].add_subset(next(subset for subset in point.subsets if subset.data is raster))  # as dragged onto it
+    assert shown(app.viewers[0]) == [True, False]
+    app.save_session(str(tmp_path / "tabs.glu"), absolute_paths=False)
+    restored = restore(qtbot, monkeypatch, tmp_path / "tabs.glu")
+    assert shown(restored.viewers[0]) == [True, False]
+    assert restored.tab_widget.currentIndex() == 1  # the quicklook's
+
+
 def test_a_restored_quicklook_keeps_its_regions_outlines(app, qtbot, monkeypatch, tmp_path, irispy_test_files):
     viewers = quicklook(app, sit_and_stare(irispy_test_files))
     roi = RectangularROI(80.3, 100.6, 10.3, 19.8)
