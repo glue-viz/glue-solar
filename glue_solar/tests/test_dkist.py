@@ -1465,7 +1465,7 @@ def test_the_value_line_over_a_mosaic_s_tile_gives_the_time_of_the_frame_drawn_t
 def test_dkist_data_measure_in_km_and_give_a_track_s_speed(app):
     # DKIST's headers have no DSUN_OBS, and its dataset no date but its frames' times: Measure gave arcsec alone, and
     # Slope 'No speed here'
-    from glue_solar.tests.test_plugin import _click, _draw_path
+    from glue_solar.tests.test_paths import _click, _draw_path
     from glue_solar.tools import sky_length
 
     tile = vbi_like("VBI")
