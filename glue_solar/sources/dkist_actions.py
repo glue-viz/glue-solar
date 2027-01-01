@@ -2,12 +2,17 @@
 The data actions of DKIST datasets: 'Mosaic…' of DKIST mosaics, 'Frame quality…' and 'Download these frames…'.
 """
 
+import inspect
 import os
 import warnings
 from functools import partial
 from pathlib import Path
 
 import numpy as np
+from glue.core.component import Component
+from glue.core.component_link import ComponentLink
+from glue.core.coordinates import Coordinates
+from glue.core.data import Data
 from glue.core.link_helpers import LinkSame
 from glue.core.units import UnitConverter
 from glue.viewers.image.viewer import MatplotlibImageMixin
@@ -16,23 +21,16 @@ from glue_qt.viewers.profile import ProfileViewer
 from qtpy import QtCore, QtWidgets
 
 import astropy.units as u
-from astropy.coordinates import StokesCoord
+from astropy.coordinates import SpectralCoord, StokesCoord
+from astropy.time import Time
+from astropy.wcs.utils import fit_wcs_from_points
+from astropy.wcs.wcsapi import HighLevelWCSWrapper, SlicedLowLevelWCS
 
 from glue_solar import describe
 from glue_solar.glue_patches import _application, layer_action
 from glue_solar.quicklook import PERCENTILE, add_result, coordinator
 from glue_solar.sources import analysis
-from glue_solar.sources.dkist import (
-    _ARRIVING,
-    _frame_axis,
-    _frame_quality,
-    _FrameTimes,
-    _mosaic_image,
-    _mosaic_links,
-    _note_missing,
-    _time_axes,
-    _transfer,
-)
+from glue_solar.sources.dkist import _ARRIVING, QUALITY, _frame_axis, _note_missing, _time_axes
 from glue_solar.sources.loaders.iris import keep_hpc_linked
 
 __all__ = ["download_dkist", "frame_quality_dkist", "mosaic_dkist"]
@@ -56,6 +54,105 @@ def _slice_shown(tiles, data_collection):
             if (state.y_att, state.x_att) == tuple(tile.pixel_component_ids[-2:]):
                 return tuple(int(getattr(s, "center", s)) for s in state.slices[:-2])
     return (0,) * (tiles[0].ndim - 2)
+
+
+def _mosaic_image(tiles, at):
+    """
+    ``tiles``, a DKIST mosaic's, at the indices ``at`` of their axes but the last two, such as a frame, or a Stokes
+    parameter, repeat and wavelength, stitched into one image by reproject: on ``find_optimal_celestial_wcs``'s
+    grid, at their finest pixel, their mean where they overlap (``reproject_and_coadd``, with ``reproject_interp``:
+    ``reproject_exact`` took 4 times as long on DL-NIRSP's tiles), NaN where none is; only that slice of each read.
+    Labeled by, and its meta holding, its time, the tiles' mean (``DATE-AVG``), wavelength (``WAVELNTH``, nm) and
+    Stokes parameter (``STOKES``), those the tiles have.
+    """
+    from reproject import reproject_interp  # with the first mosaic rather than at glue's launch
+    from reproject.mosaicking import find_optimal_celestial_wcs, reproject_and_coadd
+
+    view = (*at, slice(None), slice(None))
+    images = [np.asarray(tile[tile.main_components[0], view], dtype=np.float32) for tile in tiles]
+    sliced = [HighLevelWCSWrapper(SlicedLowLevelWCS(tile.coords, view)) for tile in tiles]
+    wcs, shape = find_optimal_celestial_wcs(list(zip(images, sliced)), negative_lon_cdelt="auto")
+    # each tile's coordinates there as a FITS WCS fitted at 3 by 3 pixels, in the mosaic's frame, the first tile's:
+    # reproject would evaluate the tile's gWCS at every pixel, holding `DKISTWCS`'s lock against the viewers, and
+    # transform it from its own frame, of its dataset's mean time: 55 s for LOQEPP's 9 tiles, 27 s so
+    # shortcut: the observer's move between the tiles' times left out, at most 0.5 pixel on LOQEPP and 1.6 on CARJML's
+    # 4 minutes, less than the Sun turns meanwhile; fit each tile in its own frame if it matters
+    fitted = []
+    for image, tile_wcs in zip(images, sliced):
+        y, x = (grid.ravel() for grid in np.mgrid[0 : image.shape[0] - 1 : 3j, 0 : image.shape[1] - 1 : 3j])
+        fitted.append(fit_wcs_from_points((x, y), tile_wcs.pixel_to_world(x, y), origin=0, projection=wcs))
+    values = np.zeros(shape, np.float32)
+    reproject_and_coadd(
+        list(zip(images, fitted)),
+        wcs,
+        shape_out=shape,
+        reproject_function=reproject_interp,
+        output_array=values,
+        blank_pixel_value=np.nan,
+        roundtrip_coords=False,
+    )
+    world = [
+        tile.coords.pixel_to_world((image.shape[1] - 1) / 2, (image.shape[0] - 1) / 2, *at[::-1])
+        for tile, image in zip(tiles, images)
+    ]
+    times = Time([value for values in world for value in values if isinstance(value, Time)])
+    meta, named = {"DATE-AVG": times.mean().isot}, []
+    for value in world[0]:
+        if isinstance(value, StokesCoord):
+            meta["STOKES"] = str(value.symbol)
+            named.append(meta["STOKES"])
+        elif isinstance(value, SpectralCoord):
+            meta["WAVELNTH"] = float(value.to_value(u.nm))
+            named.append(f"{meta['WAVELNTH']:.3f} nm")
+    label = " ".join([f"{tiles[0].label.rsplit(' (', 1)[0]} mosaic", *named, meta["DATE-AVG"][:19]])
+    image = Data(label=label, coords=wcs)
+    cid = tiles[0].main_components[0]
+    image.add_component(Component(values, units=tiles[0].get_component(cid).units), cid.label)
+    image.meta.update(meta)
+    return image
+
+
+class _At:
+    """
+    ``value`` at every pixel: a DKIST tile's time, or index along its axis, at the slice its mosaic's image shows
+    (`_mosaic_links`). Saved in sessions.
+    """
+
+    __name__ = "at_slice"  # glue's name of a link function, as its own link helpers set it
+    __signature__ = inspect.signature(lambda pixel: None)  # one input to glue and its link editor, not self too
+
+    def __init__(self, value):
+        self.value = float(value)
+
+    def __call__(self, pixel):
+        return np.full(np.shape(pixel), self.value)
+
+    def __gluestate__(self, context):
+        return {"value": self.value}
+
+    @classmethod
+    def __setgluestate__(cls, rec, context):
+        return cls(rec["value"])
+
+
+def _mosaic_links(image, tiles, at):
+    """
+    The links that give each of ``tiles``, at every pixel of ``image``, their mosaic at their indices ``at``
+    (`_mosaic_image`), its time there and its index along that time's axis (`_At`): glue reaches a tile's pixel
+    from every world value its place varies with, so a point on the mosaic reaches it through 'Link helioprojective
+    coordinates' only with its time; and the index, as glue otherwise takes the tile's frame as soon from another
+    tile's link to it (`dkist.wcs_autolink`), the frame nearest that tile's time, seconds apart.
+    """
+    pixels, links = [image.pixel_component_ids[0]], []
+    for tile in tiles:
+        wcs, (ny, nx) = tile.coords, tile.shape[-2:]
+        world = wcs.pixel_to_world_values((nx - 1) / 2, (ny - 1) / 2, *at[::-1])
+        for axis in range(tile.ndim - 2):
+            k = wcs.world_n_dim - 1 - axis  # glue's world axis of array axis ``axis`` (`DKISTWCS`)
+            if wcs.world_axis_physical_types[k] == "time":
+                links.append(ComponentLink(pixels, tile.world_component_ids[axis], using=_At(world[k])))
+                links.append(ComponentLink(pixels, tile.pixel_component_ids[axis], using=_At(at[axis])))
+    return links
 
 
 def _add_mosaic(data_collection, tiles, at, tab, image):
@@ -101,6 +198,51 @@ def _check_frames(data):
     """Raise why ``data`` has no frame quality: it is no DKIST dataset with its frames' quality in its headers."""
     if not getattr(data, "_quality", None):
         raise ValueError(f"{data.label} is no DKIST dataset with its frames' seeing or exposure in its headers.")
+
+
+class _FrameTimes(Coordinates):
+    """
+    A DKIST dataset's frames' times, ``seconds`` since its first frame, at ``start``, by row of its frame quality and
+    linear between them: its world axis (`_frame_quality`). Saved in sessions.
+    """
+
+    def __init__(self, seconds, start):
+        super().__init__(n_dim=1)
+        self.seconds, self.start = np.asarray(seconds, dtype=float), start
+
+    world_axis_units = property(lambda self: ["s"])
+    world_axis_names = property(lambda self: [f"time since {self.start}"])
+    axis_correlation_matrix = property(lambda self: np.ones((1, 1), bool))
+
+    def pixel_to_world_values(self, pixel):
+        return np.interp(pixel, np.arange(len(self.seconds)), self.seconds)
+
+    def world_to_pixel_values(self, world):
+        return np.interp(world, self.seconds, np.arange(len(self.seconds)))
+
+    def __gluestate__(self, context):
+        return {"seconds": self.seconds.tolist(), "start": self.start}
+
+    @classmethod
+    def __setgluestate__(cls, rec, context):
+        return cls(rec["seconds"], rec["start"])
+
+
+def _frame_quality(data):
+    """
+    The frame quality of ``data``, a DKIST dataset, from its headers alone: a dataset of a row per FITS file in
+    time order, its columns of `QUALITY` (`dkist._data`), ``AO_LOCK`` 1 while locked, and its ``Time``, against its time
+    in s since its first frame (`_FrameTimes`).
+    """
+    times = data._frames[0].ravel()
+    order = np.argsort(times, kind="stable")
+    times = times[order]
+    seconds = (times - times[0]) / np.timedelta64(1, "s")
+    frames = Data(label=f"{data.label} frame quality", coords=_FrameTimes(seconds, str(times[0])[:19]))
+    for key, values in data._quality.items():
+        frames.add_component(Component(values.ravel()[order], units=QUALITY[key]), key)
+    frames.add_component(times, "Time")  # last: glue's Profile viewer shows the first, and cannot show a time
+    return frames
 
 
 class _FrameCurves(QtCore.QObject):
@@ -438,6 +580,27 @@ def _watch_download(data_collection, label, pending):
     timer.timeout.connect(look)
     timer.start(DOWNLOAD_POLL)
     app.statusBar().showMessage(f"{label}: 0 of {total} files downloaded")
+
+
+def _transfer(parts, folder):
+    """
+    Start one Globus transfer, from the DKIST data center into ``folder``, of the FITS files of ``parts``, each a
+    dkist Dataset sliced to them and their names, and return: by dkist's own helper given those files alone, as
+    ``FileManager.download`` adds the ASDF file, browse movie and quality report to every transfer, from the dataset's
+    place, as dkist finds it again; by ``FileManager.download`` of each sliced dataset if that private API moved.
+    """
+    try:
+        from dkist.net import conf
+        from dkist.net.globus.transfer import _orchestrate_transfer_task as transfer
+
+        source = Path(conf.dataset_path.format(**parts[0][0].files._inventory))  # as dkist's file_manager.py
+        inspect.signature(transfer).bind([], recursive=False, destination_path=folder, wait=False)
+    except (ImportError, AttributeError, TypeError):
+        for dataset, _ in parts:
+            dataset.files.download(path=folder, wait=False)
+        return
+    files = [source / name for _, names in parts for name in names]
+    transfer(files, recursive=False, destination_path=folder, wait=False)
 
 
 @layer_action(
