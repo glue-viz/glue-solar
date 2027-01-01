@@ -7159,6 +7159,21 @@ def test_a_removed_dataset_s_rows_turn_gray_and_the_others_still_tick(bare_app, 
     assert entries(panels)[-1] == ("AIA", False, [("AIA 1600", False), ("AIA 1700", True)])
 
 
+def test_the_panels_take_the_room_of_a_removed_dataset_s(bare_app, qtbot, irispy_test_files):
+    raster, sji = sit_and_stare(irispy_test_files)
+    viewers = quicklook(bare_app, [raster, sji])
+    bare_app.show()
+    spectrum = viewers["spectrum"].parent()
+    qtbot.waitUntil(lambda: spectrum.x() > 0)  # right of the slit-jaw image
+    spectrum.move(30, 40)
+    bare_app.data_collection.append(other := Data(x=[1, 2], label="other"))
+    bare_app.data_collection.remove(other)  # which has no panel: they stay as placed
+    qtbot.wait(50)
+    assert (spectrum.x(), spectrum.y()) == (30, 40)
+    bare_app.data_collection.remove(sji)
+    qtbot.waitUntil(lambda: spectrum.x() == 0)
+
+
 def test_a_window_ticked_leaves_the_regions_shown_on_the_panels_open(bare_app, qtbot, irispy_test_files):
     c2, _, mg = windows_of(irispy_test_files, "sit-and-stare")
     viewers = quicklook(bare_app, [c2, mg], window=["C II 1336", "Mg II k 2796"])

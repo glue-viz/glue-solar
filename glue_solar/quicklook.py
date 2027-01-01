@@ -2415,7 +2415,7 @@ class _TabWatch(QObject, HubListener):
 
     def __init__(self, app, tab):
         super().__init__(tab)
-        self.app, self.tab = app, tab
+        self.app, self.tab, self._closed = app, tab, 0  # how many of its panels are closed
         tab.installEventFilter(self)
         app.data_collection.hub.subscribe(self, DataCollectionDeleteMessage, handler=self._removed)
 
@@ -2429,6 +2429,10 @@ class _TabWatch(QObject, HubListener):
         if any(data in app.data_collection for data in self.tab._solar_quicklook.datasets):
             for panels in self.tab.findChildren(_Panels):
                 panels.apply()
+            closed = sum(viewer._closed for viewer in _viewers(self.tab._solar_quicklook.viewers))
+            if closed != self._closed:  # into their room; else the panels stay as the user placed them
+                self._closed = closed
+                _arrange_soon(self.tab)
         elif all(viewer._closed for viewer in app.viewers[index]):
             if app.tab_count == 1:
                 app.new_tab()  # as glue closes no last tab
