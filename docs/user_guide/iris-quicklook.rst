@@ -233,7 +233,9 @@ window, or two slit-jaw frames or channels.
 3. Go back to the position to show and choose "Blink".
 
 The viewer flips every 0.5 s, or as set in "Blink interval", until "Blink" is chosen again. Nothing
-else moves. Stop a blink before saving a session.
+else moves. :kbd:`D` and :kbd:`F` step two wavelengths or windows together; once the blink is stopped,
+the partner stays at its scan, so set it again after stepping the time. "Save frames or movie…" stops
+the blink and saves the position shown. Stop a blink before saving a session.
 
 .. _glue_solar_users_guide_iris_spectrum_panel:
 

@@ -8718,6 +8718,64 @@ def test_blink_in_time(bare_app, qtbot, irispy_test_files):
     assert not tool._blink.isActive()
 
 
+def test_a_blink_of_two_wavelengths_stays_at_one_scan(bare_app, qtbot, scans):
+    # F moved the scan shown alone: the next flip showed the scan before, and the map was left a scan behind the others
+    viewers = quicklook(bare_app, [scans[1]])
+    raster_map, spectrogram = viewers["map"], viewers["spectrogram"]
+    state, tool = raster_map.state, raster_map.toolbar.tools["solar:coordinate"]
+    wavelength = state.slices[3]
+    slide(raster_map, 3, 10)
+    menu_action(raster_map, "Set blink partner here").trigger()
+    slide(raster_map, 3, wavelength)
+    tool._blink.setInterval(60_000)  # no tick of its own between the flips by hand, however slow the machine
+    menu_action(raster_map, "Blink").trigger()
+    for scan in (1, 2):
+        press(raster_map, Qt.Key_F)
+        qtbot.wait(20)
+        assert spectrogram.state.slices[0] == scan
+        shown = [(state.slices[0], state.slices[3])]
+        for _ in range(2):
+            tool._flip()
+            shown.append((state.slices[0], state.slices[3]))
+        assert {each[0] for each in shown} == {scan}
+        assert {each[1] for each in shown} == {10, wavelength}
+    menu_action(raster_map, "Blink").trigger()
+    # also begun at the partner's own position, the wavelength moved since
+    menu_action(raster_map, "Set blink partner here").trigger()
+    menu_action(raster_map, "Blink").trigger()
+    press(raster_map, Qt.Key_S)
+    tool._flip()
+    press(raster_map, Qt.Key_D)
+    tool._flip()
+    assert state.slices[0] == spectrogram.state.slices[0] == 1
+    menu_action(raster_map, "Blink").trigger()
+
+
+def test_a_blink_of_two_windows_stays_at_one_scan(bare_app, qtbot, irispy_test_files):
+    files = sorted(str(p) for p in irispy_test_files if "3860258481_raster" in p.name)
+    main, other = raster_data(files, ["C II 1336", "Si IV 1403"], stack=True)
+    bare_app.data_collection.extend([main, other])
+    viewers = quicklook(bare_app, [main])
+    raster_map, wavelength = viewers["map"], viewers["map"].state.slices[3]
+    raster_map.add_data(other)
+    show(raster_map, other, (0, 0, 0, wavelength + 3))
+    menu_action(raster_map, "Set blink partner here").trigger()
+    show(raster_map, main, (0, 0, 0, wavelength))
+    qtbot.wait(20)
+    tool = raster_map.toolbar.tools["solar:coordinate"]
+    tool._blink.setInterval(60_000)
+    menu_action(raster_map, "Blink").trigger()
+    for scan in (1, 2):
+        press(raster_map, Qt.Key_F)
+        qtbot.wait(20)
+        assert viewers["spectrogram"].state.slices[0] == scan
+        for _ in range(2):
+            tool._flip()
+            at = wavelength if raster_map.state.reference_data is main else wavelength + 3
+            assert (raster_map.state.slices[0], raster_map.state.slices[3]) == (scan, at)
+    menu_action(raster_map, "Blink").trigger()
+
+
 def test_blink_two_slit_jaw_channels_in_playback(bare_app, qtbot, irispy_test_files):
     raster, sji = sit_and_stare(irispy_test_files)
     mg = image_data(find_irispy_test_file(irispy_test_files, SNS.format("SJI_2796_t000")))
