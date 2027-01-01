@@ -2647,6 +2647,19 @@ def test_the_coordinator_lets_a_region_on_a_removed_raster_go(qtbot, irispy_test
     assert freed() is None
 
 
+def test_the_coordinator_keeps_the_last_state_of_a_quicklook_s_point_alone(qtbot):
+    # another group's would keep its dataset, or a cut its map, once removed: no subset is left to say the group goes
+    data = Data(x=np.arange(6.0), label="plain")
+    collection = DataCollection([data])
+    coord = coordinator(collection)
+    group = collection.new_subset_group(label="typed", subset_state=data.id["x"] > 1)
+    group.subset_state = data.id["x"] > 2
+    assert group not in coord._before
+    coord.own(group, [])
+    group.subset_state = data.id["x"] > 3
+    assert coord._before[group] is group.subset_state
+
+
 @pytest.mark.parametrize("shown", [True, False], ids=["shown", "hidden"])
 def test_a_closed_tab_takes_its_point_and_cuts_along(bare_app, qtbot, irispy_test_files, shown):
     raster, sji = sit_and_stare(irispy_test_files)

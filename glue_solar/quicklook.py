@@ -544,8 +544,10 @@ class Coordinator(HubListener):
         subset = message.subset
         state = subset.subset_state
         on = getattr(state, "reference_data", None)
-        if not describe.is_context_image(on):  # a click on a slit-jaw image or DKIST context image aside
-            self._before[getattr(subset, "group", None)] = state
+        # a click on a slit-jaw image or DKIST context image aside; of a quicklook's point alone, as any other group's
+        # state would keep its dataset once that is removed
+        if getattr(subset, "group", None) in self._owners and not describe.is_context_image(on):
+            self._before[subset.group] = state
         if getattr(subset, "group", None) is self.group and not isinstance(state, PixelSubsetState):
             self._timer.start()  # another selection replaced the point: readouts follow
         # a group sends one message per dataset; answer the one of the point's own dataset
@@ -2452,6 +2454,8 @@ class _TabWatch(QObject, HubListener):
         gone = [group for group, cut in cuts.items() if group is point or cut is not None and cut.point is point]
         for group in gone:
             collection.remove_subset_group(group)
+        for kept in (coordinator(collection)._owners, coordinator(collection)._before):
+            kept.pop(point, None)  # with no dataset left, no subset says that the point is deleted
         # with no dataset left, glue does not tell its data list of a group removed
         self.app._layer_widget.ui.layerTree.model().invalidate()
         mode.edit_subset = [group for group in edit if group not in gone]  # which that empties
