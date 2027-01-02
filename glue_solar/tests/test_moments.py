@@ -32,12 +32,12 @@ from astropy.wcs.wcsapi.wrappers import SlicedLowLevelWCS
 
 from glue_solar import describe
 from glue_solar.conftest import SCAN, find_irispy_test_file, int16_copy, int16_raster_copy
-from glue_solar.coordinates import HPC
+from glue_solar.coordinates import HPC, GlueWCS
 from glue_solar.lines import rest_wavelength
 from glue_solar.sources import analysis, moments
 from glue_solar.sources.doppler import doppler_image
 from glue_solar.sources.loaders import iris
-from glue_solar.sources.loaders.iris import _GlueWCS, image_data, keep_hpc_linked, link_hpc, raster_data
+from glue_solar.sources.loaders.iris import image_data, keep_hpc_linked, link_hpc, raster_data
 from glue_solar.sources.moments import line_moments
 from glue_solar.sources.red_blue import red_blue_asymmetry
 from glue_solar.tests import helpers
@@ -882,7 +882,7 @@ def test_moment_and_sliced_maps_export_with_their_coordinates_and_time(qtbot, mo
     maps = line_moments(raster, 1402.77)
     sliced = Data(
         label="sliced",  # a raster window at a wavelength, with each step's time
-        coords=_GlueWCS(SlicedLowLevelWCS(raster.coords._wcs, (slice(None), slice(None), 20))),
+        coords=GlueWCS(SlicedLowLevelWCS(raster.coords._wcs, (slice(None), slice(None), 20))),
         values=raster[raster.main_components[0]][..., 20],
         Time=raster["Time"][..., 20],
     )

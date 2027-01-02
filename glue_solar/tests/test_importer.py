@@ -1269,7 +1269,7 @@ def test_high_level_objects_agree_with_the_values(irispy_test_files):
 
 
 def test_arcsec_coordinates_reuse_identical_conversions(irispy_test_files):
-    from glue_solar.sources.loaders.iris import _MEMO_ENTRIES, _MEMO_SAMPLES
+    from glue_solar.coordinates import _MEMO_ENTRIES, _MEMO_SAMPLES
 
     obs = "iris_l2_20210905_001833_3620258102_{}.fits"
     raster = raster_data([find_irispy_test_file(irispy_test_files, obs.format("raster_t000_r00000"))], ["Si IV 1403"])
@@ -1323,7 +1323,7 @@ import os, sys, threading, traceback
 import numpy as np
 from astropy.io import fits
 from astropy.wcs import WCS
-from glue_solar.sources.loaders import iris
+from glue_solar import coordinates
 
 table = np.moveaxis(np.indices((2, 2)) * 6.0, 0, -1)[None]  # a FITS -TAB lookup table, as an SST cube's coordinates
 table = fits.BinTableHDU.from_columns([fits.Column("C", "8D", dim="(2,2,2)", array=table)], name="T")
@@ -1333,7 +1333,7 @@ for i, kind in enumerate(("HPLN-TAB", "HPLT-TAB"), 1):
     header.update({f"PS{i}_0": "T", f"PS{i}_1": "C", f"PV{i}_3": i})
 wcs = WCS(header, fits.HDUList([fits.PrimaryHDU(), table]))
 wcs.pixel_shape = 20, 20
-wcs = iris._GlueWCS(wcs)
+wcs = coordinates.GlueWCS(wcs)
 pixels = [np.arange(1000.0) % n for n in wcs.pixel_shape]
 done = threading.Event()
 
@@ -1359,7 +1359,7 @@ done.set()
 thread.join()
 
 # then threads that reuse and evict the wrapper's kept conversions at once, with room for 2 of 4 inputs
-iris._MEMO_ENTRIES = 2
+coordinates._MEMO_ENTRIES = 2
 wcs._memo.clear()
 sys.setswitchinterval(1e-6)
 

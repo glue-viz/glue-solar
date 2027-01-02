@@ -17,8 +17,9 @@ from astropy.wcs.wcsapi.wrappers import SlicedLowLevelWCS
 
 from glue_solar import describe
 from glue_solar.actions import layer_action
+from glue_solar.coordinates import GlueWCS
 from glue_solar.sources import analysis
-from glue_solar.sources.loaders.iris import SAMPLED_EXPOSURE, _add_time, _GlueWCS, _irispy_meta
+from glue_solar.sources.loaders.iris import SAMPLED_EXPOSURE, _add_time, _irispy_meta
 
 __all__ = ["bursts_iris", "si_iv_bursts", "sji_bursts"]
 
@@ -74,7 +75,7 @@ def _table(events, label, meta, maps):
     A dataset of irispy's ``events``, a row each: ``time`` as glue's times, and ``coordinate`` as
     ``coordinate.Tx`` and ``coordinate.Ty`` in arcsec, as glue reads a FITS table's, plus the pointing offset of
     ``maps``, the bursts' labels, whose shifts it follows (`_shift_events`): ``meta['pointing_offset']`` and
-    ``meta['pointing_follows']``, as `~glue_solar.sources.loaders.iris._GlueWCS` holds them.
+    ``meta['pointing_follows']``, as `~glue_solar.coordinates.GlueWCS` holds them.
     """
     offset = maps.coords.pointing_offset
     table = Data(label=label)
@@ -233,7 +234,7 @@ def sji_bursts(data, sigma_factor=SIGMA_FACTOR, min_pixels=MIN_PIXELS):
         vars(found).clear()
         del cube, found
     parameters = {"bursts_sigma_factor": sigma_factor, "bursts_min_pixels": min_pixels}
-    bursts = Data(label=f"{data.label} bursts", coords=_GlueWCS(data.coords._wcs))
+    bursts = Data(label=f"{data.label} bursts", coords=GlueWCS(data.coords._wcs))
     bursts.coords.follow(data)
     bursts.meta = {**data.meta, **parameters}
     bursts.add_component(Component(labels), "label")

@@ -13,7 +13,8 @@ The modules
 In ``glue_solar``:
 
 - ``__init__.py``: ``setup``, the order of the data actions, and the last session, kept as glue quits.
-- ``coordinates.py``: the longitude and latitude axes of datasets, and the functions that link them.
+- ``coordinates.py``: the coordinates (WCS classes) of the datasets, their lock and their record in a
+  session, and the functions that link them.
 - ``describe.py``: what a dataset is: its role, observation, times, axes and place.
 - ``quicklook.py``: the quicklook: its ``Coordinator``, panels, Point window, toolbar and sessions.
 - ``tools.py``: the tools and menus of the viewers' toolbars, and the keys (``KEYS``).
@@ -43,7 +44,6 @@ In ``glue_solar/sources/loaders``:
 - ``scan.py``: groups the IRIS and SST files of a folder by observation, from their headers.
 - ``iris.py``: IRIS files as glue datasets, the links between datasets, and the browser's dialog.
 - ``lazy.py``: IRIS values kept as the file's 16-bit integers, and scaled where glue reads them.
-- ``stack_spectrograms.py``: the coordinates of an IRIS raster or stack.
 
 When glue loads the plugin
 --------------------------

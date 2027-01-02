@@ -11,28 +11,25 @@ import numpy as np
 from glue.core import Data
 from glue.core.link_helpers import LinkSame
 from glue.core.util import disambiguate
-from glue.utils import unbroadcast
 from glue_qt.utils.decorators import messagebox_on_error
 from glue_qt.viewers.image import ImageViewer
 from qtpy import QtWidgets
-from scipy.interpolate import make_interp_spline
 
 from astropy.wcs import WCS
-from astropy.wcs.wcsapi.wrappers import BaseWCSWrapper, SlicedLowLevelWCS
+from astropy.wcs.wcsapi.wrappers import SlicedLowLevelWCS
 
 from glue_solar import describe
 from glue_solar.actions import application, layer_action
+from glue_solar.coordinates import WCS_LOCK, Broadcast, GlueWCS, NorthUp, Regridded
 from glue_solar.quicklook import add_note, add_result
 from glue_solar.sources import analysis
 from glue_solar.sources.loaders.iris import (
     _SJI_POINTING,
     SAMPLED_EXPOSURE,
-    WCS_LOCK,
     _add_exposure,
     _add_time,
     _BroadcastComponent,
     _dataset,
-    _GlueWCS,
     _per_frame,
     keep_hpc_linked,
 )
@@ -44,48 +41,6 @@ __all__ = ["north_up", "north_up_iris", "rebin", "rebin_iris", "regrid_iris", "r
 REACH = 0.75
 
 
-class _Regridded(BaseWCSWrapper):
-    """
-    ``wcs`` with its last pixel axis, numpy's first, resampled: pixel ``i`` along it is pixel ``positions[i]`` of
-    ``wcs``, and in between and beyond the ends linearly so.
-    """
-
-    pixel_bounds = None  # the wrapped WCS's are the source's
-
-    def __init__(self, wcs, positions):
-        super().__init__(wcs)
-        self._positions = positions  # for a session
-        pixels = np.arange(len(positions))
-        self._to_source = make_interp_spline(pixels, positions, k=1)
-        self._from_source = make_interp_spline(positions, pixels, k=1)
-
-    @property
-    def array_shape(self):
-        return (len(self._positions), *self._wcs.array_shape[1:]) if self._wcs.array_shape else None
-
-    @property
-    def pixel_shape(self):
-        return self.array_shape and self.array_shape[::-1]
-
-    def pixel_to_world_values(self, *pixel_arrays):
-        *pixel, position = pixel_arrays
-        return self._wcs.pixel_to_world_values(*pixel, self._to_source(position))
-
-    def world_to_pixel_values(self, *world_arrays):
-        *pixel, position = self._wcs.world_to_pixel_values(*world_arrays)
-        return (*pixel, self._from_source(position))
-
-
-class _Broadcast(BaseWCSWrapper):
-    """``wcs`` given its pixel arrays broadcast to one shape: ndcube's ``ResampledLowLevelWCS`` takes no others."""
-
-    def pixel_to_world_values(self, *pixel_arrays):
-        return self._wcs.pixel_to_world_values(*np.broadcast_arrays(*pixel_arrays))
-
-    def world_to_pixel_values(self, *world_arrays):
-        return self._wcs.world_to_pixel_values(*world_arrays)
-
-
 def _gather(values, index, gap):
     """``values`` at ``index`` along their first axis, and ``gap`` where it is -1."""
     taken = values[index]
@@ -95,7 +50,7 @@ def _gather(values, index, gap):
 def _check_timed(data):
     """Raise why ``data`` cannot be regridded on time (`regrid_on_time`)."""
     # the time axis is the first of the others; an SST cube is not on IRIS's coordinates, as for 'IRIS: rebin…'
-    if not describe.timed(data) or describe.time_axis(data) is None or not isinstance(data.coords, _GlueWCS):
+    if not describe.timed(data) or describe.time_axis(data) is None or not isinstance(data.coords, GlueWCS):
         if describe.role(data) == "raster":
             raise ValueError(
                 f"{data.label} cannot be regridded on time: the steps of a scanning raster are places on the Sun, not "
@@ -148,7 +103,7 @@ def regrid_on_time(data):
         meta[name] = _gather(np.asarray(meta[name], float), index, np.nan)
     meta["time_step"] = step / np.timedelta64(1, "s")
     regridded = _dataset(
-        _Regridded(data.coords._wcs, positions),
+        Regridded(data.coords._wcs, positions),
         meta,
         component.units,
         values,
@@ -185,35 +140,6 @@ def regrid_iris(data, data_collection):
     keep_hpc_linked(data_collection)
 
 
-class _NorthUp(BaseWCSWrapper):
-    """
-    ``wcs``, a slit-jaw image's in arcsec and seconds, with its longitude and latitude those of ``tan``, a 2-D WCS in
-    degrees, and its time ``times[t]`` at pixel ``t`` along its last pixel axis, linearly in between.
-    """
-
-    pixel_shape = pixel_bounds = None  # the wrapped WCS's are the image's
-
-    def __init__(self, wcs, tan, times):
-        super().__init__(wcs)
-        self._tan, self._times, self._frames = tan, times, np.arange(len(times))
-
-    @property
-    def axis_correlation_matrix(self):
-        return np.array([[True, True, False], [True, True, False], [False, False, True]])
-
-    def pixel_to_world_values(self, x, y, t):
-        x, y, t = np.broadcast_arrays(x, y, t)
-        lon, lat = self._tan.pixel_to_world_values(x, y)
-        time = np.interp(unbroadcast(t), self._frames, self._times, left=np.nan, right=np.nan)
-        return np.asarray(lon) * 3600, np.asarray(lat) * 3600, np.broadcast_to(time, t.shape)
-
-    def world_to_pixel_values(self, lon, lat, time):
-        lon, lat, time = np.broadcast_arrays(lon, lat, time)
-        x, y = self._tan.world_to_pixel_values(lon / 3600, lat / 3600)
-        t = np.interp(unbroadcast(time), self._times, self._frames, left=np.nan, right=np.nan)
-        return x, y, np.broadcast_to(t, time.shape)
-
-
 def _check_pointed(data):
     """Raise why ``data`` has no `north_up` grid."""
     if data.ndim != 3 or not describe.placeable(data) or "CDELT1" not in data.meta:
@@ -247,7 +173,7 @@ def north_up(data):
     first = np.round([x.min(), y.min()])
     tan.wcs.crpix = 1 - first
     grid = Data(label=f"{data.label} north up")
-    grid.coords = _GlueWCS(_NorthUp(data.coords, tan, data.coords.pixel_to_world_values(0, 0, np.arange(nt))[2]))
+    grid.coords = GlueWCS(NorthUp(data.coords, tan, data.coords.pixel_to_world_values(0, 0, np.arange(nt))[2]))
     grid.meta["DSUN_OBS"] = data.meta.get("DSUN_OBS")  # for Measure's km
     shape = (nt, *(np.round([y.max(), x.max()]) - first[::-1] + 1).astype(int))
     # for glue's layer: a time cannot show
@@ -289,7 +215,7 @@ def north_up_iris(data, data_collection):
 def _check(data):
     """Raise why ``data`` is not an IRIS dataset, which can be rebinned."""
     # not a slit-jaw image's bursts' labels, which keep its meta, Time and coordinates
-    if not describe.timed(data) or not isinstance(data.coords, _GlueWCS) or "bursts_sigma_factor" in data.meta:
+    if not describe.timed(data) or not isinstance(data.coords, GlueWCS) or "bursts_sigma_factor" in data.meta:
         raise ValueError(f"{data.label} is not an IRIS raster window, slit-jaw image, AIA cutout or SOT cube.")
 
 
@@ -358,7 +284,7 @@ def rebin(data, bins):
         return np.concatenate(parts)
 
     with WCS_LOCK:
-        wcs = _Broadcast(ResampledLowLevelWCS(SlicedLowLevelWCS(data.coords._wcs, covered), bins[::-1]))
+        wcs = Broadcast(ResampledLowLevelWCS(SlicedLowLevelWCS(data.coords._wcs, covered), bins[::-1]))
     meta = {key: value for key, value in data.meta.items() if key not in _SJI_POINTING}
     meta["rebinned"] = bins
     if "time_step" in meta:  # 'IRIS: regrid on time': along the first axis

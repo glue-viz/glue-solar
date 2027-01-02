@@ -39,6 +39,7 @@ from astropy.wcs import WCS
 import glue_solar
 from glue_solar import describe, glue_patches, tools
 from glue_solar.conftest import MD5, OBS_A, find_irispy_test_file
+from glue_solar.coordinates import GlueWCS
 from glue_solar.lines import rest_wavelength_iris
 from glue_solar.regrid import north_up_iris, rebin_iris, regrid_iris, regrid_on_time
 from glue_solar.sources.bursts import bursts_iris
@@ -58,7 +59,7 @@ from glue_solar.sources.iris import (
     shift_pointing_iris,
 )
 from glue_solar.sources.line_ratio import line_ratio_iris
-from glue_solar.sources.loaders.iris import _GlueWCS, image_data, raster_data
+from glue_solar.sources.loaders.iris import image_data, raster_data
 from glue_solar.sources.maps import read_sunpy_map
 from glue_solar.sources.mg_features import mg_features_iris
 from glue_solar.sources.moments import line_maps_iris, line_moments, mean_spectrum_iris
@@ -338,7 +339,7 @@ def test_data_actions_show_only_for_the_data_they_take(app, monkeypatch, tmp_pat
         tree.set_selected_layers(layers)
         assert [a.text() for a in tree.actions() if a.text() in labels and a.isVisible()] == shown, layers[0].label
     # a check that faults, not refuses, leaves its entry shown, and running it shows the fault
-    monkeypatch.setattr("glue_solar.sources.iris._GlueWCS", None)  # isinstance() raises TypeError
+    monkeypatch.setattr("glue_solar.sources.iris.GlueWCS", None)  # isinstance() raises TypeError
     tree.set_selected_layers([plain])
     [action] = [a for a in tree.actions() if a.text() in labels and a.isVisible()]
     assert action.text() == "IRIS: shift pointing…"
@@ -612,7 +613,7 @@ def test_open_real_aia_cutout_through_load_data(irispy_data):
         p for p in irispy_data("iris_l2_20250519_165924_3640107442_cutout_SDO.tar.gz") if p.endswith("_1700.fits")
     ]
     data, browser = load_data(path), image_data(path)  # File -> Open gives what the observation browser loads
-    assert isinstance(data.coords, _GlueWCS)
+    assert isinstance(data.coords, GlueWCS)
     assert data.label == browser.label == "AIA 1700 2025-05-19 16:59"
     assert [cid.label for cid in data.components] == [cid.label for cid in browser.components]
     np.testing.assert_array_equal(data[data.id["Time"]], browser[browser.id["Time"]])
@@ -635,7 +636,7 @@ def test_open_sot_cube_through_load_data(tmp_path, irispy_test_files, name, labe
     with fits.open(path, mode="update") as hdul:
         hdul[0].data[0, 0, 0] = -200  # IRIS's fill code, a value in a SOT cube
     data, cube = load_data(path), read_sji(path)
-    assert isinstance(data.coords, _GlueWCS)
+    assert isinstance(data.coords, GlueWCS)
     assert (data.label, data.style.preferred_cmap.name) == (label, "hinodesotintensity")  # fields too, as SOTMap
     # no slit or PZT offset, which a slit-jaw image's "Frame time" tooltip gives too
     assert tools._pointing(data.meta, 0) == f"FOV center {data.meta['xcenix'][0]:.2f}″, {data.meta['ycenix'][0]:.2f}″"

@@ -22,7 +22,7 @@ The implementation under ``glue_solar/sources/loaders`` has five responsibilitie
    ``LazyData`` answers glue's sampled statistics, such as color limits, from a count of the raw
    values, NaN left out as glue leaves it out.
    ``RawStack`` stacks scans along a new leading axis without copying them.
-4. ``stack_spectrograms.py`` puts irispy's gWCS of a raster window on glue's axes, one world axis
+4. ``RasterWCS`` in ``glue_solar/coordinates.py`` puts irispy's gWCS of a raster window on glue's axes, one world axis
    for each pixel axis: wavelength, latitude and longitude, and for a stack the scan number, on
    which the longitude and latitude depend. irispy's gWCS finds a raster step from its time, which
    glue's links never give; here the step is the one whose slit passes nearest the place. irispy

@@ -22,15 +22,9 @@ from astropy.wcs.wcsapi.wrappers import SlicedLowLevelWCS
 
 from glue_solar import describe
 from glue_solar.actions import layer_action
+from glue_solar.coordinates import WCS_LOCK
 from glue_solar.sources import analysis
-from glue_solar.sources.loaders.iris import (
-    WCS_LOCK,
-    _add_exposure,
-    _add_time,
-    _BroadcastComponent,
-    _dataset,
-    _irispy_meta,
-)
+from glue_solar.sources.loaders.iris import _add_exposure, _add_time, _BroadcastComponent, _dataset, _irispy_meta
 from glue_solar.sources.loaders.lazy import at_ceiling
 from glue_solar.sources.loaders.scan import strip_pooch
 

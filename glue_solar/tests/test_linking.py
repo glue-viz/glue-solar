@@ -39,23 +39,14 @@ from astropy.wcs.wcsapi import HighLevelWCSWrapper
 import glue_solar
 from glue_solar import describe, glue_patches
 from glue_solar.conftest import SCAN, find_irispy_test_file
+from glue_solar.coordinates import WCS_LOCK, HeldWCS, LockedWCS
 from glue_solar.quicklook import coordinator, quicklook
 from glue_solar.regrid import north_up, rebin, regrid_on_time
 from glue_solar.sources.bursts import si_iv_bursts, sji_bursts
 from glue_solar.sources.calibration import radiometric_calibration, remove_dust
 from glue_solar.sources.doppler import doppler_image
 from glue_solar.sources.iris import browse_iris, link_iris, read_iris_mosaic, shift_pointing_iris
-from glue_solar.sources.loaders.iris import (
-    _RUNNING,
-    WCS_LOCK,
-    QtIRISImporter,
-    _HeldWCS,
-    _LockedWCS,
-    image_data,
-    keep_hpc_linked,
-    link_hpc,
-    raster_data,
-)
+from glue_solar.sources.loaders.iris import _RUNNING, QtIRISImporter, image_data, keep_hpc_linked, link_hpc, raster_data
 from glue_solar.sources.mg_features import mg_features
 from glue_solar.sources.moments import line_moments
 from glue_solar.sources.red_blue import red_blue_asymmetry
@@ -195,23 +186,23 @@ def test_the_link_patches_hold_the_wcs_lock(monkeypatch, needed):
             lambda *args: held.append(WCS_LOCK._is_owned()) or np.zeros((0, 0), bool),
         )
     linked, iris, unlinked = (
-        SimpleNamespace(coords=coords, pixel_component_ids=[]) for coords in (_LockedWCS(naxis=2), None, WCS(naxis=2))
+        SimpleNamespace(coords=coords, pixel_component_ids=[]) for coords in (LockedWCS(naxis=2), None, WCS(naxis=2))
     )
     for reference, data in ((linked, iris), (iris, linked), (iris, unlinked), (unlinked, unlinked)):
         point(SimpleNamespace(reference_data=reference, slices=[]), data)
     # and WCSAxes, which calls wcslib's wcsset on the WCS of a linked dataset, as glue at each slice of an SST cube
     monkeypatch.setattr(glue_patches, "_original_reset_wcs", lambda *args: held.append(WCS_LOCK._is_owned()))
-    glue_patches.reset_wcs(None, wcs=_LockedWCS(naxis=2))
+    glue_patches.reset_wcs(None, wcs=LockedWCS(naxis=2))
     glue_patches.reset_wcs(None, wcs=WCS(naxis=2))  # an unlinked one waits for no profile worker
     assert held == [True, True, True, True, False, False, True, False]  # nor a point to or on an unlinked one
     # and each transform, copy and property reading wcslib's struct of a linked dataset's WCS (a lock on the transforms
     # alone still crashed), as glue's autolinker reads has_celestial of every dataset's WCS as data load: wcsset again
     for name in LOCKED_TRANSFORMS:
-        assert getattr(_LockedWCS, name).__wrapped__ is getattr(WCS, name)
+        assert getattr(LockedWCS, name).__wrapped__ is getattr(WCS, name)
     for name in LOCKED_PROPERTIES:
-        assert getattr(_LockedWCS, name).fget.__wrapped__ is getattr(WCS, name).fget
+        assert getattr(LockedWCS, name).fget.__wrapped__ is getattr(WCS, name).fget
     # and nothing else is wrapped that these lists do not name
-    wrapped = {name for name, value in vars(_HeldWCS).items() if hasattr(getattr(value, "fget", value), "__wrapped__")}
+    wrapped = {name for name, value in vars(HeldWCS).items() if hasattr(getattr(value, "fget", value), "__wrapped__")}
     assert wrapped == {*LOCKED_TRANSFORMS, *LOCKED_PROPERTIES}
 
 
@@ -318,7 +309,7 @@ def test_a_restored_session_keeps_the_data_linked_on_request_linked(qtbot, tmp_p
     link_iris(None, collection)
     restored = next(twice(collection))
     sji, raster, *others = restored
-    assert type(others[2].coords) is _LockedWCS  # glue restores a plain WCS, which profile workers reach unlocked
+    assert type(others[2].coords) is LockedWCS  # glue restores a plain WCS, which profile workers reach unlocked
     if opened:
         glue_solar.setup()
         app = GlueApplication(restored)
@@ -485,7 +476,7 @@ def test_maps_seen_from_elsewhere_are_linked_to_each_other_beside_iris_data(qtbo
         return {frozenset((link.data1, link.data2)) for link in restored.external_links}
 
     assert linked() == {frozenset((sji, raster)), *(frozenset((first, data)) for data in others)}
-    assert {type(data.coords) for data in (first, *others)} == {_LockedWCS}
+    assert {type(data.coords) for data in (first, *others)} == {LockedWCS}
     restored.remove(first)
     qtbot.waitUntil(lambda: linked() == {frozenset((sji, raster)), frozenset(others)})
 
@@ -841,7 +832,7 @@ def test_data_outside_the_iris_observations_link_only_on_request(app, sns):
     assert type(aia.coords) is WCS
     link_iris(app.session, dc)
     assert linked_data(dc) == {sji, raster, aia}
-    assert isinstance(aia.coords, _LockedWCS)
+    assert isinstance(aia.coords, LockedWCS)
 
 
 def test_profile_workers_reach_a_linked_map_s_wcs_holding_the_lock(app, qtbot, monkeypatch, sns):

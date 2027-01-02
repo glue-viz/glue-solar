@@ -24,16 +24,14 @@ from astropy.wcs.wcsapi import HighLevelWCSWrapper
 
 from glue_solar import describe
 from glue_solar.actions import application, layer_action
-from glue_solar.coordinates import HPC
+from glue_solar.coordinates import HPC, GlueWCS, NorthUp
 from glue_solar.glue_patches import export_fits
 from glue_solar.quicklook import PERCENTILE, _pick_sjis, _pick_windows, add_note, coordinator, quicklook
-from glue_solar.regrid import _NorthUp
 from glue_solar.sources import analysis
 from glue_solar.sources.bursts import _shift_events
 from glue_solar.sources.dkist import DKISTData
 from glue_solar.sources.loaders.iris import (
     QtIRISImporter,
-    _GlueWCS,
     days_apart,
     iris_data,
     keep_hpc_linked,
@@ -267,16 +265,16 @@ def _ask_offset(data, chosen):
 
 
 def _source(data, data_collection):
-    """The furthest dataset ``data`` is made from (`_GlueWCS.follows`) still in ``data_collection``, else ``data``."""
+    """The furthest dataset ``data`` is made from (`GlueWCS.follows`) still in ``data_collection``, else ``data``."""
     loaded = {other.uuid: other for other in data_collection}
     return next((loaded[uuid] for uuid in reversed(data.coords.follows) if uuid in loaded), data)
 
 
 def _check_iris(data):
     """Raise why ``data`` has no IRIS coordinates to shift, or is a north-up grid, fixed on the sky."""
-    if not isinstance(data.coords, _GlueWCS):
+    if not isinstance(data.coords, GlueWCS):
         raise ValueError(f"{data.label} has no IRIS coordinates to shift: shift the IRIS data against it instead.")
-    if isinstance(data.coords._wcs, _NorthUp):
+    if isinstance(data.coords._wcs, NorthUp):
         raise ValueError(f"{data.label} is a grid fixed on the sky: shift the image shown on it instead.")
 
 
@@ -306,7 +304,7 @@ def shift_pointing_iris(data, data_collection):
         return
     shifted = {other.uuid for other in data_collection if describe.same_file(data, other)}  # one slit, one pointing
     for other in data_collection:
-        coords = other.coords if isinstance(other.coords, _GlueWCS) else None
+        coords = other.coords if isinstance(other.coords, GlueWCS) else None
         follows = other.meta.get("pointing_follows", ()) if coords is None else coords.follows
         if other.uuid in shifted or shifted.intersection(follows):
             if coords is None:

@@ -40,11 +40,12 @@ from astropy.wcs import WCS
 
 import glue_solar
 from glue_solar import describe, glue_patches
+from glue_solar.coordinates import WCS_LOCK, LockedWCS
 from glue_solar.lines import rest_wavelength
 from glue_solar.paths import PathData
 from glue_solar.quicklook import QuicklookImageViewer, coordinator, quicklook
 from glue_solar.sources.iris import iris_quicklook, link_iris, quicklook_cube
-from glue_solar.sources.loaders.iris import WCS_LOCK, _LockedWCS, keep_hpc_linked, link_hpc
+from glue_solar.sources.loaders.iris import keep_hpc_linked, link_hpc
 from glue_solar.sources.loaders.scan import scan_directory
 from glue_solar.sources.sst import _Cube, _line_core, _LockedTabularWCS, _TabularWCS, sst_data
 from glue_solar.tests.helpers import check_labels, linked_data, mouse, mouse_click, press, restore, select_point
@@ -669,9 +670,9 @@ def test_once_linked_an_sst_region_or_point_selects_the_iris_pixels_at_its_place
     region = RoiSubsetState(xatt=cube.pixel_component_ids[-1], yatt=cube.pixel_component_ids[-2], roi=roi)
     with pytest.raises(IncompatibleAttribute):  # linked on request only
         sji.get_mask(region)
-    assert not isinstance(cube.coords, _LockedWCS)  # nor behind the WCS lock until then
+    assert not isinstance(cube.coords, LockedWCS)  # nor behind the WCS lock until then
     keep_hpc_linked(dc, others=dc)  # 'Link helioprojective coordinates'
-    assert isinstance(cube.coords, _LockedWCS)
+    assert isinstance(cube.coords, LockedWCS)
     for data, mask in ((sji, sji.get_mask(region)), (raster, raster.get_mask(region)[..., 0])):
         index = np.indices(mask.shape)
         if data is sji:
@@ -1516,9 +1517,9 @@ def test_once_linked_an_sst_quicklook_shares_the_iris_time(sst_app, qtbot, tmp_p
     show_tab(sst_app, qtbot, 2)
     assert shown_scan(sst) == 3
     assert describe.observation_key(cube) == ("SST", cube["Time"].min())  # its own, the only cube
-    assert not isinstance(cube.coords, _LockedWCS)
+    assert not isinstance(cube.coords, LockedWCS)
     link_iris(sst_app.session, sst_app.data_collection)  # 'Link helioprojective coordinates'
-    assert isinstance(cube.coords, _LockedWCS)
+    assert isinstance(cube.coords, LockedWCS)
     key = describe.observation_key(raster)
     assert describe.observation_key(cube) == key
     assert cube.meta["IRIS observation"] == [key[0], str(key[1])]

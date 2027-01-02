@@ -4,9 +4,7 @@ IRIS Level 2 rasters and slit-jaw images as glue datasets: their coordinates in 
 observation browser (`QtIRISImporter`).
 """
 
-import base64
 import gzip
-import io
 import itertools
 import json
 import os
@@ -18,10 +16,8 @@ import threading
 import traceback
 import warnings
 import zlib
-from collections import OrderedDict
 from contextlib import contextmanager
-from functools import cached_property, partial, wraps
-from operator import attrgetter
+from functools import partial
 from pathlib import Path
 from weakref import WeakSet
 
@@ -36,7 +32,7 @@ from glue.core.data_factories import LoadLog
 from glue.core.hub import HubListener
 from glue.core.link_helpers import LinkSame, LinkSameWithUnits
 from glue.core.message import DataCollectionDeleteMessage
-from glue.core.state import GlueSerializeError, _load_component, _save_component
+from glue.core.state import _load_component, _save_component
 from glue.utils import unbroadcast
 from glue_qt.utils import load_ui
 from glue_qt.utils.threading import Worker
@@ -46,18 +42,19 @@ from qtpy.QtCore import QEvent, QSettings, Qt, QTimer, Signal
 import astropy.units as u
 from astropy.io import fits
 from astropy.utils.exceptions import AstropyUserWarning
-from astropy.wcs import WCS, WCSHDO_P17, WCSHDO_all
-from astropy.wcs.wcsapi.wrappers import BaseWCSWrapper, SlicedLowLevelWCS
+from astropy.wcs import WCS
 
 from sunpy.coordinates import get_earth
 
-from glue_solar.coordinates import HPC, ScanAt, SlitAt, SlitPlace, slit_lines
+from glue_solar.coordinates import HPC, GlueWCS, LockedWCS, RasterWCS, ScanAt, SlitAt, SlitPlace, slit_lines
 from ..maps import _Style
 from .lazy import LazyData, RawComponent, RawStack, allow_open_files, fill_mask, iris_mask
 from .scan import _observation, _primary_header, extract_archive, gzipped, scan_directory, strip_pooch
-from .stack_spectrograms import MISSING_VALUES, _RasterWCS
 
 __all__ = ["LAZY", "QtIRISImporter", "image_data", "link_hpc", "raster_data"]
+
+# IRIS Level 2 missing-data codes, as in iris_raster_browser (missing=[-200, -199])
+MISSING_VALUES = (-200, -199)
 
 # Load data stored as int16, as Level 2 files store it, lazily: the raw integers stay in the file (in memory for a
 # .fits.gz file) and are scaled where glue reads them. False loads everything in memory through irispy, as before
@@ -71,380 +68,6 @@ _RECENT = "iris/recent"  # JSON [[folder, start, end], ...] of the latest search
 _PLACES = "iris/places"  # JSON [[name, folder], ...] of the saved folders
 _OPTIONS = ("recursive", "stack", "quicklook")  # the browser's tick boxes, kept as left under iris/<name>
 _RECENT_SEARCHES = 10
-# One name per axis type for every IRIS dataset, in place of the gWCS's "Longitude" and "Latitude".
-# Time keeps its own name, since the loader adds a "Time" component.
-AXIS_NAMES = {
-    "em.wl": "Wavelength",
-    "custom:pos.helioprojective.lon": "Helioprojective Longitude",
-    "custom:pos.helioprojective.lat": "Helioprojective Latitude",
-}
-
-
-# wcslib is not thread-safe (astropy/astropy#19174), and Glue computes profiles and histograms in
-# worker threads while WCSAxes draws on the GUI thread, all through one WCS, as an SST cube's or a map's. Re-entrant
-# because a _GlueWCS can wrap another; one lock for all, because derived datasets share a WCS.
-# Code that reads an astropy WCS's struct (wcs.wcs) directly must hold it too. Always on, since the race
-# cannot be probed safely; it can go once an astropy release fixes #19174 and the thread test passes without it.
-WCS_LOCK = threading.RLock()
-
-# WCSAxes converts the same pixels about twice in each draw, and all of them again at every redraw; one
-# raster's three quicklook panels ask about 60 different questions. Bounded by entries, and by samples per
-# input and output array: at most about 25 MB per dataset. Always on; it can go once WCSAxes memoizes its
-# own conversions in each tick placement (the workaround register, WORKAROUNDS.rst on the plan branch).
-_MEMO_ENTRIES = 128
-_MEMO_SAMPLES = 4096
-
-
-def _holding_lock(function):
-    """``function`` of a WCS, called holding the WCS's lock, ``_held()``."""
-
-    @wraps(function)
-    def locked(wcs, *args, **kwargs):
-        with wcs._held():
-            return function(wcs, *args, **kwargs)
-
-    return locked
-
-
-class _HeldWCS(WCS):
-    """An astropy WCS whose transforms, copies and the properties that read wcslib's struct hold its ``_held()``."""
-
-
-class _LockedWCS(_HeldWCS):
-    """
-    An astropy WCS whose transforms and properties hold `WCS_LOCK`, as those of `_GlueWCS` do. `link_hpc` makes the WCS
-    of each other dataset it links one, in place: IRIS data's profile workers then call wcslib on it beside the GUI
-    thread, which crashed glue 8 times in 8 beside an SST cube.
-    """
-
-    def _held(self):
-        return WCS_LOCK
-
-
-# wcslib's transforms, and the properties that read its struct: a lock on the transforms alone still crashed
-for _name in (
-    "all_pix2world",
-    "all_world2pix",
-    "wcs_pix2world",
-    "wcs_world2pix",
-    "pixel_to_world_values",
-    "world_to_pixel_values",
-    "sub",
-    "to_header",
-    "__copy__",
-    "__deepcopy__",
-):
-    setattr(_HeldWCS, _name, _holding_lock(getattr(WCS, _name)))
-for _name in (
-    "axis_correlation_matrix",
-    "world_axis_physical_types",
-    "world_axis_units",
-    "world_axis_names",
-    "world_axis_object_components",
-    "world_axis_object_classes",
-    "pixel_n_dim",
-    "world_n_dim",
-    "array_shape",
-    "pixel_shape",
-    "pixel_bounds",
-    "has_distortion",
-    "has_celestial",  # glue's autolinker reads it as data load (File > Open Data Set)
-    "has_spectral",
-    "has_temporal",
-):
-    _property = getattr(WCS, _name)
-    setattr(_HeldWCS, _name, property(_holding_lock(_property.fget), _property.fset))
-del _name, _property
-
-
-def _copies(values):
-    """``values`` with its arrays copied; scalars cannot be changed."""
-    return tuple(value.copy() if isinstance(value, np.ndarray) else value for value in values)
-
-
-def _shown_unit(physical_type):
-    """The unit Glue is shown a world axis of this physical type in, or None for the wrapped WCS's own."""
-    if physical_type == "em.wl":
-        return u.AA
-    if physical_type and physical_type.startswith("custom:pos.helioprojective."):
-        return u.arcsec
-    return None
-
-
-class _GlueWCS(BaseWCSWrapper):
-    """
-    Present named, signed helioprojective coordinates in arcseconds and wavelengths in Angstrom to Glue,
-    through its values, units and high-level objects alike.
-    """
-
-    # glue's WCS link falls back to astropy FITS-WCS attributes (celestial, wcs.lng, ...) when a
-    # WCS says it has celestial axes; this wrapper has none of them, so send glue down its APE-14 path.
-    # Always on, and harmless once glue checks for an astropy WCS instead.
-    has_celestial = False
-    # Arcsec added to the wrapped WCS's helioprojective longitude and latitude ('IRIS: shift pointing…'): a shift in
-    # the plane of the sky, small enough to add to both. Set it whole, never in place: the memo keys on it.
-    pointing_offset = (0.0, 0.0)
-    # The uuids of the datasets this one is made from, nearest first, whose shifts it follows (`follow`)
-    follows = ()
-
-    def __init__(self, wcs):
-        super().__init__(wcs)
-        self._memo = OrderedDict()  # pixel_to_world_values by its exact inputs, least recently used first
-        # glue converts on worker threads too. The memo has its own lock, held only to read or add an entry:
-        # holding WCS_LOCK through the unit arithmetic as well lets a busy thread starve the others.
-        self._memo_lock = threading.Lock()
-
-    def follow(self, data):
-        """Take the pointing offset of ``data``, the dataset this one is made from, and follow its later shifts."""
-        self.pointing_offset, self.follows = data.coords.pointing_offset, (data.uuid, *data.coords.follows)
-
-    @property
-    def axis_correlation_matrix(self):
-        with WCS_LOCK:
-            return self._wcs.axis_correlation_matrix
-
-    @property
-    def world_axis_names(self):
-        return [
-            AXIS_NAMES.get(physical_type) or name or physical_type or ""
-            for name, physical_type in zip(self._wcs.world_axis_names, self._wcs.world_axis_physical_types)
-        ]
-
-    @property
-    def world_axis_units(self):
-        return tuple(
-            unit if (shown := _shown_unit(physical_type)) is None else shown.to_string()
-            for unit, physical_type in zip(self._wcs.world_axis_units, self._wcs.world_axis_physical_types)
-        )
-
-    @cached_property
-    def _kinds(self):
-        """The world axis physical types, read once, since WCSAxes converts every draw."""
-        return list(self.world_axis_physical_types)
-
-    @cached_property
-    def _converted(self):
-        """
-        Each world axis shown in another unit: its index, its unit's scale to the shown unit and back, for the
-        longitude the full circle in its unit, and for an angle its place in `pointing_offset`; worked out once, since
-        WCSAxes converts every draw.
-        """
-        axes = []
-        for i, (unit, physical_type) in enumerate(zip(self._wcs.world_axis_units, self._kinds)):
-            shown = _shown_unit(physical_type)
-            if shown is not None:
-                unit = u.Unit(unit)
-                full_circle = (360 * u.deg).to_value(unit) if physical_type.endswith(".lon") else None
-                angle = HPC.index(physical_type) if physical_type in HPC else None
-                # the scales a Quantity conversion multiplies by
-                axes.append((i, unit.to(shown), shown.to(unit), full_circle, angle))
-        return axes
-
-    @cached_property
-    def _frames(self):
-        """
-        The pixel axes the time world axis is on and each pixel axis inverted with them, or None without one; worked
-        out once, as `_converted`.
-        """
-        if "time" not in self._kinds or self.pixel_n_dim == 1:
-            return None
-        matrix = np.asarray(self.axis_correlation_matrix)
-        frames = matrix[self._kinds.index("time")]
-        return frames, matrix[matrix[:, frames].any(axis=1)].any(axis=0)
-
-    def pixel_to_world_values(self, *pixel_arrays):
-        # The same inputs give the same values: the wrapped WCS is never changed once loaded (glue-solar
-        # changes none, and WCSAxes calls wcs.set() only on an astropy WCS it is given, never through this
-        # wrapper). So identical inputs reuse the values, each caller with its own copy. Identical means
-        # the same type (a scalar and a 0-d array can come back differently), dtype, shape and bytes, at one offset.
-        arrays = [np.asarray(pixel) for pixel in pixel_arrays]
-        key, offset = None, self.pointing_offset
-        if all(array.dtype.kind in "biuf" and array.size <= _MEMO_SAMPLES for array in arrays):
-            key = (offset, *((type(p), a.dtype.str, a.shape, a.tobytes()) for p, a in zip(pixel_arrays, arrays)))
-            with self._memo_lock:
-                kept = self._memo.get(key)
-                if kept is not None:
-                    self._memo.move_to_end(key)
-            if kept is not None:
-                return _copies(kept)
-        with WCS_LOCK:
-            values = list(self._wcs.pixel_to_world_values(*pixel_arrays))
-        for i, to_shown, _, full_circle, angle in self._converted:
-            values[i] = np.asarray(values[i])
-            if full_circle is not None:
-                values[i] = (values[i] + full_circle / 2) % full_circle - full_circle / 2
-            values[i] = values[i] * to_shown
-            if angle is not None and offset[angle]:
-                values[i] = values[i] + offset[angle]
-        if key is not None and all(np.size(value) <= _MEMO_SAMPLES for value in values):  # inputs can broadcast
-            kept = _copies(values)
-            with self._memo_lock:
-                self._memo[key] = kept
-                if len(self._memo) > _MEMO_ENTRIES:
-                    self._memo.popitem(last=False)
-        return tuple(values)
-
-    def world_to_pixel_values(self, *world_arrays):
-        values, offset = list(world_arrays), self.pointing_offset
-        for i, _, from_shown, full_circle, angle in self._converted:
-            values[i] = np.asarray(values[i])
-            if angle is not None and offset[angle]:
-                values[i] = values[i] - offset[angle]
-            values[i] = values[i] * from_shown
-            if full_circle is not None:  # a longitude in any turn, as a sunpy map's run from 0 to 360 degrees
-                values[i] = (values[i] + full_circle / 2) % full_circle - full_circle / 2
-        with WCS_LOCK:
-            pixels = self._wcs.world_to_pixel_values(*values)
-        if self._frames is None:
-            return pixels
-        # At a time off a slit-jaw image's frames irispy goes on counting frames, at the nearest one's pointing: NaN each
-        # pixel inverted with such a frame, past half a frame beyond either end, as irispy's pixel to world is
-        frames, tied = self._frames
-        sizes = self.pixel_shape or (np.inf,) * self.pixel_n_dim
-        off = ~np.all(
-            [(pixel >= -0.5) & (pixel <= n - 0.5) for pixel, n, frame in zip(pixels, sizes, frames) if frame], axis=0
-        )
-        if not off.any():
-            return pixels
-        return tuple(np.where(off, np.nan, pixel) if tie else pixel for pixel, tie in zip(pixels, tied))
-
-    @cached_property
-    def world_axis_object_components(self):
-        # The wrapped WCS's, with each converted value in its shown unit, so that high-level objects (glue's WCS
-        # link) agree with the values. A SkyCoord gives a helioprojective longitude within +-180 deg already.
-        with WCS_LOCK:  # an astropy WCS reads wcslib for these
-            components = list(self._wcs.world_axis_object_components)
-        for i, to_shown, *_ in self._converted:
-            key, attr, value = components[i]
-            value = value if callable(value) else attrgetter(value)
-            components[i] = (key, attr, lambda obj, value=value, scale=to_shown: np.asarray(value(obj)) * scale)
-        return components
-
-    @cached_property
-    def world_axis_object_classes(self):
-        # The wrapped WCS's, each built from values in their shown units: back to the wrapped WCS's units first
-        with WCS_LOCK:
-            components, classes = self._wcs.world_axis_object_components, dict(self._wcs.world_axis_object_classes)
-        scales = {}
-        for i, _, from_shown, *_ in self._converted:
-            key, attr, _ = components[i]
-            scales.setdefault(key, {})[attr] = from_shown
-        for key, scale in scales.items():
-            klass, args, kwargs, *factory = classes[key]
-
-            def build(*values, _make=factory[0] if factory else klass, _cls=klass, _scale=scale, **named):
-                # high-level objects, as world_to_pixel passes them, go through as they are
-                values = [v * _scale[n] if n in _scale and not isinstance(v, _cls) else v for n, v in enumerate(values)]
-                named = {n: v * _scale[n] if n in _scale and not isinstance(v, _cls) else v for n, v in named.items()}
-                return _make(*values, **named)
-
-            classes[key] = (klass, args, kwargs, build)
-        return classes
-
-    # glue saves a dataset's coordinates in its session, those of data it reloads from a file too
-    def __gluestate__(self, context):
-        with WCS_LOCK:  # astropy writes a FITS WCS's header through wcslib
-            wcs = _wcs_state(self._wcs)
-        offset = [float(offset) for offset in self.pointing_offset]
-        return {"wcs": wcs, "pointing_offset": offset, "follows": list(self.follows)}
-
-    @classmethod
-    def __setgluestate__(cls, rec, context):
-        wcs = cls(_wcs_from_state(rec["wcs"]))
-        wcs.pointing_offset = tuple(rec["pointing_offset"])
-        wcs.follows = tuple(rec["follows"])
-        return wcs
-
-
-def _lookup_table(wcs, header):
-    """
-    The lookup table of ``wcs``, an SST cube's FITS-TAB WCS of FITS ``header``, as a FITS file: astropy reads the table
-    of a WCS but cannot write it.
-    """
-    # shortcut: one table, an identity PC matrix, and an index vector, where an axis has one, linear from its first
-    # pixel to its last, since astropy gives a table's coordinates but not its index vectors, as SST cubes have them.
-    (table,) = wcs.wcs.tab
-    columns = {header[f"PS{table.map[0] + 1}_1"]: table.coord}
-    for m, i in enumerate(table.map):
-        if f"PS{i + 1}_2" in header:
-            psi = wcs.wcs.crval[i] + wcs.wcs.cdelt[i] * (np.array([1, wcs.pixel_shape[i]]) - wcs.wcs.crpix[i])
-            columns[header[f"PS{i + 1}_2"]] = np.linspace(*psi, table.K[m])
-    row = np.array([tuple(columns.values())], dtype=[(name, float, value.shape) for name, value in columns.items()])
-    buffer = io.BytesIO()
-    fits.HDUList([fits.PrimaryHDU(), fits.BinTableHDU(row, name=header[f"PS{table.map[0] + 1}_0"])]).writeto(buffer)
-    return buffer.getvalue()
-
-
-def _wcs_state(wcs):
-    """
-    A JSON record of ``wcs``, the low-level WCS of any dataset glue-solar makes, for a session: each wrapper with what
-    it wraps, a gWCS in ASDF, its own format, and a FITS WCS as its header and lookup table.
-    """
-    from ndcube.wcs.wrappers import ResampledLowLevelWCS
-
-    from gwcs import WCS as GWCS
-
-    from glue_solar.regrid import _Broadcast, _NorthUp, _Regridded  # which imports this module
-
-    if isinstance(wcs, GWCS):
-        import asdf
-
-        buffer = io.BytesIO()
-        asdf.AsdfFile({"wcs": wcs}).write_to(buffer)
-        return {"type": "gwcs", "asdf": base64.b64encode(buffer.getvalue()).decode()}
-    if isinstance(wcs, WCS):
-        header = wcs.to_header_string(relax=WCSHDO_all | WCSHDO_P17)  # every keyword, every digit
-        table = _lookup_table(wcs, fits.Header.fromstring(header)) if wcs.wcs.tab else b""  # an SST cube's
-        return {"type": "fits", "header": header, "shape": wcs.pixel_shape, "table": base64.b64encode(table).decode()}
-    if isinstance(wcs, _GlueWCS):  # a north-up grid's
-        return {"type": "_GlueWCS", **wcs.__gluestate__(None)}
-    if isinstance(wcs, _RasterWCS):
-        return {"type": "_RasterWCS", "wcs": _wcs_state(wcs._wcs), "scan": wcs._scan}
-    if not isinstance(wcs, (SlicedLowLevelWCS, ResampledLowLevelWCS, _Regridded, _NorthUp, _Broadcast)):
-        raise GlueSerializeError(f"A session cannot save coordinates of type {type(wcs).__name__}")
-    state = {"type": type(wcs).__name__, "wcs": _wcs_state(wcs._wcs)}
-    if isinstance(wcs, SlicedLowLevelWCS):
-        state["slices"] = [[s.start, s.stop, s.step] if isinstance(s, slice) else int(s) for s in wcs._slices_array]
-    elif isinstance(wcs, ResampledLowLevelWCS):
-        state.update(factor=wcs._factor.tolist(), offset=wcs._offset.tolist())
-    elif isinstance(wcs, _Regridded):
-        state["positions"] = wcs._positions.tolist()
-    elif isinstance(wcs, _NorthUp):
-        state.update(tan=_wcs_state(wcs._tan), times=np.asarray(wcs._times).tolist())
-    return state
-
-
-def _wcs_from_state(state):
-    """The low-level WCS of a `_wcs_state` record."""
-    from ndcube.wcs.wrappers import ResampledLowLevelWCS
-
-    from glue_solar.regrid import _Broadcast, _NorthUp, _Regridded
-
-    kind = state["type"]
-    if kind == "gwcs":
-        import asdf
-
-        with asdf.open(io.BytesIO(base64.b64decode(state["asdf"])), lazy_load=False, memmap=False) as file:
-            return file["wcs"]
-    if kind == "fits":
-        table = base64.b64decode(state["table"])
-        wcs = WCS(fits.Header.fromstring(state["header"]), fits.open(io.BytesIO(table)) if table else None)
-        wcs.pixel_shape = state["shape"]  # which a header leaves out
-        return wcs
-    if kind == "_GlueWCS":
-        return _GlueWCS.__setgluestate__(state, None)
-    wcs = _wcs_from_state(state["wcs"])
-    if kind == "_RasterWCS":
-        return _RasterWCS(wcs, state["scan"])
-    if kind == "SlicedLowLevelWCS":
-        return SlicedLowLevelWCS(wcs, [slice(*s) if isinstance(s, list) else s for s in state["slices"]])
-    if kind == "ResampledLowLevelWCS":
-        return ResampledLowLevelWCS(wcs, state["factor"], state["offset"])
-    if kind == "_Regridded":
-        return _Regridded(wcs, np.array(state["positions"]))
-    if kind == "_NorthUp":
-        return _NorthUp(wcs, _wcs_from_state(state["tan"]), np.array(state["times"]))
-    return _Broadcast(wcs)
 
 
 # The pointing of each frame of a slit-jaw image, in arcsec or pixels, as irispy names it, and its center as the file
@@ -521,7 +144,7 @@ def _dataset(wcs, meta, unit, values, label, *, name, color=None, cmap=None, sca
     NaN, where glue reads them (`RawComponent`).
     """
     data = (Data if scaling is None else LazyData)(label=label)
-    data.coords = _GlueWCS(wcs)
+    data.coords = GlueWCS(wcs)
     data.meta = meta
     data.style = _Style(color=color, preferred_cmap=cmap)
     # saturated samples masked too where irispy's scaled reads mask them: raster windows and slit-jaw images
@@ -660,7 +283,7 @@ def _scan_data(window, cube, raw, path, several, scaling):
     pixels ``raw`` in the file, with a ``scaling``.
     """
     cube.meta.pop("saturated", None)  # which the values say (`at_ceiling`): a lazy one reads a gzipped file's lost copy
-    scan, wcs = cube[0], _RasterWCS(cube.wcs.low_level_wcs, 0)
+    scan, wcs = cube[0], RasterWCS(cube.wcs.low_level_wcs, 0)
     del scan.meta["scan headers"]  # which a session cannot save; the meta has their keywords
     del scan.meta["file name"]  # a gzipped file's copy's
     # which tell the files of an observation apart; a list, as a session gives a tuple back as one
@@ -692,7 +315,7 @@ def _stack_data(window, cube, raw, scaling):
     del meta["scan headers"], meta["file name"]  # as `_scan_data`
     meta["raster files"] = [path.name for path in paths]
     meta["spectral dispersion"] = cube.spectral_dispersion
-    wcs, label = _RasterWCS(cube.wcs.low_level_wcs), _label(window, meta, "stack")
+    wcs, label = RasterWCS(cube.wcs.low_level_wcs), _label(window, meta, "stack")
     cmap = f"irissji{cube.meta.detector_band}"
     data = _dataset(wcs, meta, cube.unit, values, label, name=window, color="#7A617C", cmap=cmap, scaling=scaling)
     _add_exposure(data, cube.exposure_time.to_value(u.s))
@@ -1046,7 +669,7 @@ def link_hpc(data_collection, others=()):
     linked = {frozenset((link.get_to_id(), *link.get_from_ids())) for link in data_collection.links}
     # read through irispy; an AIA cutout or SOT cube only beside a raster or slit-jaw image of its observation,
     # one of another being linked on request as other data are
-    read = [data for data in data_collection if isinstance(data.coords, _GlueWCS)]
+    read = [data for data in data_collection if isinstance(data.coords, GlueWCS)]
     iris = {data for data in read if describe.role(data) != "aia"}
     keys = {describe.observation_key(data) for data in iris if describe.role(data) in ("raster", "sji")} - {None}
     iris |= {data for data in read if describe.observation_key(data) in keys}
@@ -1067,7 +690,7 @@ def link_hpc(data_collection, others=()):
                         firsts.append(cid)
                     elif frozenset((anchor, cid)) not in linked:
                         # LinkSame only between two datasets in arcsec, such as IRIS pairs, not a sunpy map's degrees
-                        same = isinstance(data.coords, _GlueWCS) and isinstance(anchor.parent.coords, _GlueWCS)
+                        same = isinstance(data.coords, GlueWCS) and isinstance(anchor.parent.coords, GlueWCS)
                         links.append((LinkSame if same else LinkSameWithUnits)(anchor, cid))
                 elif not any(frozenset((first, cid)) in linked for first in firsts):
                     continue
@@ -1078,11 +701,11 @@ def link_hpc(data_collection, others=()):
                 # shortcut: only a plain astropy WCS, as glue's FITS reader and sunpy maps give, or an SST cube's, not
                 # a wrapper of one
                 if type(data.coords) is WCS:
-                    data.coords.__class__ = _LockedWCS
+                    data.coords.__class__ = LockedWCS
                 elif type(data.coords) is _TabularWCS:
                     data.coords.__class__ = _LockedTabularWCS
     # a stack's scans and an SST cube's times reach only data whose longitude and latitude are linked
-    datasets = [data for data in data_collection if data in placed and isinstance(data.coords, _GlueWCS)]
+    datasets = [data for data in data_collection if data in placed and isinstance(data.coords, GlueWCS)]
     scans = {data: cid for data in datasets for cid in data.world_component_ids if cid.label == "Scan"}
     # shortcut: a link per stack and other dataset, not a star: 104 for 8 stacks and 13 slit-jaw images add 0.03 s to
     # glue's link rediscovery at each change; fewer if that grows
@@ -1090,7 +713,7 @@ def link_hpc(data_collection, others=()):
         if not describe.timed(stack):  # a stack's maps, such as its line moments, whose pixels are linked to its own
             continue
         times = describe.times(stack, stack.shape[1] // 2)
-        # each scan pixel's Scan: its index (_RasterWCS), but its source scan once regridded on time (_Regridded)
+        # each scan pixel's Scan: its index (RasterWCS), but its source scan once regridded on time (Regridded)
         values = stack[scan, (slice(None),) + (0,) * (stack.ndim - 1)]
         for data in datasets:
             frame = data.pixel_component_ids[0]
@@ -1256,7 +879,7 @@ def _linked_to_iris(data_collection, removed=None):
         physical_types = getattr(data.coords, "world_axis_physical_types", None) or ()
         for physical_type, cid in zip(physical_types[::-1], data.world_component_ids):
             if physical_type and physical_type.startswith("custom:pos.helioprojective."):
-                if isinstance(data.coords, _GlueWCS) and describe.role(data) != "aia":
+                if isinstance(data.coords, GlueWCS) and describe.role(data) != "aia":
                     anchors.setdefault(physical_type, cid)  # as `link_hpc` picks them
                 else:
                     others[cid] = data
@@ -1309,7 +932,7 @@ def keep_hpc_linked(data_collection, others=()):
     """
     _relinker(data_collection)
     requested = {*_linked_to_iris(data_collection), *others}
-    # and data made from them (`_GlueWCS.follows`), such as a rebinned AIA cutout, linked as its source is
+    # and data made from them (`GlueWCS.follows`), such as a rebinned AIA cutout, linked as its source is
     uuids = {data.uuid for data in requested}
     requested.update(data for data in data_collection if uuids.intersection(getattr(data.coords, "follows", ())))
     links = link_hpc(data_collection, requested)
@@ -1354,7 +977,7 @@ class _LinkedCollection:
         _relinker(collection)
         for data in _linked_to_iris(collection):  # glue restores a plain WCS: lock it as `link_hpc` did
             if type(data.coords) is WCS:
-                data.coords.__class__ = _LockedWCS
+                data.coords.__class__ = LockedWCS
         return collection
 
 

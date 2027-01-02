@@ -39,8 +39,8 @@ from astropy.wcs.wcsapi import (
     HighLevelWCSMixin,
 )
 
-from glue_solar.coordinates import HPC, axes_of
-from glue_solar.sources.loaders.iris import AXIS_NAMES, _add_exposure, _add_time
+from glue_solar.coordinates import AXIS_NAMES, HPC, axes_of
+from glue_solar.sources.loaders.iris import _add_exposure, _add_time
 from glue_solar.sources.loaders.lazy import allow_open_files, logged_state
 
 __all__ = ["dkist_data", "is_dkist_asdf"]

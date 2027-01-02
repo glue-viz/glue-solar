@@ -564,7 +564,7 @@ def test_a_session_refers_to_the_files_the_browser_loads_and_opens_after_they_mo
         for record in components
     )
     # nor coordinates or metadata, which the files give, but for the offset and metadata added since
-    assert not any(record["_type"].endswith("_GlueWCS") for record in records.values())
+    assert not any(record["_type"].endswith("GlueWCS") for record in records.values())
     meta = [records[data.label]["meta"]["contents"] for data in dialog.datasets]
     assert meta == [{"st__rest_wavelength": 2796.35}, {}, {}, {}]
     try:
