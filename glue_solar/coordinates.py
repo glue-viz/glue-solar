@@ -1,9 +1,10 @@
 """
-The coordinates of glue-solar's datasets: each WCS class they have, as glue is to read it (`GlueWCS`, `RasterWCS`,
-`Regridded`, `NorthUp`), behind one lock (`WCS_LOCK`), and its record in a session (`wcs_state`); the array axes their
-helioprojective longitude and latitude vary along (`HPC`, `axes_of`); and where a raster's slit lies on the Sun
+The coordinates of glue-solar's datasets: the WCS classes of IRIS data and of what is made from any data, as glue is to
+read them (`GlueWCS`, `RasterWCS`, `Regridded`, `NorthUp`), behind one lock (`WCS_LOCK`), and their record in a session
+(`wcs_state`), where DKIST's and SST's classes are beside their readers; the array axes a dataset's helioprojective
+longitude and latitude vary along (`HPC`, `axes_of`); and where a raster's slit lies on the Sun
 (`slit_lines`, `SlitAt`, `SlitPlace`) and a frame's scan or time (`ScanAt`), as functions of glue's links.
-It imports no other module of glue-solar, as every one imports it.
+It imports no other module of glue-solar, so that any may import it.
 """
 
 import base64

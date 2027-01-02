@@ -13,8 +13,9 @@ The modules
 In ``glue_solar``:
 
 - ``__init__.py``: ``setup``, the order of the data actions, and the last session, kept as glue quits.
-- ``coordinates.py``: the coordinates (WCS classes) of the datasets, their lock and their record in a
-  session, and the functions that link them.
+- ``coordinates.py``: the coordinates (WCS classes) of IRIS data and of datasets made here, their lock
+  and their record in a session, and the functions that link datasets. DKIST's and SST's classes are
+  beside their readers.
 - ``describe.py``: what a dataset is: its role, observation, times, axes and place.
 - ``linking.py``: the links between datasets, kept as datasets come and go.
 - ``quicklook.py``: the quicklook: its ``Coordinator``, panels, Point window, toolbar and sessions.
