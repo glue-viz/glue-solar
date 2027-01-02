@@ -1,0 +1,34 @@
+Glue Solar: glue with the glue-solar plugin, for IRIS, SST and DKIST data
+
+It needs a Mac with Apple silicon (M1 or later) and macOS 14.4 or later.
+
+
+OPENING IT THE FIRST TIME
+
+Drag Glue Solar onto Applications. Apple has not checked this app, so macOS blocks it until you allow it:
+
+1. Open Glue Solar from Applications. When macOS says it was not opened, click Done, not Move to Trash.
+2. Open System Settings > Privacy & Security and scroll down to Security.
+3. Click Open Anyway next to Glue Solar, and confirm. The button stays for about an hour after step 1.
+
+After that it opens as any other app. A Mac managed by your employer may not allow it.
+
+To start, choose Plugins > Browse observations… and the folder of your files. The user guide is at
+https://glue-solar.readthedocs.io/en/latest/
+
+
+LICENSES AND SOURCE
+
+glue-solar is under the BSD 3-Clause license. The app holds PyQt6, which is under the GNU General Public License
+version 3, so the app as a whole is passed on under that license: you may share it further on the same terms.
+It also holds Qt (LGPL version 3) and FFmpeg (LGPL version 2.1 or later, built without its GPL parts), as separate
+libraries that you may replace.
+
+The version and license of each Python package are in the app, in Contents/Resources/<package>.dist-info. The version
+of glue-solar ends in the commit it was built from. The sources:
+
+glue-solar   https://github.com/glue-viz/glue-solar, with the build in packaging/macos
+PyQt6        https://pypi.org/project/PyQt6
+Qt           https://download.qt.io/official_releases/qt
+FFmpeg       https://ffmpeg.org/download.html, built by https://github.com/conda-forge/ffmpeg-feedstock
+the others   https://pypi.org, by their names
