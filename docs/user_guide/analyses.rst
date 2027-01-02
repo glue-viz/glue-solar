@@ -393,9 +393,9 @@ feature:
 A feature is NaN where none is found, or where a sample searched is missing or saturated;
 ``k saturated`` and ``h saturated`` are 1 at those saturated pixels.
 
-The velocities are from 2796.351 Å for k and 2803.530 Å for h. A rest wavelength set on the window,
+The velocities are from 2796.352 Å for k and 2803.53 Å for h. A rest wavelength set on the window,
 such as Mg II k corrected by a fit of Ni I 2799.47 Å, is taken as k's, and h moves with it. One
-more than 1 Å from 2796.351 Å, such as Mg II h's, is refused: clear it first.
+more than 1 Å from 2796.352 Å, such as Mg II h's, is refused: clear it first.
 
 In glue's terminal, :func:`glue_solar.sources.mg_features.mg_features` makes the same dataset.
 

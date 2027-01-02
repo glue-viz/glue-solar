@@ -12,6 +12,7 @@ import astropy.units as u
 
 from glue_solar import describe
 from glue_solar.actions import layer_action
+from glue_solar.lines import main_lines
 from glue_solar.sources import analysis
 
 __all__ = ["mg_features", "mg_features_iris"]
@@ -21,14 +22,22 @@ VELOCITIES = (-40.0, 40.0)
 LINES = ("k", "h")
 
 
+def _rests(rest=None):
+    """
+    The rest wavelengths of `LINES`, in Angstrom: irispy's line catalog's, or with ``rest``, the one set for k, that and
+    h's as far from the catalog's.
+    """
+    waves = dict(main_lines())
+    offset = 0.0 if rest is None else rest - waves["Mg II k"]
+    return {line: waves[f"Mg II {line}"] + offset for line in LINES}
+
+
 def _rest(data):
     """
     The rest wavelength set for ``data`` with 'Set rest wavelength…', in Angstrom, or None; raises why for one
     over 1 Å from irispy's Mg II k.
     """
-    from irispy.mg_features import _REST_WAVELENGTH
-
-    rest, k = data.meta.get("rest_wavelength"), _REST_WAVELENGTH["k"].to_value(u.AA)
+    rest, k = data.meta.get("rest_wavelength"), _rests()["k"]
     if rest is not None and abs(rest - k) > 1:
         raise ValueError(
             f"The rest wavelength set for {data.label}, {rest} Å, is not Mg II k's: Mg II features take one within 1 Å "
@@ -39,26 +48,20 @@ def _rest(data):
 
 def _crop(data, velocities, lines, rest=None):
     """
-    Those of ``lines`` that ``data`` covers over ``velocities``, as irispy finds them, the wavelength pixels it takes of
-    them, a pixel wider at either end, so it finds the same within them, and the shift of its wavelengths, in pixels
-    (`analysis.cube`), that has irispy measure k from ``rest``, a rest wavelength set (`_rest`); raises why for none.
+    Those of ``lines`` that ``data`` covers over ``velocities``, as irispy finds them, and the wavelength pixels it takes
+    of them, a pixel wider at either end, so it finds the same within them, with ``rest``, the rest wavelength set, if
+    any (`_rests`); raises why for none.
     """
-    from irispy.mg_features import _REST_WAVELENGTH
-
-    if not lines or not set(lines) <= set(_REST_WAVELENGTH):
+    rests = _rests(rest)
+    if not lines or not set(lines) <= set(rests):
         raise ValueError(f"lines must be 'k', 'h' or both, not {lines!r}")
     low, high = velocities
     if not low < high:
         raise ValueError(f"The velocities, from {low} to {high} km / s, do not increase.")
     wavelengths, _ = describe.wavelengths(data)
-    # each shorter by rest less irispy's k, as irispy advises for IDL's wave_comp: k is then measured from rest, h from
-    # irispy's h as far off
-    offset = 0.0 if rest is None else rest - _REST_WAVELENGTH["k"].to_value(u.AA)
     covered, starts, stops = [], [], []
     for line in lines:
-        velocity = ((wavelengths - offset) * u.AA).to_value(
-            u.km / u.s, equivalencies=u.doppler_optical(_REST_WAVELENGTH[line])
-        )
+        velocity = (wavelengths * u.AA).to_value(u.km / u.s, equivalencies=u.doppler_optical(rests[line] * u.AA))
         if velocity[0] <= low and high <= velocity[-1]:  # irispy skips a line otherwise
             covered.append(line)
             # irispy's, within 3 km / s of the velocities
@@ -69,9 +72,7 @@ def _crop(data, velocities, lines, rest=None):
             f"{data.label} ({wavelengths[0]:.2f} to {wavelengths[-1]:.2f} Å) does not cover Mg II "
             f"{' or '.join(lines)} from {low} to {high} km / s."
         )
-    # Level 2 wavelengths are linear: shifting the pixels shifts each wavelength alike
-    shift = -offset * (wavelengths.size - 1) / (wavelengths[-1] - wavelengths[0])
-    return tuple(covered), slice(max(min(starts), 0), min(max(stops), wavelengths.size)), shift
+    return tuple(covered), slice(max(min(starts), 0), min(max(stops), wavelengths.size))
 
 
 def _covered(data):
@@ -83,21 +84,22 @@ def _covered(data):
     return _crop(data, VELOCITIES, LINES)[0]
 
 
-def _mg_features(data, velocities, lines, crop, shift, unit, rest=None):
+def _mg_features(data, velocities, lines, crop, unit, rest=None):
     """
-    `mg_features` of ``lines`` given ``crop`` of the wavelength pixels, ``shift`` of the wavelengths, in pixels, for
-    ``rest``, the rest wavelength set, if any, and ``unit`` the unit of the values irispy is given; on any thread.
+    `mg_features` of ``lines`` given ``crop`` of the wavelength pixels, ``unit`` the unit of the values irispy is given
+    and ``rest``, the rest wavelength set, if any; on any thread.
     """
     from irispy.mg_features import calculate_mg_features
 
-    maps = {}
+    maps, rests = {}, {line: wave * u.AA for line, wave in _rests(rest).items()}
     # irispy measures each step on its own, so a slab of steps gives what the whole window would
     for rows, values, _, saturated in analysis.slabs(data, crop):
         # a line's features are NaN where a sample it searches is saturated, as its saturated map says
         slab = calculate_mg_features(
-            analysis.cube(data, values, rows, crop, unit, saturated, shift=shift),
+            analysis.cube(data, values, rows, crop, unit, saturated),
             velocity_range=velocities * u.km / u.s,
             lines=lines,
+            rest_wavelength=rests,
         )
         for name, feature in slab.items():
             maps.setdefault(name, []).append((feature.data, feature.unit))

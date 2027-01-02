@@ -634,7 +634,7 @@ def _plain(path, folder):
     if not gzipped(path):
         return path
     # shortcut: a stack's copies are on the disk at once, until one of many gzipped files fills it
-    copy = Path(tempfile.mkdtemp(dir=folder), path.name.removesuffix(".gz"))  # two files of a stack can have one name
+    copy = Path(folder, path.name.removesuffix(".gz"))
     with gzip.open(path) as stream, copy.open("wb") as file:
         try:
             shutil.copyfileobj(stream, file, 2**20)
@@ -645,9 +645,9 @@ def _plain(path, folder):
 
 def _raw_windows(path, windows=None, mapped=True):
     """
-    ``DATE_OBS`` of a raster file, and the raw data and `_raw_scaling` of its ``windows`` by ``TDESC`` name (all if
-    None): memory maps of the file, or arrays if not ``mapped``, as of a gzipped file's copy (`_plain`). No data of one
-    without a scaling, which irispy's are loaded of.
+    The raw data and `_raw_scaling` of a raster file's ``windows`` by ``TDESC`` name (all if None): memory maps of the
+    file, or arrays if not ``mapped``, as of a gzipped file's copy (`_plain`). No data of one without a scaling, which
+    irispy's are loaded of.
     """
     with fits.open(path, memmap=mapped, do_not_scale_image_data=True) as hdulist:
         header, raw = hdulist[0].header, {}
@@ -657,7 +657,7 @@ def _raw_windows(path, windows=None, mapped=True):
             if windows is None or header[f"TDESC{i}"] in windows:
                 scaling = _raw_scaling(hdulist[i].header)
                 raw[header[f"TDESC{i}"]] = hdulist[i].data if scaling else None, scaling
-        return header["DATE_OBS"], raw
+        return raw
 
 
 def _in_order(raw, times):
@@ -673,6 +673,7 @@ def _scan_data(window, cube, raw, path, several, scaling):
     cube.meta.pop("saturated", None)  # which the values say (`at_ceiling`): a lazy one reads a gzipped file's lost copy
     scan, wcs = cube[0], _RasterWCS(cube.wcs.low_level_wcs, 0)
     del scan.meta["scan headers"]  # which a session cannot save; the meta has their keywords
+    del scan.meta["file name"]  # a gzipped file's copy's
     scan.meta["raster files"] = (path.name,)  # which tell the files of an observation apart
     scan.meta["spectral dispersion"] = cube.spectral_dispersion  # which calibration needs of a rebinned window too
     # its file's raster number, which File -> Open, loading a file alone, gives it too
@@ -690,17 +691,15 @@ def _stack_data(window, cube, raw, scaling):
     ``raw``, the files' `_raw_windows` by path, with a ``scaling``, as irispy's opens a file at each read of a step.
     """
     cube.meta.pop("saturated", None)  # as `_scan_data`
-    # irispy orders the files by time: each file's place, the files with no data, which have no DATE_OBS, in turn
-    places = {}
-    for k, header in enumerate(cube.meta["scan headers"]):
-        places.setdefault(header["DATE_OBS"], []).append(k)
-    paths = sorted(raw, key=lambda path: places[raw[path][0]].pop(0))
+    # irispy orders the files by time, and names a gzipped one's copy, without the .gz (`_plain`)
+    named = {path.name.removesuffix(".gz"): path for path in raw}
+    paths = [named.pop(name.removesuffix(".gz")) for name in cube.meta["file name"]]
     values = cube.data
     if scaling:
         times = cube.meta["FUV start time"]
-        values = RawStack([_in_order(raw[path][1][window][0], scan) for path, scan in zip(paths, times)])
+        values = RawStack([_in_order(raw[path][window][0], scan) for path, scan in zip(paths, times)])
     meta = dict(cube[0].meta)  # scan 0's, so exposure times and raster files come per scan
-    del meta["scan headers"]  # as `_scan_data`
+    del meta["scan headers"], meta["file name"]  # as `_scan_data`
     meta["raster files"] = tuple(path.name for path in paths)
     meta["spectral dispersion"] = cube.spectral_dispersion
     wcs, label = _RasterWCS(cube.wcs.low_level_wcs), _label(window, meta, "stack")
@@ -966,8 +965,8 @@ def _raster_windows_data(files, windows=None, stack=False, stop=None, step=None,
                 # data, as it says what is wrong with a file
                 cubes = None if stack else read_raster(plain[-1], spectral_windows=windows, lazy=lazy)
                 raw = _raw_windows(plain[-1], windows, mapped=plain[-1] == path)
-                read[path] = raw if stack else (raw[1], cubes)
-                found = {window: scaled for window, (_, scaled) in raw[1].items()}
+                read[path] = raw if stack else (raw, cubes)
+                found = {window: scaled for window, (_, scaled) in raw.items()}
             scaling = scaling or found
             windows = windows or list(found)  # so that irispy names a later file without one of them
             if lazy and (None in found.values() or found != scaling):  # it loads scaled: every file as with LAZY off

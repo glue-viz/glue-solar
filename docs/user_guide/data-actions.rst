@@ -82,8 +82,9 @@ Removing dust
 bad-pixel table, placed in each frame by the slit's position and that frame's own offsets, and those next
 to them. Each takes the
 median of that pixel over the two frames on either side, scaled by their exposure times, or else of
-the 5 by 5 pixels about it. It adds ``<label> dust removed``, held in memory. A rebinned or regridded
-image is refused: the table is placed in the pixels of the file.
+the 3 by 3 pixels about it; where those hold no good pixel, of the 5 by 5, 9 by 9 or 17 by 17. It
+adds ``<label> dust removed``, held in memory. A rebinned or regridded image is refused: the table is
+placed in the pixels of the file.
 
 Radiometric calibration
 -----------------------
