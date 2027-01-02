@@ -25,8 +25,9 @@ from qtpy.QtCore import QSettings, Qt
 from astropy.io import fits
 
 from glue_solar.quicklook import quicklook
+from glue_solar.sources import browser
+from glue_solar.sources.browser import QtIRISImporter
 from glue_solar.sources.loaders import iris
-from glue_solar.sources.loaders.iris import QtIRISImporter
 from glue_solar.tests.helpers import mouse, select_point
 
 OBSID = "3400109360"
@@ -45,7 +46,7 @@ def main(folder):
     faulthandler.dump_traceback_later(1800, exit=True)  # a stuck modal dialog would otherwise hang forever
     QtWidgets.QMessageBox.exec = QtWidgets.QMessageBox.exec_ = _print_box
     # the browser remembers its folder in QSettings, which on macOS ignore HOME: keep it in HOME too
-    iris.QSettings = lambda org, app: QSettings(str(Path.home() / f"{org}-{app}.ini"), QSettings.IniFormat)
+    browser.QSettings = lambda org, app: QSettings(str(Path.home() / f"{org}-{app}.ini"), QSettings.IniFormat)
     settings.SHOW_LARGE_DATA_WARNING = False
     load_plugins(require_qt_plugins=True)  # before the application, as glue starts: glue-solar's icon wraps its init
     app = GlueApplication()
@@ -80,7 +81,7 @@ def main(folder):
 
     # 1. the browser listing every observation of the folder
     dialog = QtIRISImporter(folder)
-    wait(lambda: dialog.ok.isEnabled() and not iris._RUNNING)  # the folder is scanned in the background
+    wait(lambda: dialog.ok.isEnabled() and not browser._RUNNING)  # the folder is scanned in the background
     observation(dialog)[-1].setCheckState(0, Qt.Checked)
     dialog.resize(1400, 640)
     dialog.show()
@@ -89,7 +90,7 @@ def main(folder):
 
     # 2. two spectral windows of one observation, stacked
     dialog = QtIRISImporter(next(Path(folder).glob(f"*_{OBSID}_raster")))
-    wait(lambda: dialog.ok.isEnabled() and not iris._RUNNING)
+    wait(lambda: dialog.ok.isEnabled() and not browser._RUNNING)
     for item in observation(dialog):
         item.setCheckState(0, Qt.Checked)
     dialog.stack.setChecked(True)

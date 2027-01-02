@@ -24,7 +24,8 @@ from glue_solar import tools
 from glue_solar.conftest import find_irispy_test_file
 from glue_solar.linking import keep_hpc_linked, link_hpc
 from glue_solar.quicklook import QuicklookImageViewer, sji_to_raster
-from glue_solar.sources.loaders.iris import QtIRISImporter, image_data, raster_data
+from glue_solar.sources.browser import QtIRISImporter
+from glue_solar.sources.loaders.iris import image_data, raster_data
 from glue_solar.tests.helpers import (
     linked_data,
     load_selected,

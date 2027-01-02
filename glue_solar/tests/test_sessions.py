@@ -53,17 +53,11 @@ from glue_solar.quicklook import MARK, _off, _PointWindow, _viewers, coordinator
 from glue_solar.regrid import north_up, rebin, regrid_on_time
 from glue_solar.sources import analysis
 from glue_solar.sources.analysis import RUNNING
+from glue_solar.sources.browser import _RUNNING, QtIRISImporter
 from glue_solar.sources.bursts import si_iv_bursts, sji_bursts
 from glue_solar.sources.calibration import radiometric_calibration, remove_dust
 from glue_solar.sources.iris import browse_iris, link_iris
-from glue_solar.sources.loaders.iris import (
-    _RESTORING,
-    _RUNNING,
-    QtIRISImporter,
-    _raster_windows_data,
-    image_data,
-    raster_data,
-)
+from glue_solar.sources.loaders.iris import _RESTORING, image_data, raster_data, raster_windows_data
 from glue_solar.sources.loaders.lazy import LazyData
 from glue_solar.sources.maps import read_sunpy_map
 from glue_solar.sources.moments import line_moments, subtract_mean_spectrum
@@ -377,11 +371,11 @@ def test_a_failed_restore_keeps_no_raster_windows(monkeypatch, tmp_path, stack_p
     read = []
 
     def windows_data(*args):
-        windows = _raster_windows_data(*args)
+        windows = raster_windows_data(*args)
         read.extend(weakref.ref(data) for datasets in windows.values() for data in datasets)
         return windows
 
-    monkeypatch.setattr("glue_solar.sources.loaders.iris._raster_windows_data", windows_data)
+    monkeypatch.setattr("glue_solar.sources.loaders.iris.raster_windows_data", windows_data)
     with pytest.raises(FileNotFoundError):
         GlueUnSerializer.loads(session).object("__main__")
     gc.collect()

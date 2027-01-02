@@ -44,11 +44,12 @@ from glue_solar.linking import keep_hpc_linked, link_hpc
 from glue_solar.quicklook import coordinator, quicklook
 from glue_solar.regrid import north_up, rebin, regrid_on_time
 from glue_solar.sources.analysis import RUNNING
+from glue_solar.sources.browser import _RUNNING, QtIRISImporter
 from glue_solar.sources.bursts import si_iv_bursts, sji_bursts
 from glue_solar.sources.calibration import radiometric_calibration, remove_dust
 from glue_solar.sources.doppler import doppler_image
 from glue_solar.sources.iris import browse_iris, link_iris, read_iris_mosaic, shift_pointing_iris
-from glue_solar.sources.loaders.iris import _RUNNING, QtIRISImporter, image_data, raster_data
+from glue_solar.sources.loaders.iris import image_data, raster_data
 from glue_solar.sources.mg_features import mg_features
 from glue_solar.sources.moments import line_moments
 from glue_solar.sources.red_blue import red_blue_asymmetry

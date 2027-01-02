@@ -257,7 +257,7 @@ A test file has the name of the module or the feature it tests. These hold more 
 
 - ``test_plugin.py``: what glue-solar registers with glue, and the files that glue opens through it;
 - ``test_quicklook.py``: also ``describe.py`` and the Coordinate menu of ``tools.py``;
-- ``test_importer.py``: the readers and the browser of ``sources/loaders/iris.py``;
+- ``test_importer.py``: the readers of ``sources/loaders/iris.py``, and ``sources/browser.py``;
 - ``test_dkist.py``: also ``sources/dkist_actions.py``.
 
 Start a new test from the fixtures of ``glue_solar/conftest.py``:

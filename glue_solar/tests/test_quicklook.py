@@ -77,8 +77,9 @@ from glue_solar.quicklook import (
 from glue_solar.regrid import north_up_iris, regrid_on_time
 from glue_solar.sources import analysis
 from glue_solar.sources.analysis import RUNNING
+from glue_solar.sources.browser import _RUNNING
 from glue_solar.sources.iris import export_ecsv, link_iris, shift_pointing_iris
-from glue_solar.sources.loaders.iris import _RUNNING, image_data, raster_data
+from glue_solar.sources.loaders.iris import image_data, raster_data
 from glue_solar.sources.moments import line_moments
 from glue_solar.tests.helpers import (
     check_labels,
@@ -3990,8 +3991,8 @@ def browse(qtbot, app, monkeypatch, folder, rows, only=None, main=None):
     Load observation ``rows`` of ``folder`` through the observation browser, with its quicklook box as is: every
     entry, or with ``only`` those whose names start with any of it, and ``main`` chosen as the main window.
     """
+    from glue_solar.sources.browser import QtIRISImporter
     from glue_solar.sources.iris import browse_iris
-    from glue_solar.sources.loaders.iris import QtIRISImporter
 
     monkeypatch.setattr(QtWidgets.QFileDialog, "getExistingDirectory", lambda *args, **kwargs: str(folder))
 

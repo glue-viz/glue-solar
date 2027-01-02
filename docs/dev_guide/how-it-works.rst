@@ -31,6 +31,7 @@ In ``glue_solar/sources``:
 
 - ``iris.py``: the IRIS readers and exporters, and the entries to browse, link, open a quicklook and
   "shift pointing…".
+- ``browser.py``: the dialog of "Browse observations", which reads the files ticked in it.
 - ``sst.py`` and ``dkist.py``: the readers of SST cubes and of DKIST datasets.
 - ``maps.py`` and ``ndcube.py``: the readers of sunpy maps and of ``NDCube`` objects.
 - ``dkist_actions.py``: the data actions "Mosaic…", "Frame quality…" and "Download these frames…".
@@ -43,7 +44,7 @@ In ``glue_solar/sources``:
 In ``glue_solar/sources/loaders``:
 
 - ``scan.py``: groups the IRIS and SST files of a folder by observation, from their headers.
-- ``iris.py``: IRIS files as glue datasets, and the browser's dialog.
+- ``iris.py``: IRIS files as glue datasets.
 - ``lazy.py``: IRIS values kept as the file's 16-bit integers, and scaled where glue reads them.
 
 When glue loads the plugin

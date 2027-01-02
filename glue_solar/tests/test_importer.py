@@ -34,14 +34,10 @@ from glue_solar.conftest import (
     later_scan,
     startobs,
 )
+from glue_solar.sources.browser import _RUNNING, QtIRISImporter
 from glue_solar.sources.iris import is_iris_fits, read_iris_file
 from glue_solar.sources.loaders import iris
-from glue_solar.sources.loaders.iris import (
-    _RUNNING,
-    QtIRISImporter,
-    image_data,
-    raster_data,
-)
+from glue_solar.sources.loaders.iris import image_data, raster_data
 from glue_solar.sources.loaders.scan import extract_archive, find_observation_files, scan_directory
 from glue_solar.tests.helpers import load_selected, scanned
 
@@ -69,10 +65,10 @@ def test_tests_keep_off_the_users_settings(tmp_path):
     """
     from glue import config
 
-    from glue_solar.sources.loaders import iris
+    from glue_solar.sources import browser
 
     # as paths: Qt writes a file's name with '/' on every system
-    assert Path(iris.QSettings("glue-solar", "glue-solar").fileName()).parent == tmp_path
+    assert Path(browser.QSettings("glue-solar", "glue-solar").fileName()).parent == tmp_path
     assert config.CFG_DIR != os.path.join(os.path.expanduser("~"), ".glue")
 
 
@@ -888,7 +884,7 @@ def test_stop_keeps_the_archives_unpacked_in_full(qtbot, iris_tree, tmp_path, mo
         unpacked.append(extract_archive(path))
         from_the_worker(dlg.cancel, "click")  # Stop, as the first is unpacked
 
-    monkeypatch.setattr("glue_solar.sources.loaders.iris.extract_archive", extract)
+    monkeypatch.setattr("glue_solar.sources.browser.extract_archive", extract)
     load_selected(qtbot, dlg)
     assert unpacked == [tree / f"{MD5}iris_l2_{'_'.join(OBS_C)}_raster"]
     assert dlg.result() == 0  # stays open, listing what it holds
@@ -921,7 +917,7 @@ def test_an_archive_cut_short_is_named_and_the_one_unpacked_before_it_listed(qtb
 
 def test_closing_the_dialog_drops_the_unpacking(dialog, qtbot, monkeypatch):
     _row(dialog, OBS_C[2]).setCheckState(0, Qt.Checked)
-    monkeypatch.setattr("glue_solar.sources.loaders.iris.extract_archive", lambda path: from_the_worker(dialog, "reject"))
+    monkeypatch.setattr("glue_solar.sources.browser.extract_archive", lambda path: from_the_worker(dialog, "reject"))
     dialog.ok.click()
     qtbot.waitUntil(lambda: not _RUNNING, timeout=60_000)
     assert dialog.result() == QDialog.Rejected

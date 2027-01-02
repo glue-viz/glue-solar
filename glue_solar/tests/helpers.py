@@ -172,14 +172,14 @@ def run_action(app, qtbot, data, action, status, message="", added=1):
 
 def scanned(qtbot, dialog):
     """Wait until the observation browser has scanned its folder on its worker thread."""
-    from glue_solar.sources.loaders.iris import _RUNNING
+    from glue_solar.sources.browser import _RUNNING
 
     qtbot.waitUntil(lambda: dialog.ok.isEnabled() and not _RUNNING, timeout=60_000)
 
 
 def load_selected(qtbot, dialog):
     """Press the observation browser's Load selected, and wait until its worker thread is done."""
-    from glue_solar.sources.loaders.iris import _RUNNING
+    from glue_solar.sources.browser import _RUNNING
 
     assert dialog.ok.isEnabled()  # not scanning its folder
     dialog.ok.click()
