@@ -1,7 +1,9 @@
 """
-'IRIS: remove dust' and 'IRIS: radiometric calibration', on int16 copies of irispy's test files and irispy-data
+'IRIS: remove dust', 'IRIS: radiometric calibration' and 'IRIS: correct wavelength drift…', on int16 copies of irispy's test files and irispy-data
 files: what glue gets of irispy's own calls.
 """
+
+import gzip
 
 import glue.config
 import numpy as np
@@ -10,15 +12,20 @@ from glue.core import Data
 from irispy.calibration import apply_radiometric_calibration
 from irispy.dust import remove_dust as irispy_remove_dust
 from irispy.io import read_raster, read_sji
+from irispy.wavelength_drift import calculate_wavelength_drift, remove_wavelength_drift
+from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from qtpy import QtWidgets
 
+import astropy.units as u
 from astropy.io import fits
 
 import glue_solar
-from glue_solar.conftest import find_irispy_test_file, int16_copy
+from glue_solar import describe
+from glue_solar.conftest import SCAN, find_irispy_test_file, int16_copy, int16_raster_copy, later_scan
 from glue_solar.regrid import rebin, regrid_on_time
 from glue_solar.sources import calibration
 from glue_solar.sources.bursts import sji_bursts
+from glue_solar.sources.calibration import _raster_files, correct_wavelength_drift
 from glue_solar.sources.loaders import iris
 from glue_solar.sources.loaders.iris import image_data, keep_hpc_linked, link_hpc, raster_data
 from glue_solar.tests.helpers import refused, restore
@@ -26,6 +33,7 @@ from glue_solar.tests.test_bursts import SJI_1400
 
 DUST = "IRIS: remove dust"
 RADIANCE = "IRIS: radiometric calibration"
+DRIFT = "IRIS: correct wavelength drift…"
 
 
 @pytest.fixture
@@ -264,3 +272,184 @@ def test_refusals_show_why(app, monkeypatch, sji_path, scan_path):
         f"Could not calibrate the radiance\n{raster.label} has its radiance already.",
     ]
     assert len(collection) == 8
+
+
+@pytest.fixture
+def drift_paths(tmp_path, irispy_test_files):
+    """
+    3824262996's O I 1356, Si IV 1394 and Mg II k 2796, 8 steps half an hour apart, stored as int16, and a scan as it 4
+    hours later, in the folder of another observation's file; a sample of Si IV 1394 saturated, raw 32760, in both.
+    """
+    name = "iris_l2_20140708_114109_3824262996_raster_t000_r0000{}_wavelength_drift.fits"
+    path = int16_raster_copy(find_irispy_test_file(irispy_test_files, name.format(0)), tmp_path / name.format(0))
+    with fits.open(path, mode="update", do_not_scale_image_data=True) as hdulist:
+        hdulist[2].data[3, 500, 12] = 32760
+    int16_raster_copy(find_irispy_test_file(irispy_test_files, SCAN), tmp_path / SCAN)
+    return path, later_scan(path, tmp_path / name.format(1), 14400)
+
+
+def assert_irispys_drift_removed(corrected, paths, window, scan=slice(0, 1)):
+    """``corrected`` is a ``scan`` of irispy's own ``window`` of ``paths``, read in one call, without their drift."""
+    rasters = read_raster(list(paths))
+    direct = remove_wavelength_drift(rasters, calculate_wavelength_drift(rasters))[window][scan]
+    [cid, mask] = corrected.main_components[:2]
+    values, saturated = corrected[cid].reshape(direct.shape), direct.meta["saturated"]
+    np.testing.assert_allclose(values[~saturated], direct.data[~saturated], rtol=1e-6)
+    np.testing.assert_array_equal(values[saturated], 16182)
+    np.testing.assert_array_equal(corrected[mask].reshape(direct.shape), direct.mask)
+    added = direct.meta["wavelength drift"].to_value("Angstrom")
+    np.testing.assert_allclose(corrected.meta["wavelength drift"].reshape(added.shape), added)
+    return added
+
+
+def test_the_action_shows_the_observations_drift_and_adds_the_window_without_it(app, qtbot, monkeypatch, drift_paths):
+    monkeypatch.setattr(calibration, "SLAB", 3 * 1095 * 30)  # slabs of 3 steps
+    [raster] = raster_data(drift_paths[:1], ["Si IV 1394"])  # the later scan, not loaded, is in the folder
+    raster.meta["rest_wavelength"] = 1393.8
+    raster.coords.pointing_offset = (1.5, -0.5)
+    collection, tree, shown, accept = app.data_collection, app._layer_widget, [], [False, True]
+
+    def answer(dialog):
+        assert not iris._RUNNING  # the worker that measured it ended
+        [canvas] = dialog.findChildren(FigureCanvasQTAgg)
+        canvas.draw()
+        shown.append((dialog.findChild(QtWidgets.QLabel).text(), canvas.figure.axes[0]))
+        return QtWidgets.QDialog.Accepted if accept.pop(0) else QtWidgets.QDialog.Rejected
+
+    monkeypatch.setattr(QtWidgets.QDialog, "exec", answer)
+    collection.append(raster)
+    keep_hpc_linked(collection)
+    tree.ui.layerTree.set_selected_layers([raster])
+    assert tree._actions[DRIFT].isVisible()
+    tree._actions[DRIFT].trigger()
+    assert app.statusBar().currentMessage() == "Measuring the wavelength drift in 2 raster files…"
+    qtbot.waitUntil(lambda: len(shown) == 1, timeout=60000)
+    assert list(collection) == [raster]  # Cancel
+    tree._actions[DRIFT].trigger()
+    qtbot.waitUntil(lambda: len(collection) == 2 and not iris._RUNNING, timeout=60000)
+    corrected = collection[-1]
+    assert corrected.label == f"{raster.label} drift corrected"
+    added = assert_irispys_drift_removed(corrected, drift_paths, "Si IV 1394")
+    alone = calculate_wavelength_drift(read_raster(drift_paths[0]))["FUV"].to_value("Angstrom")
+    assert np.abs(added - alone).max() > 1e-4  # measured over both scans
+    (text, axes), again = shown
+    assert again[0] == text
+    assert "irispy fits this to the observation's 2 raster files in the folder: a drift of " in text
+    table, (wavelengths, _) = calculate_wavelength_drift(read_raster(list(drift_paths))), describe.wavelengths(raster)
+    minutes = (table["time"] - table["time"][0]).to_value("min")
+    for curve, name in zip(axes.lines, ("O I", "FUV")):
+        np.testing.assert_allclose(curve.get_xdata(), minutes)
+        velocities = table[name].to_value("Angstrom") / wavelengths.mean() * 299792.458
+        np.testing.assert_allclose(curve.get_ydata(), velocities)
+    [band] = axes.patches
+    np.testing.assert_allclose([band.get_x(), band.get_x() + band.get_width()], minutes[[0, 7]])  # its own 8 steps
+    assert corrected.get_component(corrected.main_components[0]).units == "DN_IRIS_FUV"
+    # the window's coordinates, times and metadata, without the rest wavelength set, which can hold the same offset
+    assert corrected.coords._wcs is raster.coords._wcs
+    assert corrected.coords.pointing_offset == (1.5, -0.5)
+    for name in ("Time", "Exposure time"):
+        np.testing.assert_array_equal(corrected[name], raster[name])
+    assert "rest_wavelength" not in corrected.meta
+    assert corrected.meta["raster files"] == raster.meta["raster files"]
+    assert link_hpc(collection) == []
+    assert not any(app.viewers)
+    tree.ui.layerTree.set_selected_layers([corrected])
+    assert not tree._actions[DRIFT].isVisible()
+
+
+def test_a_stacks_scans_are_corrected_each_and_a_session_keeps_them(app, qtbot, monkeypatch, tmp_path, drift_paths):
+    [stack] = raster_data(drift_paths[::-1], ["Mg II k 2796"], stack=True)
+    corrected = correct_wavelength_drift(stack)
+    rasters = read_raster(list(drift_paths))
+    direct = remove_wavelength_drift(rasters, calculate_wavelength_drift(rasters))["Mg II k 2796"]
+    cid = corrected.main_components[0]
+    np.testing.assert_allclose(corrected[cid], direct.data, rtol=1e-6)
+    app.data_collection.extend([stack, corrected])
+    app.save_session(tmp_path / "drift.glu", include_data=False)
+    contents = restore(qtbot, monkeypatch, tmp_path / "drift.glu").data_collection
+    restored = contents[1]
+    np.testing.assert_array_equal(restored[cid.label], corrected[cid])
+    np.testing.assert_array_equal(restored.meta["wavelength drift"], corrected.meta["wavelength drift"])
+    assert describe.same_file(*contents)  # so that it follows the quicklook's point still
+
+
+def test_the_raster_files_of_an_observation_are_found_beside_its_own(tmp_path, drift_paths):
+    first, later = drift_paths
+    [raster] = raster_data([first], ["Si IV 1394"])
+    assert _raster_files(raster) == ([first], (first, later))
+    (tmp_path / f"{first.name}.gz").write_bytes(gzip.compress(first.read_bytes()))
+    (tmp_path / f"{later.name}.part").touch()
+    assert _raster_files(raster) == ([first], (first, later))  # not read twice
+    cached = [tmp_path / "pooch" / f"{k * 32}-{path.name}" for k, path in zip("ab", drift_paths)]  # as pooch names them
+    cached[0].parent.mkdir()
+    for path, copy in zip(drift_paths, cached):
+        copy.write_bytes(path.read_bytes())
+    assert _raster_files(raster_data(cached[1:], ["Si IV 1394"])[0]) == (cached[1:], tuple(cached))
+    [alone] = raster_data([first.rename(tmp_path / "scan.fits")], ["Si IV 1394"])
+    assert _raster_files(alone) == ([tmp_path / "scan.fits"], (tmp_path / "scan.fits",))
+
+
+@pytest.mark.filterwarnings("ignore:Too few shifts to fit the FUV drift")
+def test_no_drift_is_said_and_other_data_refused(app, qtbot, monkeypatch, drift_paths, sji_path):
+    folder = drift_paths[0].parent
+    [raster] = raster_data([folder / SCAN], ["Si IV 1403"])
+    [window] = raster_data(drift_paths[:1], ["Si IV 1394"])
+    corrected, binned, sji = correct_wavelength_drift(window), rebin(window, (1, 5, 1)), image_data(sji_path)
+    collection, shown = app.data_collection, []
+    collection.extend([raster, corrected, binned, sji])
+    monkeypatch.setenv("GLUE_TESTING", "False")  # glue raises the error instead while testing
+    monkeypatch.setattr(QtWidgets.QMessageBox, "exec_", lambda box: shown.append(box.text()))
+    tree = app._layer_widget
+    for data in (corrected, binned, sji):
+        tree.ui.layerTree.set_selected_layers([data])
+        refused(tree._actions[DRIFT])
+    tree.ui.layerTree.set_selected_layers([raster])
+    tree._actions[DRIFT].trigger()
+    qtbot.waitUntil(lambda: len(shown) == 4 and not iris._RUNNING, timeout=60000)
+    title = "Could not measure the wavelength drift\n"
+    assert shown[:3] == [
+        f"{title}{corrected.label} has its wavelength drift corrected already.",
+        f"{title}{binned.label} is not as loaded: correct the window it is made from instead.",
+        f"{title}{sji.label} is not an IRIS raster window.",
+    ]
+    assert shown[3].startswith(
+        f"{title}irispy measures no FUV drift in the observation's 1 raster file in the folder: it finds O I 1355.60 Å in "
+    )
+    assert len(collection) == 4
+
+
+@pytest.mark.filterwarnings("ignore:The measured coverage is too short")
+def test_a_short_scan_gets_one_shift_and_a_file_without_the_line_says_so(app, monkeypatch, tmp_path, irispy_test_files):
+    name = "iris_l2_20260206_210853_3460104433_raster_t000_r00000.fits"  # C II 1336 and Mg II k 2796, 8 steps
+    source = find_irispy_test_file(irispy_test_files, name)
+    fuv, nuv = raster_data([int16_raster_copy(source, tmp_path / name)], ["C II 1336", "Mg II k 2796"])
+    shown, (_, files) = [], _raster_files(nuv)
+    monkeypatch.setattr(QtWidgets.QDialog, "exec", lambda box: shown.append(box.findChild(QtWidgets.QLabel).text()))
+    calibration._show_drift(nuv, app.data_collection, files, calibration._drift(files, "NUV"))
+    shift = calculate_wavelength_drift(read_raster(files[0]))["NUV"][0].to_value("Angstrom")
+    velocity = shift / describe.wavelengths(nuv)[0].mean() * 299792.458
+    assert shown[0].startswith(
+        f"irispy fits this to the observation's 1 raster file in the folder: one shift of {velocity:+.2f} km / s, as less"
+    )
+    with pytest.raises(ValueError, match="^No window of the observation has O I 1355.60 Å, on which irispy measures the"):
+        correct_wavelength_drift(fuv)
+
+
+def test_stray_exposures_do_not_flatten_the_drift_shown_nor_a_missing_one_move_the_band(app, monkeypatch, drift_paths):
+    with fits.open(drift_paths[0], mode="update", do_not_scale_image_data=True) as hdulist:
+        hdulist[-2].data[0, hdulist[-2].header["EXPTIMEN"]] = 0
+    [raster] = raster_data(drift_paths[:1], ["Mg II k 2796"])
+    table = calibration._drift(drift_paths, "NUV").copy()
+    table["Ni I"][[4, 9, 12]] = 0.24 * table["Ni I"].unit  # 26 km / s, as noise gives
+    table["time"] += 1 * u.ms  # the missing exposure, timed at its start, is before the first
+    shown = []
+    monkeypatch.setattr(QtWidgets.QDialog, "exec", lambda box: shown.append(box.findChild(FigureCanvasQTAgg).figure))
+    calibration._show_drift(raster, app.data_collection, drift_paths, table)
+    [axes] = shown[0].axes
+    each, fitted = (line.get_ydata() for line in axes.lines)
+    low, high = axes.get_ylim()
+    assert low < fitted.min()
+    assert fitted.max() < high < each[4]
+    assert axes.lines[0].get_label() == f"Ni I 2799.47 Å, each exposure ({np.sum((each < low) | (each > high))} outside)"
+    [band], minutes = axes.patches, axes.lines[0].get_xdata()
+    np.testing.assert_allclose([band.get_x(), band.get_x() + band.get_width()], minutes[[0, 7]])

@@ -372,7 +372,7 @@ def test_a_lazy_stack_of_a_negative_step_raster_has_its_scans_own_values(tmp_pat
     later = later_scan(path, tmp_path / RASTER, 86400)
     [stack] = raster_data([path, later], ["Si IV 1403"], stack=True)
     assert type(stack) is LazyData
-    assert stack.meta["raster files"] == (path.name, later.name)
+    assert stack.meta["raster files"] == [path.name, later.name]
     for i, scan in enumerate(raster_data([path, later], ["Si IV 1403"])[::-1]):
         values = np.asarray(scan[scan.main_components[0]])
         np.testing.assert_array_equal(stack[stack.main_components[0]][i], values)

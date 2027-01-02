@@ -75,6 +75,7 @@ _DATA_ACTIONS = (
     dkist_actions.download_dkist,
     lines.rest_wavelength_iris,
     calibration.radiometric_calibration_iris,
+    calibration.correct_wavelength_drift_iris,
     moments.mean_spectrum_iris,
     moments.line_maps_iris,
     mg_features.mg_features_iris,

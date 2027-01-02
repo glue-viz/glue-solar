@@ -97,9 +97,10 @@ and 8 where one of a wing or that range is saturated. The peak is that of the br
 55 km / s of the rest wavelength and the two beside it: on Mg II and C II, the brighter of the two about
 the central reversal. A cosmic ray in a wing of a faint line can give an asymmetry well beyond ±1.
 
-The velocities are on the uncorrected Level 2 wavelength scale. To correct them, set a rest
-wavelength measured on a line at rest (see "Rest wavelength from a measured line" under
-`Line fit maps`_).
+The velocities are on the wavelength scale of the data, for a window as loaded the uncorrected one of
+Level 2. To correct them, make the maps of the copy "IRIS: correct wavelength drift…" adds
+(:ref:`glue_solar_users_guide_iris_wavelength_drift`), or set a rest wavelength measured on a line at rest
+(see "Rest wavelength from a measured line" under `Line fit maps`_).
 
 Every line moments map is NaN where every sample within the velocities is missing, or one there is
 saturated (see :ref:`Missing and saturated samples <glue_solar_users_guide_iris_saturation>`).
@@ -292,9 +293,10 @@ A rest wavelength set with "Set rest wavelength…" is that of the main line wit
 other main lines move by as many Å, as the file's wavelengths are then off for them all. So does a main line
 you choose, while any other wavelength is taken as you type it.
 
-**Rest wavelength from a measured line.** Level 2 wavelengths can be off by 5 to 10 km / s, and the
-FUV and NUV drift apart. Measure the offset in a quicklook's spectrum panel, on a line nearly at
-rest: O I 1355.5977 Å for the FUV windows (C II, Si IV, O I), or Ni I 2799.47 Å in the Mg II k 2796
+**Rest wavelength from a measured line.** Level 2 wavelengths can be off by up to about 20 km / s,
+and the FUV and NUV drift apart. "IRIS: correct wavelength drift…" measures the offset and the drift of the
+window you choose it on, and corrects a copy (:ref:`glue_solar_users_guide_iris_wavelength_drift`). Where it measures none, or to keep the data as they
+are, measure the offset in a quicklook's spectrum panel, on a line nearly at rest: O I 1355.5977 Å for the FUV windows (C II, Si IV, O I), or Ni I 2799.47 Å in the Mg II k 2796
 window for the NUV.
 
 1. Tick the window's own layer, hidden at first, in glue's "Plot Layers" list: at the function "Mean", as the
@@ -386,8 +388,8 @@ its central reversal, and its blue and red emission peaks, k2v and k2r or h2v an
 within 50 km / s on either side of the center. The result, ``<label> Mg II features``, has for each
 feature:
 
-- ``<feature>_velocity``, in km / s from the line's rest wavelength, on the uncorrected Level 2
-  wavelength scale;
+- ``<feature>_velocity``, in km / s from the line's rest wavelength, on the wavelength scale of the data, which
+  "IRIS: correct wavelength drift…" corrects (:ref:`glue_solar_users_guide_iris_wavelength_drift`);
 - ``<feature>_intensity``, in DN / s.
 
 A feature is NaN where none is found, or where a sample searched is missing or saturated;

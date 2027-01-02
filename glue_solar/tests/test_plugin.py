@@ -42,7 +42,11 @@ from glue_solar.conftest import MD5, OBS_A, find_irispy_test_file
 from glue_solar.lines import rest_wavelength_iris
 from glue_solar.regrid import north_up_iris, rebin_iris, regrid_iris, regrid_on_time
 from glue_solar.sources.bursts import bursts_iris
-from glue_solar.sources.calibration import radiometric_calibration_iris, remove_dust_iris
+from glue_solar.sources.calibration import (
+    correct_wavelength_drift_iris,
+    radiometric_calibration_iris,
+    remove_dust_iris,
+)
 from glue_solar.sources.dkist_actions import download_dkist, frame_quality_dkist, mosaic_dkist
 from glue_solar.sources.iris import (
     browse_iris,
@@ -90,6 +94,7 @@ def test_setup_registers_hooks():
         ("Download these frames…", download_dkist),
         ("Set rest wavelength…", rest_wavelength_iris),
         ("IRIS: radiometric calibration", radiometric_calibration_iris),
+        ("IRIS: correct wavelength drift…", correct_wavelength_drift_iris),
         ("IRIS: subtract mean spectrum", mean_spectrum_iris),
         ("IRIS: line maps…", line_maps_iris),
         ("IRIS: Mg II features…", mg_features_iris),
@@ -301,6 +306,7 @@ def test_data_actions_show_only_for_the_data_they_take(app, monkeypatch, tmp_pat
     raster = [
         "Set rest wavelength…",
         "IRIS: radiometric calibration",
+        "IRIS: correct wavelength drift…",
         "IRIS: subtract mean spectrum",
         "IRIS: line maps…",
     ]

@@ -304,7 +304,7 @@ def test_the_menus_offer_what_can_act_on_the_data(bare_app, scans, irispy_test_f
     # the right-click entries that take the panel's data, those that correct or resample it last, in a submenu
     resample = ["Regrid on time", "Rebin…", "Shift pointing…"]
     on_raster = ["Line maps…", "Detect UV bursts…", "Set rest wavelength…", "Radiometric calibration"]
-    on_raster += ["Subtract mean spectrum", *resample]
+    on_raster += ["Correct wavelength drift…", "Subtract mean spectrum", *resample]
     on_sji = ["Detect UV bursts…", "Remove dust", "North up", *resample]
 
     # the cuts on any raster map with a point on its file, the band where wavelength has a slider, a loop where the
