@@ -10,8 +10,6 @@ glue-solar's `issues <https://github.com/glue-viz/glue-solar/issues>`__.
 Installing
 ----------
 
-- **PyQt5 installed beside PyQt6:** glue opens without glue-solar's menu entries. Set
-  ``QT_API=pyqt6`` before starting glue.
 - **The O IV density preset:** keep ``em`` and ``ip`` out of the path of ``~/.fiasco``, as in a
   folder named emily or Temp, or the CHIANTI database is built without its ions. If glue quits while
   the database is built, delete the unfinished ``chianti_dbase.h5`` before the next use.

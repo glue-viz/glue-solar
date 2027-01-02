@@ -433,7 +433,7 @@ def test_import_refuses_qt_5_before_anything_registers():
     result = subprocess.run([sys.executable, "-c", _QT_5_IMPORT], env=env, capture_output=True, text=True)
     assert result.stdout == "|\n", result.stderr[-2000:]
     # glue logs a plugin that fails to load only at info level, which it does not show
-    assert re.search(r"glue-solar needs Qt 6 \(PyQt6\), not PyQt5 .* set QT_API=pyqt6", result.stderr)
+    assert re.search(r"glue-solar needs Qt 6 \(PyQt6\), not PyQt5 .* QT_API unset or set it to pyqt6", result.stderr)
 
 
 _RENAMED_IMPORT = """
