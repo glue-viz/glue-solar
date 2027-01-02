@@ -47,22 +47,17 @@ from sunpy.visualization.colormaps import cmlist
 import glue_solar
 from glue_solar import describe, glue_patches
 from glue_solar.conftest import MD5, OBS_A, SCAN, find_irispy_test_file
+from glue_solar.linking import link_hpc
 from glue_solar.paths import PathData
 from glue_solar.quicklook import MARK, _off, _PointWindow, _viewers, coordinator, quicklook, shared_toolbar
 from glue_solar.regrid import north_up, rebin, regrid_on_time
 from glue_solar.sources import analysis
+from glue_solar.sources.analysis import RUNNING
+from glue_solar.sources.browser import _RUNNING, QtIRISImporter
 from glue_solar.sources.bursts import si_iv_bursts, sji_bursts
 from glue_solar.sources.calibration import radiometric_calibration, remove_dust
 from glue_solar.sources.iris import browse_iris, link_iris
-from glue_solar.sources.loaders.iris import (
-    _RESTORING,
-    _RUNNING,
-    QtIRISImporter,
-    _raster_windows_data,
-    image_data,
-    link_hpc,
-    raster_data,
-)
+from glue_solar.sources.loaders.iris import _RESTORING, image_data, raster_data, raster_windows_data
 from glue_solar.sources.loaders.lazy import LazyData
 from glue_solar.sources.maps import read_sunpy_map
 from glue_solar.sources.moments import line_moments, subtract_mean_spectrum
@@ -376,11 +371,11 @@ def test_a_failed_restore_keeps_no_raster_windows(monkeypatch, tmp_path, stack_p
     read = []
 
     def windows_data(*args):
-        windows = _raster_windows_data(*args)
+        windows = raster_windows_data(*args)
         read.extend(weakref.ref(data) for datasets in windows.values() for data in datasets)
         return windows
 
-    monkeypatch.setattr("glue_solar.sources.loaders.iris._raster_windows_data", windows_data)
+    monkeypatch.setattr("glue_solar.sources.loaders.iris.raster_windows_data", windows_data)
     with pytest.raises(FileNotFoundError):
         GlueUnSerializer.loads(session).object("__main__")
     gc.collect()
@@ -564,7 +559,7 @@ def test_a_session_refers_to_the_files_the_browser_loads_and_opens_after_they_mo
         for record in components
     )
     # nor coordinates or metadata, which the files give, but for the offset and metadata added since
-    assert not any(record["_type"].endswith("_GlueWCS") for record in records.values())
+    assert not any(record["_type"].endswith("GlueWCS") for record in records.values())
     meta = [records[data.label]["meta"]["contents"] for data in dialog.datasets]
     assert meta == [{"st__rest_wavelength": 2796.35}, {}, {}, {}]
     try:
@@ -1183,7 +1178,7 @@ def test_a_restored_quicklook_keeps_its_regions_outlines(app, qtbot, monkeypatch
 
 
 def links(collection):
-    """``collection``'s links, each as its datasets' and components' labels, its function and a `_ScanAt`'s scans."""
+    """``collection``'s links, each as its datasets' and components' labels, its function and a `ScanAt`'s scans."""
     found = set()
     for link in collection.external_links:
         for member in link if isinstance(link, LinkCollection) else [link]:
@@ -1450,7 +1445,7 @@ def test_a_run_that_outlives_its_window_adds_and_raises_nothing(qtbot, monkeypat
     new = app._reset_session()  # as Open Session and 'Restore last session' replace it
     qtbot.addWidget(new)
     go.set()
-    qtbot.waitUntil(lambda: not _RUNNING)  # an error in a slot fails the test
+    qtbot.waitUntil(lambda: not _RUNNING and not RUNNING)  # an error in a slot fails the test
     assert len(collection) == 0  # let go as its window went, and no result added
     assert len(new.data_collection) == 0
 

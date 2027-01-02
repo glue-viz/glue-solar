@@ -105,10 +105,10 @@ class IsolatedQSettings(QSettings):
 @pytest.fixture(autouse=True)
 def _isolated_settings(tmp_path, monkeypatch):
     """Keep the loader's settings, such as the last browsed folder, out of the user's own."""
-    from glue_solar.sources.loaders import iris
+    from glue_solar.sources import browser
 
     monkeypatch.setattr(IsolatedQSettings, "directory", str(tmp_path))
-    monkeypatch.setattr(iris, "QSettings", IsolatedQSettings)
+    monkeypatch.setattr(browser, "QSettings", IsolatedQSettings)
 
 
 @pytest.fixture

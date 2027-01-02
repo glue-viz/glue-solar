@@ -20,7 +20,7 @@ from glue_solar import describe
 from glue_solar.actions import application, layer_action
 from glue_solar.lines import _wavelength, main_lines, rest_wavelength
 from glue_solar.sources import analysis, doppler, red_blue
-from glue_solar.sources.loaders.iris import _RUNNING, _BroadcastComponent, per_second
+from glue_solar.sources.loaders.iris import _BroadcastComponent, per_second
 
 __all__ = ["line_maps_iris", "line_moments", "mean_spectrum_iris", "subtract_mean_spectrum"]
 
@@ -349,7 +349,7 @@ def _check_mean(data):
         raise ValueError(f"{data.label} is not an IRIS raster window.")
     if data.find_component_id(f"{data.main_components[0].label} minus mean spectrum") is not None:
         raise ValueError(f"{data.label} has its mean spectrum subtracted already.")
-    if any(worker.func is _mean_spectrum and worker.args[0] is data for worker in _RUNNING):
+    if any(worker.func is _mean_spectrum and worker.args[0] is data for worker in analysis.RUNNING):
         raise ValueError(f"The mean spectrum of {data.label} is being computed.")
 
 

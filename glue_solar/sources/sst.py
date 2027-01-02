@@ -23,7 +23,8 @@ from astropy.io import fits
 from astropy.stats import mad_std
 from astropy.wcs import WCS, FITSFixedWarning
 
-from glue_solar.sources.loaders.iris import _HeldWCS, _LockedWCS, _logged, _wcs_from_state, _wcs_state
+from glue_solar.coordinates import HeldWCS, LockedWCS, wcs_from_state, wcs_state
+from glue_solar.sources.loaders.iris import _logged
 from glue_solar.sources.loaders.lazy import RawStack
 from glue_solar.sources.loaders.scan import _is_sst, _primary_header
 
@@ -53,7 +54,7 @@ def _line_core(waves, wavelnth=None):
     return int(near[np.argmin(abs(near - (len(waves) - 1) / 2))])
 
 
-class _TabularWCS(_HeldWCS):
+class _TabularWCS(HeldWCS):
     """
     The tabulated WCS of an SST cube as wcslib reads it, on x, y, tuning, any Stokes axis and scan, with the pixel axes
     each world axis depends on, an inverse of its own and its line core, ``core``, the tuning `sst_data` gives it
@@ -164,20 +165,20 @@ class _TabularWCS(_HeldWCS):
     # glue saves a dataset's coordinates in its session, those of data it reloads from a file too
     def __gluestate__(self, context):
         with self._held():
-            return {"wcs": _wcs_state(self), "core": self.core}
+            return {"wcs": wcs_state(self), "core": self.core}
 
     @classmethod
     def __setgluestate__(cls, rec, context):
         with warnings.catch_warnings(action="ignore", category=FITSFixedWarning):  # as `sst_data`
-            wcs = _wcs_from_state(rec["wcs"])
+            wcs = wcs_from_state(rec["wcs"])
         wcs.__class__, wcs.core = cls, rec["core"]
         return wcs
 
 
-class _LockedTabularWCS(_TabularWCS, _LockedWCS):
+class _LockedTabularWCS(_TabularWCS, LockedWCS):
     """
     An SST cube's `_TabularWCS` once `link_hpc` links it to IRIS data, still behind its own lock: the link patches hold
-    `WCS_LOCK` around its links, as they do a `_LockedWCS`'s.
+    `WCS_LOCK` around its links, as they do a `LockedWCS`'s.
     """
 
 

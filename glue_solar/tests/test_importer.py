@@ -34,14 +34,10 @@ from glue_solar.conftest import (
     later_scan,
     startobs,
 )
+from glue_solar.sources.browser import _RUNNING, QtIRISImporter
 from glue_solar.sources.iris import is_iris_fits, read_iris_file
 from glue_solar.sources.loaders import iris
-from glue_solar.sources.loaders.iris import (
-    _RUNNING,
-    QtIRISImporter,
-    image_data,
-    raster_data,
-)
+from glue_solar.sources.loaders.iris import image_data, raster_data
 from glue_solar.sources.loaders.scan import extract_archive, find_observation_files, scan_directory
 from glue_solar.tests.helpers import load_selected, scanned
 
@@ -69,10 +65,10 @@ def test_tests_keep_off_the_users_settings(tmp_path):
     """
     from glue import config
 
-    from glue_solar.sources.loaders import iris
+    from glue_solar.sources import browser
 
     # as paths: Qt writes a file's name with '/' on every system
-    assert Path(iris.QSettings("glue-solar", "glue-solar").fileName()).parent == tmp_path
+    assert Path(browser.QSettings("glue-solar", "glue-solar").fileName()).parent == tmp_path
     assert config.CFG_DIR != os.path.join(os.path.expanduser("~"), ".glue")
 
 
@@ -888,7 +884,7 @@ def test_stop_keeps_the_archives_unpacked_in_full(qtbot, iris_tree, tmp_path, mo
         unpacked.append(extract_archive(path))
         from_the_worker(dlg.cancel, "click")  # Stop, as the first is unpacked
 
-    monkeypatch.setattr("glue_solar.sources.loaders.iris.extract_archive", extract)
+    monkeypatch.setattr("glue_solar.sources.browser.extract_archive", extract)
     load_selected(qtbot, dlg)
     assert unpacked == [tree / f"{MD5}iris_l2_{'_'.join(OBS_C)}_raster"]
     assert dlg.result() == 0  # stays open, listing what it holds
@@ -921,7 +917,7 @@ def test_an_archive_cut_short_is_named_and_the_one_unpacked_before_it_listed(qtb
 
 def test_closing_the_dialog_drops_the_unpacking(dialog, qtbot, monkeypatch):
     _row(dialog, OBS_C[2]).setCheckState(0, Qt.Checked)
-    monkeypatch.setattr("glue_solar.sources.loaders.iris.extract_archive", lambda path: from_the_worker(dialog, "reject"))
+    monkeypatch.setattr("glue_solar.sources.browser.extract_archive", lambda path: from_the_worker(dialog, "reject"))
     dialog.ok.click()
     qtbot.waitUntil(lambda: not _RUNNING, timeout=60_000)
     assert dialog.result() == QDialog.Rejected
@@ -1269,7 +1265,7 @@ def test_high_level_objects_agree_with_the_values(irispy_test_files):
 
 
 def test_arcsec_coordinates_reuse_identical_conversions(irispy_test_files):
-    from glue_solar.sources.loaders.iris import _MEMO_ENTRIES, _MEMO_SAMPLES
+    from glue_solar.coordinates import _MEMO_ENTRIES, _MEMO_SAMPLES
 
     obs = "iris_l2_20210905_001833_3620258102_{}.fits"
     raster = raster_data([find_irispy_test_file(irispy_test_files, obs.format("raster_t000_r00000"))], ["Si IV 1403"])
@@ -1323,7 +1319,7 @@ import os, sys, threading, traceback
 import numpy as np
 from astropy.io import fits
 from astropy.wcs import WCS
-from glue_solar.sources.loaders import iris
+from glue_solar import coordinates
 
 table = np.moveaxis(np.indices((2, 2)) * 6.0, 0, -1)[None]  # a FITS -TAB lookup table, as an SST cube's coordinates
 table = fits.BinTableHDU.from_columns([fits.Column("C", "8D", dim="(2,2,2)", array=table)], name="T")
@@ -1333,7 +1329,7 @@ for i, kind in enumerate(("HPLN-TAB", "HPLT-TAB"), 1):
     header.update({f"PS{i}_0": "T", f"PS{i}_1": "C", f"PV{i}_3": i})
 wcs = WCS(header, fits.HDUList([fits.PrimaryHDU(), table]))
 wcs.pixel_shape = 20, 20
-wcs = iris._GlueWCS(wcs)
+wcs = coordinates.GlueWCS(wcs)
 pixels = [np.arange(1000.0) % n for n in wcs.pixel_shape]
 done = threading.Event()
 
@@ -1359,7 +1355,7 @@ done.set()
 thread.join()
 
 # then threads that reuse and evict the wrapper's kept conversions at once, with room for 2 of 4 inputs
-iris._MEMO_ENTRIES = 2
+coordinates._MEMO_ENTRIES = 2
 wcs._memo.clear()
 sys.setswitchinterval(1e-6)
 

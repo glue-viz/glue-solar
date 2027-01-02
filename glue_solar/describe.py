@@ -19,8 +19,8 @@ from astropy.utils.exceptions import AstropyUserWarning
 
 from sunpy.coordinates import get_earth
 
-from glue_solar.sources.dkist import DKISTData, _frame_axis, _slit, _SlitAt
-from glue_solar.sources.loaders.iris import _HPC, _axes_of
+from glue_solar.coordinates import HPC, SlitAt, axes_of, slit_lines
+from glue_solar.sources.dkist import DKISTData, _frame_axis
 from glue_solar.sources.loaders.scan import _observation
 
 # The window the quicklook shows when the browser did not pick one
@@ -32,7 +32,7 @@ def observation_key(data):
     The ``(OBSID, STARTOBS)`` pair that identifies the IRIS observation ``data`` belongs to, or None.
 
     The OBSID alone names an observing program, which runs many times, so both are needed. An SST cube's is that of the
-    IRIS observation it is linked to (`~glue_solar.sources.loaders.iris.link_hpc`), else the one it shares with the SST
+    IRIS observation it is linked to (`~glue_solar.linking.link_hpc`), else the one it shares with the SST
     cubes whose scan times overlap, or lie within a cadence of, its own (`Coordinator`), or before its collection has a
     coordinator ``('SST', DATE-OBS)``. A DKIST spectrograph's dataset and its context imager's share ``('DKIST', their
     observing program execution)`` once their collection has a coordinator, and other DKIST datasets have none.
@@ -95,13 +95,13 @@ def lon_lat(data, pixel):
     """Helioprojective longitude and latitude (arcsec) of ``data`` at the numpy-ordered ``pixel``."""
     world = data.coords.pixel_to_world_values(*pixel[::-1])
     types = list(data.coords.world_axis_physical_types)
-    return tuple(np.asarray(world[types.index(kind)]) for kind in _HPC)
+    return tuple(np.asarray(world[types.index(kind)]) for kind in HPC)
 
 
 def placeable(data):
     """Whether helioprojective positions can be placed in ``data``'s frames through its coordinates."""
     types = getattr(data.coords, "world_axis_physical_types", None) or ()
-    return {*_HPC, "time"} <= set(types)
+    return {*HPC, "time"} <= set(types)
 
 
 def frame_pixels(data, at, lon, lat):
@@ -111,7 +111,7 @@ def frame_pixels(data, at, lon, lat):
     """
     types = list(data.coords.world_axis_physical_types)
     world = list(data.coords.pixel_to_world_values(*at[::-1]))
-    for kind, angle in zip(_HPC, (lon, lat)):
+    for kind, angle in zip(HPC, (lon, lat)):
         world[types.index(kind)] = angle
     x, y, *_ = data.coords.world_to_pixel_values(*np.broadcast_arrays(*world))
     return x, y
@@ -157,11 +157,11 @@ def sji_to_raster(sji, frame, x, y, raster):
         along = np.array([lons[1] - lons[0], lats[1] - lats[0]]) / (rows - 1)  # one slit pixel
         slit = np.dot([lon - lons[0], lat - lats[0]], along) / np.dot(along, along)
     else:
-        # from each step's slit as a line, as a DKIST raster's (`_SlitAt`), NaN past half a step beyond a first or last
+        # from each step's slit as a line, as a DKIST raster's (`SlitAt`), NaN past half a step beyond a first or last
         # step, which a stack's later scans drift across
         def place(scan):
-            _, starts, pixels = _slit(raster, raster.ndim - 3, {0: scan} if raster.ndim == 4 else None)
-            return (_SlitAt(starts, pixels, along)(lon, lat) for along in (False, True))
+            _, starts, pixels = slit_lines(raster, raster.ndim - 3, {0: scan} if raster.ndim == 4 else None)
+            return (SlitAt(starts, pixels, along)(lon, lat) for along in (False, True))
 
         scan = 0
         if raster.ndim == 4:  # the later scans drift off the first's field
@@ -211,7 +211,7 @@ def timed(data):
 def times(data, step):
     """
     The 1-D times of ``data``: per frame, exposure or step, per scan at raster step ``step`` of a stack, or per scan of
-    an SST cube at its line core, as `~glue_solar.sources.loaders.iris.link_hpc` times them; a DKIST pair's along its
+    an SST cube at its line core, as `~glue_solar.linking.link_hpc` times them; a DKIST pair's along its
     frames or steps, at ``step``'s (axis, index) pairs, such as its repeat's (`Coordinator._timing`).
     """
     index = [0] * data.ndim
@@ -254,7 +254,7 @@ def half_cadence(times):
 
 def spectral_axes(data):
     """The array axes of ``data`` along which the wavelength varies."""
-    return _axes_of(data, "em.wl")
+    return axes_of(data, "em.wl")
 
 
 def role(data):
@@ -311,9 +311,9 @@ def hpc(data):
     """
     wcs = data.coords
     types = list(getattr(wcs, "world_axis_physical_types", None) or ())
-    if not set(_HPC) <= set(types):
+    if not set(HPC) <= set(types):
         return None
-    world = [types.index(physical_type) for physical_type in _HPC]
+    world = [types.index(physical_type) for physical_type in HPC]
     matrix = np.asarray(wcs.axis_correlation_matrix)
     spatial = matrix[world].any(axis=0) & ~np.delete(matrix, world, axis=0).any(axis=0)
     return world, [data.ndim - 1 - axis for axis in np.nonzero(spatial)[0]]
@@ -345,7 +345,7 @@ def wavelengths(data):
 
 def stokes(data):
     """The name of the Stokes parameter at each pixel along the Stokes axis of ``data``, and that axis; or None."""
-    axes = _axes_of(data, "phys.polarization.stokes")
+    axes = axes_of(data, "phys.polarization.stokes")
     if len(axes) != 1:
         return None
     [axis] = axes

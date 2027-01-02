@@ -44,10 +44,11 @@ from astropy.table import Table
 from astropy.wcs.wcsapi import HighLevelWCSWrapper
 
 from glue_solar import describe
+from glue_solar.coordinates import HPC, axes_of
 from glue_solar.lines import _icon
+from glue_solar.linking import one_observer
 from glue_solar.quicklook import PERCENTILE, add_result, band_stretch
 from glue_solar.sources import analysis
-from glue_solar.sources.loaders.iris import _HPC, _axes_of, one_observer
 
 
 class _DiagramCoordinates(Coordinates):
@@ -59,7 +60,7 @@ class _DiagramCoordinates(Coordinates):
 
     def __init__(self, coords):
         self._coords = coords
-        self._kept = [i for i, kind in enumerate(coords.world_axis_physical_types) if kind not in _HPC]
+        self._kept = [i for i, kind in enumerate(coords.world_axis_physical_types) if kind not in HPC]
         super().__init__(pixel_n_dim=coords.pixel_n_dim, world_n_dim=len(self._kept))
 
     def pixel_to_world_values(self, *pixel):
@@ -400,9 +401,9 @@ def sky_at(coords, pixels):
     world = HighLevelWCSWrapper(coords).pixel_to_world(*pixels[::-1])
     sky = next((w for w in (world if isinstance(world, list) else [world]) if isinstance(w, SkyCoord)), None)
     types = list(coords.world_axis_physical_types)
-    if sky is None and set(_HPC) <= set(types):
+    if sky is None and set(HPC) <= set(types):
         values, units = coords.pixel_to_world_values(*pixels[::-1]), coords.world_axis_units
-        sky = SkyCoord(*(u.Quantity(values[types.index(kind)], units[types.index(kind)]) for kind in _HPC))
+        sky = SkyCoord(*(u.Quantity(values[types.index(kind)], units[types.index(kind)]) for kind in HPC))
     return sky
 
 
@@ -457,7 +458,7 @@ def open_path(tool):
         raise ValueError(f"The path is on pixel axes {table.meta['axes']} of {table.meta['data']}: show those.")
     data, slices = state.reference_data, table.meta.get("slices", ())  # none in an older table
     if len(slices) == data.ndim:
-        moving = _axes_of(data, *_HPC) - set(along)
+        moving = axes_of(data, *HPC) - set(along)
         state.slices = tuple(
             min(slices[axis], n - 1) if axis in moving else shown
             for axis, (shown, n) in enumerate(zip(state.slices, data.shape, strict=True))
@@ -497,7 +498,7 @@ def _on_sky(data, lon, lat, when):
     wcs, (sky, axes) = data.coords, found
     index, time = [0] * data.ndim, describe.time_component(data)
     # the axes its angles vary along with another coordinate, such as a slit-jaw image's frames
-    for axis in _axes_of(data, *_HPC) - set(axes) if time is not None and when is not None else ():
+    for axis in axes_of(data, *HPC) - set(axes) if time is not None and when is not None else ():
         along = [0] * data.ndim
         along[axis] = slice(None)
         [index[axis]], _ = describe.nearest([when], data[time, tuple(along)])

@@ -28,12 +28,13 @@ from glue_solar.conftest import (
     later_scan,
     startobs,
 )
+from glue_solar.linking import keep_hpc_linked, link_hpc
 from glue_solar.quicklook import quicklook
 from glue_solar.regrid import north_up, north_up_iris, rebin, regrid_on_time
 from glue_solar.sources import analysis
 from glue_solar.sources.bursts import si_iv_bursts, sji_bursts
 from glue_solar.sources.loaders import iris
-from glue_solar.sources.loaders.iris import _SJI_POINTING, image_data, keep_hpc_linked, link_hpc, raster_data
+from glue_solar.sources.loaders.iris import _SJI_POINTING, image_data, raster_data
 from glue_solar.sources.loaders.lazy import LazyData, RawComponent
 from glue_solar.sources.moments import line_moments
 from glue_solar.sources.sst import sst_data
@@ -574,7 +575,7 @@ def test_the_rebin_action_adds_a_linked_dataset_that_follows_the_time_sync(
         tree.ui.layerTree.set_selected_layers([data])
         tree._actions["IRIS: rebin…"].trigger()
         assert app.statusBar().currentMessage() == f"Rebinning {data.label}…"
-        qtbot.waitUntil(lambda: not iris._RUNNING)
+        qtbot.waitUntil(lambda: not analysis.RUNNING)
     assert opened == [[2, 2, 1], [1, 2, 2]]  # exposures and slit pixels; y and x
     binned_raster, binned_sji = collection[-2:]
     assert binned_raster.shape == (raster.shape[0] // 2, raster.shape[1] // 2, raster.shape[2])

@@ -28,10 +28,10 @@ from astropy.wcs.wcsapi import HighLevelWCSWrapper, SlicedLowLevelWCS
 
 from glue_solar import describe
 from glue_solar.actions import application, layer_action
+from glue_solar.linking import keep_hpc_linked
 from glue_solar.quicklook import PERCENTILE, add_result, coordinator
 from glue_solar.sources import analysis
 from glue_solar.sources.dkist import _ARRIVING, QUALITY, _frame_axis, _note_missing, _time_axes
-from glue_solar.sources.loaders.iris import keep_hpc_linked
 
 __all__ = ["download_dkist", "frame_quality_dkist", "mosaic_dkist"]
 

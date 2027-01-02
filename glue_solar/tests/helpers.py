@@ -17,11 +17,11 @@ from qtpy.QtTest import QTest
 
 def angles(data):
     """The helioprojective longitude and latitude of ``data`` at its first and last pixels, in arcsec, a row each."""
-    from glue_solar.sources.loaders.iris import _HPC
+    from glue_solar.coordinates import HPC
 
     types = list(data.coords.world_axis_physical_types)
     world = data.coords.pixel_to_world_values(*zip([0] * data.ndim, np.subtract(data.shape[::-1], 1)))
-    return np.array([world[types.index(kind)] for kind in _HPC])
+    return np.array([world[types.index(kind)] for kind in HPC])
 
 
 def press_ok(dialog, accept=True):
@@ -156,30 +156,30 @@ def run_action(app, qtbot, data, action, status, message="", added=1):
     Trigger glue-qt's layer ``action`` on ``data`` and wait for its thread to end and the ``added`` datasets, glue's
     status bar saying ``status`` meanwhile and ``message`` then; returns the datasets added.
     """
-    from glue_solar.sources.loaders.iris import _RUNNING
+    from glue_solar.sources.analysis import RUNNING
 
     collection, tree = app.data_collection, app._layer_widget
     count = len(collection)
     tree.ui.layerTree.set_selected_layers([data])
     tree._actions[action].trigger()
-    assert _RUNNING  # on glue-qt's worker
+    assert RUNNING  # on glue-qt's worker
     assert app.statusBar().currentMessage() == status
     # error maps take seconds
-    qtbot.waitUntil(lambda: len(collection) == count + added and not _RUNNING, timeout=60_000)
+    qtbot.waitUntil(lambda: len(collection) == count + added and not RUNNING, timeout=60_000)
     assert app.statusBar().currentMessage() == message
     return collection[count:]
 
 
 def scanned(qtbot, dialog):
     """Wait until the observation browser has scanned its folder on its worker thread."""
-    from glue_solar.sources.loaders.iris import _RUNNING
+    from glue_solar.sources.browser import _RUNNING
 
     qtbot.waitUntil(lambda: dialog.ok.isEnabled() and not _RUNNING, timeout=60_000)
 
 
 def load_selected(qtbot, dialog):
     """Press the observation browser's Load selected, and wait until its worker thread is done."""
-    from glue_solar.sources.loaders.iris import _RUNNING
+    from glue_solar.sources.browser import _RUNNING
 
     assert dialog.ok.isEnabled()  # not scanning its folder
     dialog.ok.click()

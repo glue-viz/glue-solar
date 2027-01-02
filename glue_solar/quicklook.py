@@ -16,7 +16,7 @@ from weakref import WeakKeyDictionary, ref
 
 import numpy as np
 from echo import delay_callback
-from glue.config import layer_artist_maker, session_patch, viewer_tool
+from glue.config import colormaps, layer_artist_maker, session_patch, viewer_tool
 from glue.core import Data, Subset
 from glue.core.command import Command
 from glue.core.hub import HubListener
@@ -47,6 +47,7 @@ from glue_qt.viewers.common.toolbar import BasicToolbar
 from glue_qt.viewers.image import ImageViewer
 from glue_qt.viewers.profile import ProfileViewer
 from glue_qt.viewers.scatter import ScatterViewer
+from matplotlib.cm import RdBu_r
 from matplotlib.colors import to_hex
 from matplotlib.dates import AutoDateLocator
 from matplotlib.lines import Line2D
@@ -75,20 +76,12 @@ from qtpy.QtWidgets import (
 import astropy.units as u
 
 from glue_solar import describe
+from glue_solar.coordinates import HPC, SlitAt, SlitPlace, axes_of, slit_lines
 from glue_solar.describe import nearest, observation_key, sji_to_raster
 from glue_solar.glue_patches import COLLECT, busy, stop_playing
 from glue_solar.lines import ClockTicks
-from glue_solar.sources.dkist import (
-    DKISTData,
-    _context_imager,
-    _held_axes,
-    _held_names,
-    _slit,
-    _SlitAt,
-    _SlitPlace,
-    _time_axes,
-)
-from glue_solar.sources.loaders.iris import _HPC, _axes_of, keep_hpc_linked
+from glue_solar.linking import keep_hpc_linked
+from glue_solar.sources.dkist import DKISTData, _context_imager, _held_axes, _held_names, _time_axes
 
 __all__ = [
     "Coordinator",
@@ -103,6 +96,8 @@ __all__ = [
 PERCENTILE = 99.5
 # The subset group of the exposure that leads the time, on the light curves (`Coordinator._mark`)
 MARK = "Current exposure"
+# The keys glue-solar gives viewers, which `tools.py` fills in: functions of the session
+KEYS = {}
 
 
 def _frame_index(state):
@@ -707,16 +702,16 @@ class Coordinator(HubListener):
                     values[axis] = at.to_value(other.coords.world_axis_units[axis])
                 pixel = np.asarray(other.coords.world_to_pixel_values(*values), float)[::-1]
                 # a scanning DKIST raster's step, not `spatial` as its time varies along it too: that whose slit passes
-                # nearest the place, and the slit pixel level with it, as an IRIS point reaches it (`_SlitAt`), at
+                # nearest the place, and the slit pixel level with it, as an IRIS point reaches it (`SlitAt`), at
                 # its point's repeat or measurement, along which its pointing may move too (`link_hpc`)
                 kinds = other.coords.world_axis_physical_types
-                steps = [a for a in range(other.ndim) if a not in spatial and kinds[len(kinds) - 1 - a] in _HPC]
+                steps = [a for a in range(other.ndim) if a not in spatial and kinds[len(kinds) - 1 - a] in HPC]
                 at = {axis: point.slices[axis].start or 0 for axis in _held_axes(other)}
-                raster = _slit(other, steps[0], at) if len(steps) == 1 else None
+                raster = slit_lines(other, steps[0], at) if len(steps) == 1 else None
                 if raster is not None:
                     slit, starts, pixels = raster
                     there = [values[axis] for axis in axes]
-                    pixel[steps[0]], pixel[slit] = (_SlitAt(starts, pixels, along)(*there) for along in (False, True))
+                    pixel[steps[0]], pixel[slit] = (SlitAt(starts, pixels, along)(*there) for along in (False, True))
                     spatial = [*steps, *spatial]
                 slices = list(point.slices)
                 for axis in spatial:
@@ -767,7 +762,7 @@ class Coordinator(HubListener):
         """
         As `_to_raster`, a click on a quicklook's DKIST context image: the point of its raster at the step whose
         slit passes nearest the place clicked, or on a sit-and-stare raster the step nearest the frame's time within half
-        its cadence, as IRIS's (`sji_to_raster`), and the slit pixel level with it (`_SlitAt`), at the raster's
+        its cadence, as IRIS's (`sji_to_raster`), and the slit pixel level with it (`SlitAt`), at the raster's
         sliders.
         """
         imager = state.reference_data
@@ -800,7 +795,7 @@ class Coordinator(HubListener):
             times = describe.times(raster, self._timing(raster)[1])
             [near], [offset] = nearest([imager[imager.id["Time"], tuple(at)]], times)
             place, steps = (*place, 0), [near if abs(offset) <= describe.half_cadence(times) else np.nan]
-        step, along = (np.round(_SlitAt(starts, pixels, kind, steps)(*place)) for kind in (False, True))
+        step, along = (np.round(SlitAt(starts, pixels, kind, steps)(*place)) for kind in (False, True))
         index = [self._index(raster, axis) for axis in range(raster.ndim)]
         index[describe.time_axis(raster)], index[slit] = step, along
         inside = 0 <= step < len(starts) and 0 <= along < raster.shape[slit]  # NaN off the raster never is
@@ -826,14 +821,14 @@ class Coordinator(HubListener):
 
     def _slit_table(self, raster):
         """
-        The per-step slit table (`_slit`) of ``raster``, a DKIST raster of a pair, at the point's indices, or its
+        The per-step slit table (`slit_lines`) of ``raster``, a DKIST raster of a pair, at the point's indices, or its
         sliders', along the axes but its steps and slit along which its pointing moves too, such as Cryo-NIRSP's
         measurements, kept.
         """
-        at = {axis: self._index(raster, axis) for axis in _held_axes(raster) & _axes_of(raster, *_HPC)}
+        at = {axis: self._index(raster, axis) for axis in _held_axes(raster) & axes_of(raster, *HPC)}
         key = (raster, tuple(sorted(at.items())))
         if key not in self._slits:
-            self._slits[key] = _slit(raster, describe.time_axis(raster), at)
+            self._slits[key] = slit_lines(raster, describe.time_axis(raster), at)
         return self._slits[key]
 
     def _index(self, data, axis):
@@ -1331,7 +1326,7 @@ class Coordinator(HubListener):
             slit, starts, pixels = table
             step, ends = np.full(2, self._timing(raster)[0]), [-0.5, raster.shape[slit] - 0.5]
             return describe.frame_pixels(
-                sji, _frame_index(state), *(_SlitPlace(starts, pixels, k)(step, ends) for k in (0, 1))
+                sji, _frame_index(state), *(SlitPlace(starts, pixels, k)(step, ends) for k in (0, 1))
             )
         frame = _sji_frame(state)
         if frame is None or describe.role(sji) != "sji" or "slit x position" not in sji.meta:
@@ -1452,7 +1447,7 @@ class _RasterRoiSubsetState(RoiSubsetState):
             return super().to_mask(data, view)
         view = (slice(None),) * data.ndim if view is None else view
         types = getattr(data.coords, "world_axis_physical_types", None) or ()
-        angles = [i for i, kind in enumerate(types) if kind in _HPC]
+        angles = [i for i, kind in enumerate(types) if kind in HPC]
         if len(angles) != 2 or len(view) != data.ndim or not all(isinstance(s, slice) for s in view):
             return self.world.to_mask(data, view)
         # as glue does for a region of pixels, place one plane along the axes on which longitude and latitude do not
@@ -1528,6 +1523,46 @@ class _NewSubset(Command):
         edit = session.edit_subset_mode.edit_subset
         self.data_collection.remove_subset_group(self.group)
         session.edit_subset_mode.edit_subset = [group for group in edit if group is not self.group]
+
+
+def _signed(name):
+    """Whether the map ``name`` says which way by its sign: a velocity, not its width or error, or a red less blue wing."""
+    return ("velocity" in name or "blue" in name) and not any(word in name for word in ("stddev", "fwhm", "error"))
+
+
+def readable(layer, seen=()):
+    """
+    Give each map chosen as the attribute of ``layer`` 99 % limits, but 95 % to those of line fits, their velocities
+    aside, as a fit of noise can be thousands of km / s wide and as bright; those of a signed one (`_signed`) as far
+    each side of 0 at any percentage, blue toward us or where the blue wing is brighter, and those of bursts' labels
+    and quality flags from 0 to 1, any but 0 white; those then changed stay, as glue keeps each attribute's, and those
+    of the maps ``seen``.
+    """
+    seen, helper = set(seen), layer.attribute_lim_helper
+    set_limits = helper.set
+
+    def even(cache=True, **values):
+        # those glue takes at a percentage, each end cut alone; a change typed sets 'Custom' alone
+        if values.get("percentile", "Custom") != "Custom" and _signed(layer.attribute.label):
+            furthest = max(-values["lower"], values["upper"])
+            values.update(lower=-furthest, upper=furthest)
+        set_limits(cache=cache, **values)
+
+    def dress(cid):
+        signed = _signed(cid.label)
+        if cid not in seen:
+            seen.add(cid)
+            layer.percentile = 95 if "fit_model" in layer.layer.meta and not signed else 99
+            if not signed and layer.layer.get_component(cid).data.dtype.kind in "iu":  # nearly all 0, so are 99 %
+                layer.v_min, layer.v_max = 0, 1
+        if signed:
+            layer.cmap = RdBu_r
+        elif layer.cmap == RdBu_r:  # a session's is another object
+            layer.cmap = layer.layer.style.preferred_cmap or colormaps.members[0][1]  # as glue
+
+    helper.set = even
+    dress(layer.attribute)
+    layer.add_callback("attribute", dress)
 
 
 class QuicklookImageViewer(ImageViewer):
@@ -1761,8 +1796,6 @@ class QuicklookImageViewer(ImageViewer):
     @classmethod
     def __setgluestate__(cls, rec, context):
         """An analysis's map as it was, its other maps to open readable: a quicklook's panels come of its recipe."""
-        from glue_solar.sources.analysis import readable
-
         viewer = super().__setgluestate__(rec, context)
         for layer in viewer.state.layers:
             if layer.layer is viewer.state.reference_data:
@@ -2183,7 +2216,7 @@ def _cube_table(app, cube):
     else:
         t, s, w, y, x = describe.cube_axes(cube)
         name, core = cube.label.replace("&", "and"), cube.shape[w] // 2
-        if x in _axes_of(cube, "time") or cube.shape[x] == 1:
+        if x in axes_of(cube, "time") or cube.shape[x] == 1:
             # a slit raster's, as IRIS's maps: AIOMGG's steps are 16 slit pixels wide, and a sit-and-stare's one a sliver
             aspect = "auto"
         if t is not None and cube.shape[t] == 1:  # a SPICE raster's, whose steps have the times: no light curve
@@ -3972,8 +4005,6 @@ class _PointWindow(QTableWidget):
 
     def keyPressEvent(self, event):
         """Give the time and wavelength keys to the panel with the toolbar and blue frame, as before the click here."""
-        from glue_solar.tools import KEYS  # which imports this module
-
         area = self.parent().mdiArea()
         bar = getattr(getattr(area, "_solar_toolbar", None), "bar", None)
         if bar is None or event.modifiers() or event.key() not in KEYS:

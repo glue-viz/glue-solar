@@ -32,11 +32,13 @@ from astropy.wcs.wcsapi.wrappers import SlicedLowLevelWCS
 
 from glue_solar import describe
 from glue_solar.conftest import SCAN, find_irispy_test_file, int16_copy, int16_raster_copy
+from glue_solar.coordinates import HPC, GlueWCS
 from glue_solar.lines import rest_wavelength
+from glue_solar.linking import keep_hpc_linked, link_hpc
 from glue_solar.sources import analysis, moments
 from glue_solar.sources.doppler import doppler_image
 from glue_solar.sources.loaders import iris
-from glue_solar.sources.loaders.iris import _HPC, _GlueWCS, image_data, keep_hpc_linked, link_hpc, raster_data
+from glue_solar.sources.loaders.iris import image_data, raster_data
 from glue_solar.sources.moments import line_moments
 from glue_solar.sources.red_blue import red_blue_asymmetry
 from glue_solar.tests import helpers
@@ -225,7 +227,7 @@ def test_the_typed_velocity_range_and_cancel(app, qtbot, monkeypatch, scan_path)
     tree.ui.layerTree.set_selected_layers([raster])  # glue selects the dataset added
     answer(monkeypatch, "1402.77", accept=False)
     tree._actions[ACTION].trigger()
-    assert not iris._RUNNING  # no thread started
+    assert not analysis.RUNNING  # no thread started
     assert len(collection) == 3
 
 
@@ -301,7 +303,7 @@ def test_the_maps_ticked_are_their_functions_at_their_defaults(app, qtbot, monke
     tree.ui.layerTree.set_selected_layers([raster])  # glue selects a dataset added
     tree._actions[ACTION].trigger()
     assert enabled == [False] * 4
-    assert not iris._RUNNING
+    assert not analysis.RUNNING
     assert len(collection) == 4
 
 
@@ -535,7 +537,7 @@ def test_refusals_and_errors_show_why(app, qtbot, monkeypatch, scan_path, irispy
     monkeypatch.setattr(irispy.moments, "calculate_moments", Mock(side_effect=RuntimeError("irispy failed")))
     answer(monkeypatch, "1402.77")
     action.trigger()
-    qtbot.waitUntil(lambda: len(shown) == 10 and not iris._RUNNING)
+    qtbot.waitUntil(lambda: len(shown) == 10 and not analysis.RUNNING)
     assert shown[-1] == "Could not compute line maps\nirispy failed"
     assert app.statusBar().currentMessage() == ""
     assert len(collection) == 3
@@ -799,9 +801,9 @@ def test_a_pixel_profile_less_the_mean_spectrum_is_its_spectrum_less_numpys_nanm
     collection.append(data)
     tree.ui.layerTree.set_selected_layers([data])
     tree._actions[MEAN].trigger()
-    assert iris._RUNNING  # on glue-qt's worker
+    assert analysis.RUNNING  # on glue-qt's worker
     assert app.statusBar().currentMessage() == f"Computing the mean spectrum of {data.label}…"
-    qtbot.waitUntil(lambda: not iris._RUNNING, timeout=60_000)
+    qtbot.waitUntil(lambda: not analysis.RUNNING, timeout=60_000)
     said = f"pick '{cid.label} minus mean spectrum' as a layer's attribute to see it"  # no viewer shows it by itself
     said = "2 saturated samples are left out of the mean spectrum" if which == "window" else said
     assert app.statusBar().currentMessage() == f"{data.label}: {said}"
@@ -843,7 +845,7 @@ def test_subtracting_the_mean_spectrum_refuses_other_data_and_a_second_run(
     tree.ui.layerTree.set_selected_layers([raster])
     tree._actions[MEAN].trigger()
     refused(tree._actions[MEAN])  # while the first computes: hidden at once, the row still selected
-    qtbot.waitUntil(lambda: not iris._RUNNING)
+    qtbot.waitUntil(lambda: not analysis.RUNNING)
     refused(tree._actions[MEAN])  # subtracted already
     assert shown == [
         f"Could not subtract the mean spectrum\n{sji.label} is not an IRIS raster window.",
@@ -881,7 +883,7 @@ def test_moment_and_sliced_maps_export_with_their_coordinates_and_time(qtbot, mo
     maps = line_moments(raster, 1402.77)
     sliced = Data(
         label="sliced",  # a raster window at a wavelength, with each step's time
-        coords=_GlueWCS(SlicedLowLevelWCS(raster.coords._wcs, (slice(None), slice(None), 20))),
+        coords=GlueWCS(SlicedLowLevelWCS(raster.coords._wcs, (slice(None), slice(None), 20))),
         values=raster[raster.main_components[0]][..., 20],
         Time=raster["Time"][..., 20],
     )
@@ -897,8 +899,8 @@ def test_moment_and_sliced_maps_export_with_their_coordinates_and_time(qtbot, mo
                 with warnings.catch_warnings(action="ignore", category=FITSFixedWarning):  # MJDREF from TIME's DATEREF
                     wcs = WCS(hdu.header, fobj=hdus)
                 lon, lat = np.multiply(wcs.pixel_to_world_values(x, y), 3600)
-                np.testing.assert_allclose((lon + 648000) % 1296000 - 648000, world[_HPC[0]], rtol=0, atol=1e-9)
-                np.testing.assert_allclose(lat, world[_HPC[1]], rtol=0, atol=1e-9)
+                np.testing.assert_allclose((lon + 648000) % 1296000 - 648000, world[HPC[0]], rtol=0, atol=1e-9)
+                np.testing.assert_allclose(lat, world[HPC[1]], rtol=0, atol=1e-9)
             got, want = wcs.pixel_to_world(0, 0).frame, HighLevelWCSWrapper(data.coords).pixel_to_world(0, 0).frame
             assert got.obstime == want.obstime
             assert want.observer.separation_3d(got.observer) < 1 * u.m

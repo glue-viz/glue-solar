@@ -101,8 +101,8 @@ from astropy.wcs.wcsapi import HighLevelWCSWrapper, SlicedLowLevelWCS
 
 from sunpy.visualization.colormaps import cmlist
 
+from glue_solar.coordinates import WCS_LOCK, HeldWCS, LockedWCS
 from glue_solar.sources.dkist import DKISTWCS, STRICT_INVERSE
-from glue_solar.sources.loaders.iris import WCS_LOCK, _HeldWCS, _LockedWCS
 
 
 @cache
@@ -167,10 +167,10 @@ _original_reset_wcs = WCSAxes.reset_wcs
 
 def reset_wcs(self, wcs=None, *args, **kwargs):
     """
-    astropy's ``WCSAxes.reset_wcs``, holding the lock of a WCS that has one (`_HeldWCS`): its ``wcsset``, at each slice
+    astropy's ``WCSAxes.reset_wcs``, holding the lock of a WCS that has one (`HeldWCS`): its ``wcsset``, at each slice
     of an SST cube, frees what a profile worker's transform of the same WCS reads (#226, #251, astropy/astropy#19174).
     """
-    with wcs._held() if isinstance(wcs, _HeldWCS) else nullcontext():
+    with wcs._held() if isinstance(wcs, HeldWCS) else nullcontext():
         return _original_reset_wcs(self, wcs, *args, **kwargs)
 
 
@@ -252,7 +252,7 @@ def export_fits(filename, data, components=None, data_header=None, extensions=()
     if isinstance(data, Subset):
         mask = data.to_mask()
         data = data.data
-    ours = data_header is not None or hasattr(data.coords, "follows")  # `_GlueWCS`: others' meta may start so too
+    ours = data_header is not None or hasattr(data.coords, "follows")  # `GlueWCS`: others' meta may start so too
     settings = [f"{key} = {value}" for key, value in data.meta.items() if ours and str(key).startswith(SETTINGS)]
     solar = data_header is not None or bool(settings)
     if data_header is None:
@@ -398,7 +398,7 @@ def _hold_wcs_lock():
     @wraps(point)
     def locked_point(self, data):
         pair = self.reference_data, data
-        unlinked = any(isinstance(d.coords, WCS) and not isinstance(d.coords, _LockedWCS) for d in pair)
+        unlinked = any(isinstance(d.coords, WCS) and not isinstance(d.coords, LockedWCS) for d in pair)
         with nullcontext() if unlinked else WCS_LOCK:
             return point(self, data)
 

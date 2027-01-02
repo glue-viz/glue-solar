@@ -13,7 +13,11 @@ The modules
 In ``glue_solar``:
 
 - ``__init__.py``: ``setup``, the order of the data actions, and the last session, kept as glue quits.
+- ``coordinates.py``: the coordinates (WCS classes) of IRIS data and of datasets made here, their lock
+  and their record in a session, and the functions that link datasets. DKIST's and SST's classes are
+  beside their readers.
 - ``describe.py``: what a dataset is: its role, observation, times, axes and place.
+- ``linking.py``: the links between datasets, kept as datasets come and go.
 - ``quicklook.py``: the quicklook: its ``Coordinator``, panels, Point window, toolbar and sessions.
 - ``tools.py``: the tools and menus of the viewers' toolbars, and the keys (``KEYS``).
 - ``paths.py``: the path tools, and the diagrams of the data along a path.
@@ -28,6 +32,7 @@ In ``glue_solar/sources``:
 
 - ``iris.py``: the IRIS readers and exporters, and the entries to browse, link, open a quicklook and
   "shift pointing…".
+- ``browser.py``: the dialog of "Browse observations", which reads the files ticked in it.
 - ``sst.py`` and ``dkist.py``: the readers of SST cubes and of DKIST datasets.
 - ``maps.py`` and ``ndcube.py``: the readers of sunpy maps and of ``NDCube`` objects.
 - ``dkist_actions.py``: the data actions "Mosaic…", "Frame quality…" and "Download these frames…".
@@ -40,9 +45,8 @@ In ``glue_solar/sources``:
 In ``glue_solar/sources/loaders``:
 
 - ``scan.py``: groups the IRIS and SST files of a folder by observation, from their headers.
-- ``iris.py``: IRIS files as glue datasets, the links between datasets, and the browser's dialog.
+- ``iris.py``: IRIS files as glue datasets.
 - ``lazy.py``: IRIS values kept as the file's 16-bit integers, and scaled where glue reads them.
-- ``stack_spectrograms.py``: the coordinates of an IRIS raster or stack.
 
 When glue loads the plugin
 --------------------------

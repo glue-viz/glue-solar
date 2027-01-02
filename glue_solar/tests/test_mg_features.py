@@ -15,9 +15,10 @@ import astropy.units as u
 from astropy import constants
 
 from glue_solar.conftest import SCAN, find_irispy_test_file, int16_copy
-from glue_solar.sources import mg_features
+from glue_solar.linking import keep_hpc_linked, link_hpc
+from glue_solar.sources import analysis, mg_features
 from glue_solar.sources.loaders import iris
-from glue_solar.sources.loaders.iris import image_data, keep_hpc_linked, link_hpc, raster_data
+from glue_solar.sources.loaders.iris import image_data, raster_data
 from glue_solar.tests import helpers
 from glue_solar.tests.helpers import refused, run_action
 from glue_solar.tests.test_lazy import SJI
@@ -196,7 +197,7 @@ def test_a_rest_wavelength_set_is_k_s_and_h_s_moves_with_it(app, qtbot, monkeypa
     )
     assert shown == [f"Could not compute Mg II features\n{why}"]
     assert opened == []
-    assert not iris._RUNNING
+    assert not analysis.RUNNING
     with pytest.raises(ValueError, match="is not Mg II k's"):
         mg_features.mg_features(raster)
 
@@ -223,7 +224,7 @@ def test_the_lines_ticked_at_first_are_those_covered_and_the_typed_values(app, q
     tree.ui.layerTree.set_selected_layers([k])  # glue selects the dataset added
     answer(monkeypatch, accept=False)
     tree._actions[ACTION].trigger()
-    assert not iris._RUNNING  # no thread started
+    assert not analysis.RUNNING  # no thread started
     assert len(collection) == 5
 
 
@@ -251,7 +252,7 @@ def test_refusals_and_errors_show_why(app, qtbot, monkeypatch, irispy_test_files
     # and an error of irispy's, on the thread
     answer(monkeypatch, (0, 1))
     action.trigger()
-    qtbot.waitUntil(lambda: len(shown) == 7 and not iris._RUNNING)
+    qtbot.waitUntil(lambda: len(shown) == 7 and not analysis.RUNNING)
     maps, settings = "Could not compute Mg II features", "Could not apply the settings"
     assert [text.split("\n", 1)[0] for text in shown] == [maps] * 3 + [settings] * 3 + [maps]
     assert [text.split("\n", 1)[1] for text in shown] == [

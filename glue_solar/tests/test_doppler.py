@@ -16,11 +16,12 @@ from astropy import constants
 
 from glue_solar import describe
 from glue_solar.conftest import find_irispy_test_file, int16_copy
+from glue_solar.linking import keep_hpc_linked, link_hpc
 from glue_solar.quicklook import quicklook
 from glue_solar.sources import analysis
 from glue_solar.sources.doppler import doppler_image
 from glue_solar.sources.loaders import iris
-from glue_solar.sources.loaders.iris import image_data, keep_hpc_linked, link_hpc, raster_data
+from glue_solar.sources.loaders.iris import image_data, raster_data
 from glue_solar.tests import test_moments
 from glue_solar.tests.helpers import mouse, mouse_click, refused, run_action
 from glue_solar.tests.test_lazy import SJI
@@ -214,7 +215,7 @@ def test_refusals_and_errors_show_why(app, qtbot, monkeypatch, scan_path, irispy
     monkeypatch.setattr(analysis, "read", Mock(side_effect=RuntimeError("unreadable")))
     answer(monkeypatch, "1402.77")
     action.trigger()
-    qtbot.waitUntil(lambda: len(shown) == 6 and not iris._RUNNING)
+    qtbot.waitUntil(lambda: len(shown) == 6 and not analysis.RUNNING)
     maps, settings = "Could not compute line maps", "Could not apply the settings"
     assert [text.split("\n", 1)[0] for text in shown] == [maps, maps, settings, settings, settings, maps]
     span = f"{raster.label} (1398.63 to 1405.75 Å)"

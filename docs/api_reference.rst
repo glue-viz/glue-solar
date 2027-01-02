@@ -7,6 +7,9 @@ API Reference
 .. automodapi:: glue_solar.sources.iris
    :no-inheritance-diagram:
 
+.. automodapi:: glue_solar.sources.browser
+   :no-inheritance-diagram:
+
 .. automodapi:: glue_solar.sources.maps
    :no-inheritance-diagram:
 
@@ -33,6 +36,9 @@ API Reference
    :skip: coordinator
    :skip: Coordinator
    :skip: QuicklookImageViewer
+
+.. automodapi:: glue_solar.linking
+   :no-inheritance-diagram:
 
 .. automodapi:: glue_solar.lines
    :no-inheritance-diagram:

@@ -35,12 +35,14 @@ from astropy.modeling.fitting import TRFLSQFitter
 
 import glue_solar
 from glue_solar import describe
+from glue_solar.coordinates import WCS_LOCK
 from glue_solar.fitters import GaussianConstantFitter, VoigtConstantFitter, _component, line_rests
 from glue_solar.glue_patches import _get_fitter
 from glue_solar.lines import GROUND_LINES, main_lines
+from glue_solar.linking import keep_hpc_linked, link_hpc
 from glue_solar.sources import analysis, fit_maps
 from glue_solar.sources.loaders import iris
-from glue_solar.sources.loaders.iris import WCS_LOCK, keep_hpc_linked, link_hpc, raster_data
+from glue_solar.sources.loaders.iris import raster_data
 from glue_solar.tests.helpers import add_component, click, fit_settings
 
 LINE = (1401.9, 1403.7)  # Si IV 1402.77, in Angstrom: seven of the window's 0.25 Å samples
@@ -101,9 +103,9 @@ def run(app, qtbot, tools):
     collection, (data, _) = app.data_collection, fit_maps._viewer_fit(tools)
     count = len(collection)
     tools.button_fit_every.click()
-    assert iris._RUNNING  # on glue-qt's worker
+    assert analysis.RUNNING  # on glue-qt's worker
     assert app.statusBar().currentMessage() == f"Fitting every spectrum of {data.label}…"
-    qtbot.waitUntil(lambda: len(collection) == count + 1 and not iris._RUNNING, timeout=60_000)
+    qtbot.waitUntil(lambda: len(collection) == count + 1 and not analysis.RUNNING, timeout=60_000)
     qtbot.waitUntil(lambda: not app.findChildren(QtWidgets.QProgressDialog))  # closed once done
     return collection[-1]
 
@@ -981,7 +983,7 @@ def test_cancel_adds_nothing(app, qtbot, monkeypatch, scan_path):
     cancel.click()
     pressed.set()
     # after the chunk being fitted, which a slow runner takes seconds over
-    qtbot.waitUntil(lambda: not iris._RUNNING and not app.findChildren(QtWidgets.QProgressDialog), timeout=60000)
+    qtbot.waitUntil(lambda: not analysis.RUNNING and not app.findChildren(QtWidgets.QProgressDialog), timeout=60000)
     assert len(collection) == 1
     assert shown == [f"Could not fit the line maps\nThe line fit maps of {raster.label} are being computed."]
     assert app.statusBar().currentMessage() == ""
@@ -997,12 +999,12 @@ def test_the_fit_of_every_spectrum_ends_with_its_window(qtbot, monkeypatch, scan
     gone, starts = threading.Event(), irispy.fitting.estimate_starting_values
     monkeypatch.setattr(irispy.fitting, "estimate_starting_values", lambda *args: gone.wait(60) and starts(*args))
     tools.button_fit_every.click()
-    [worker] = iris._RUNNING
+    [worker] = analysis.RUNNING
     results = []
     worker.result.connect(results.append)
     app.destroyed.connect(lambda: gone.set())
     qtbot.addWidget(app._reset_session())  # as Open Session and 'Restore last session' replace it
-    qtbot.waitUntil(lambda: not iris._RUNNING, timeout=60000)
+    qtbot.waitUntil(lambda: not analysis.RUNNING, timeout=60000)
     assert results == [None]  # canceled, not fitted to the end
 
 
@@ -1044,7 +1046,7 @@ def test_refusals_show_why(app, qtbot, monkeypatch, scan_path):
         f"{raster.label} has no rest wavelength: set one with 'Set rest wavelength…'.",
     ]
     assert len(collection) == 1
-    assert not iris._RUNNING
+    assert not analysis.RUNNING
 
 
 def test_a_km_s_fit_of_a_layer_not_the_reference_data_is_refused(app, qtbot, monkeypatch, scan_path):
@@ -1065,4 +1067,4 @@ def test_a_km_s_fit_of_a_layer_not_the_reference_data_is_refused(app, qtbot, mon
     )
     assert shown == [f"Could not fit the line maps\n{refusal}"]
     assert len(app.data_collection) == 2
-    assert not iris._RUNNING
+    assert not analysis.RUNNING

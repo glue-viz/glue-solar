@@ -63,10 +63,12 @@ from astropy.time import Time
 
 from glue_solar import describe
 from glue_solar.actions import actions_on, takes
+from glue_solar.coordinates import HPC, SlitPlace, axes_of, slit_lines
 from glue_solar.glue_patches import stop_playing
 from glue_solar.lines import KM_S, _icon, rest_wavelength
 from glue_solar.paths import PathData, PathTool, SlopeTool, open_path, reuse_path, reused, save_path, sky_at, typed_path
 from glue_solar.quicklook import (
+    KEYS,
     QuicklookImageViewer,
     _across,
     _check_cut,
@@ -89,9 +91,8 @@ from glue_solar.quicklook import (
     shared_toolbar,
 )
 from glue_solar.sources import analysis
-from glue_solar.sources.dkist import DKISTData, _frame_axis, _held_axes, _slit, _SlitPlace, _time_axes
+from glue_solar.sources.dkist import DKISTData, _frame_axis, _held_axes, _time_axes
 from glue_solar.sources.iris import _write_ecsv
-from glue_solar.sources.loaders.iris import _HPC, _axes_of
 from glue_solar.sources.loaders.lazy import RawComponent
 
 _WATCHED = ("reference_data", "x_att", "y_att", "slices")
@@ -1273,7 +1274,7 @@ def _dkist_name(data):
 def _footprint(data, when):
     """
     ``data``, a DKIST dataset, at its frame nearest the time ``when``, its middle one for None, from its gWCS and its
-    headers' times alone, no FITS file read: its outline, and of a spectrograph raster each step's slit (`_slit`,
+    headers' times alone, no FITS file read: its outline, and of a spectrograph raster each step's slit (`slit_lines`,
     as the pair quicklook draws it) and that at ``when``, none past half a cadence, each as lines' helioprojective
     longitude and latitude (arcsec), a line a row, or None; None where it has no outline in its frames.
     """
@@ -1283,14 +1284,14 @@ def _footprint(data, when):
         offsets = abs(data._frames[0] - when)
         index = np.unravel_index(np.argmin(offsets), offsets.shape)
         timed = offsets[index] <= describe.half_cadence(data._frames[0].ravel())
-    if not set(_HPC) <= set(data.coords.world_axis_physical_types):
+    if not set(HPC) <= set(data.coords.world_axis_physical_types):
         return None
-    moves, step = _axes_of(data, *_HPC), _frame_axis(data)
-    table = _slit(data, step, {axis: int(index[axis]) for axis in _held_axes(data) & moves})
+    moves, step = axes_of(data, *HPC), _frame_axis(data)
+    table = slit_lines(data, step, {axis: int(index[axis]) for axis in _held_axes(data) & moves})
     if table is not None:
         slit, starts, pixels = table
         steps, ends = np.arange(len(starts))[:, None], [-0.5, data.shape[slit] - 0.5]
-        lon, lat = (_SlitPlace(starts, pixels, k)(steps, ends) for k in (0, 1))
+        lon, lat = (SlitPlace(starts, pixels, k)(steps, ends) for k in (0, 1))
         outline = [np.r_[v[:, 0], v[::-1, 1], v[:1, 0]][None] for v in (lon, lat)]
         return outline, (lon, lat), [v[[index[step]]] for v in (lon, lat)] if timed else None
     spatial = sorted(moves - _time_axes(data) - _held_axes(data))
@@ -1310,7 +1311,7 @@ def _on_view(state, lon, lat):
     """
     data = state.reference_data
     types, units = list(data.coords.world_axis_physical_types), data.coords.world_axis_units
-    lon, lat = (u.Quantity(v, u.arcsec).to_value(units[types.index(kind)]) for v, kind in zip((lon, lat), _HPC))
+    lon, lat = (u.Quantity(v, u.arcsec).to_value(units[types.index(kind)]) for v, kind in zip((lon, lat), HPC))
     x, y = describe.frame_pixels(data, _frame_index(state), lon.ravel(), lat.ravel())
     if state.x_att.axis != data.ndim - 1:  # a frame shown transposed
         x, y = y, x
@@ -2507,7 +2508,7 @@ def _play_key(session):
 
 
 # The keys glue-solar gives viewers (`glue_solar.setup`), as glue-qt's keyboard shortcuts: functions of the session
-KEYS = {
+KEYS |= {
     QtCore.Qt.Key_D: partial(_frame_key, -1),
     QtCore.Qt.Key_F: partial(_frame_key, 1),
     QtCore.Qt.Key_A: partial(_wavelength_key, -1),

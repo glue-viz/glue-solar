@@ -5,8 +5,8 @@ How the IRIS readers work
 =========================
 
 ``glue_solar/sources/iris.py`` registers the IRIS Level 2 data factory used by
-"File → Open Data Set" and the "Browse observations…" menu action.
-The implementation under ``glue_solar/sources/loaders`` has five responsibilities:
+"File → Open Data Set" and the "Browse observations…" menu action. Five modules do the work, the first
+three in ``glue_solar/sources/loaders``:
 
 1. ``scan.py`` reads primary headers to group standard IRIS filenames by observation.
    It does not load science arrays while browsing.
@@ -22,16 +22,16 @@ The implementation under ``glue_solar/sources/loaders`` has five responsibilitie
    ``LazyData`` answers glue's sampled statistics, such as color limits, from a count of the raw
    values, NaN left out as glue leaves it out.
    ``RawStack`` stacks scans along a new leading axis without copying them.
-4. ``stack_spectrograms.py`` puts irispy's gWCS of a raster window on glue's axes, one world axis
-   for each pixel axis: wavelength, latitude and longitude, and for a stack the scan number, on
-   which the longitude and latitude depend. irispy's gWCS finds a raster step from its time, which
-   glue's links never give; here the step is the one whose slit passes nearest the place. irispy
-   refuses to combine scans whose detector grids differ, so an analysis takes one wavelength axis for
-   a stack.
-5. ``iris_loader.ui`` and ``QtIRISImporter`` present the observation and spectral-window
-   selection dialog, which scans the folder and reads the selection on glue-qt's worker
-   thread: the datasets are built there without a hub, and ``browse_iris`` adds them on the
-   GUI thread.
+4. ``glue_solar/coordinates.py``: its ``RasterWCS`` puts irispy's gWCS of a raster window on glue's
+   axes, one world axis for each pixel axis: wavelength, latitude and longitude, and for a stack the
+   scan number, on which the longitude and latitude depend. irispy's gWCS finds a raster step from its
+   time, which glue's links never give; here the step is the one whose slit passes nearest the place.
+   irispy refuses to combine scans whose detector grids differ, so an analysis takes one wavelength
+   axis for a stack.
+5. ``glue_solar/sources/browser.py``: its ``QtIRISImporter``, laid out in ``browser.ui``, presents the
+   observation and spectral-window selection dialog, which scans the folder and reads the selection on
+   glue-qt's worker thread: the datasets are built there without a hub, and ``browse_iris`` adds them on
+   the GUI thread.
 
 ``irispy`` remains responsible for instrument detection, FITS interpretation, metadata
 normalization, units, and each input cube's WCS and exposure times. The Glue adapter keeps

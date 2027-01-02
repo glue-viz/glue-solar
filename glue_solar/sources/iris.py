@@ -24,22 +24,15 @@ from astropy.wcs.wcsapi import HighLevelWCSWrapper
 
 from glue_solar import describe
 from glue_solar.actions import application, layer_action
+from glue_solar.coordinates import HPC, GlueWCS, NorthUp
 from glue_solar.glue_patches import export_fits
+from glue_solar.linking import days_apart, keep_hpc_linked
 from glue_solar.quicklook import PERCENTILE, _pick_sjis, _pick_windows, add_note, coordinator, quicklook
-from glue_solar.regrid import _NorthUp
 from glue_solar.sources import analysis
+from glue_solar.sources.browser import QtIRISImporter, last_directory
 from glue_solar.sources.bursts import _shift_events
 from glue_solar.sources.dkist import DKISTData
-from glue_solar.sources.loaders.iris import (
-    _HPC,
-    QtIRISImporter,
-    _GlueWCS,
-    days_apart,
-    iris_data,
-    keep_hpc_linked,
-    last_directory,
-    mosaic_data,
-)
+from glue_solar.sources.loaders.iris import iris_data, mosaic_data
 from glue_solar.sources.loaders.scan import _is_supported_file, _primary_header, strip_pooch
 
 __all__ = [
@@ -219,7 +212,7 @@ def _linked_note(data_collection):
     """
     groups, bare = [], []  # of helioprojective coordinates, and with none
     for data in data_collection:
-        if set(_HPC) & set(getattr(data.coords, "world_axis_physical_types", None) or ()):
+        if set(HPC) & set(getattr(data.coords, "world_axis_physical_types", None) or ()):
             groups.append({data})
         elif data.ndim > 1:  # not a table or a curve
             bare.append(data)
@@ -267,16 +260,16 @@ def _ask_offset(data, chosen):
 
 
 def _source(data, data_collection):
-    """The furthest dataset ``data`` is made from (`_GlueWCS.follows`) still in ``data_collection``, else ``data``."""
+    """The furthest dataset ``data`` is made from (`GlueWCS.follows`) still in ``data_collection``, else ``data``."""
     loaded = {other.uuid: other for other in data_collection}
     return next((loaded[uuid] for uuid in reversed(data.coords.follows) if uuid in loaded), data)
 
 
 def _check_iris(data):
     """Raise why ``data`` has no IRIS coordinates to shift, or is a north-up grid, fixed on the sky."""
-    if not isinstance(data.coords, _GlueWCS):
+    if not isinstance(data.coords, GlueWCS):
         raise ValueError(f"{data.label} has no IRIS coordinates to shift: shift the IRIS data against it instead.")
-    if isinstance(data.coords._wcs, _NorthUp):
+    if isinstance(data.coords._wcs, NorthUp):
         raise ValueError(f"{data.label} is a grid fixed on the sky: shift the image shown on it instead.")
 
 
@@ -306,7 +299,7 @@ def shift_pointing_iris(data, data_collection):
         return
     shifted = {other.uuid for other in data_collection if describe.same_file(data, other)}  # one slit, one pointing
     for other in data_collection:
-        coords = other.coords if isinstance(other.coords, _GlueWCS) else None
+        coords = other.coords if isinstance(other.coords, GlueWCS) else None
         follows = other.meta.get("pointing_follows", ()) if coords is None else coords.follows
         if other.uuid in shifted or shifted.intersection(follows):
             if coords is None:
@@ -332,13 +325,13 @@ def export_iris_fits(filename, data, components=None):
     maps = data.data if isinstance(data, Subset) else data
     coords = maps.coords
     types = list(getattr(coords, "world_axis_physical_types", ()))
-    if maps.ndim != 2 or set(types) != set(_HPC):
+    if maps.ndim != 2 or set(types) != set(HPC):
         raise ValueError(
             f"{maps.label} is not a 2-D map on helioprojective coordinates alone; an image cut from a cube can have a "
             "time or wavelength too. glue's 'FITS (1 component/HDU)' exports it without them."
         )
     y, x = np.indices(maps.shape)
-    world, axes = coords.pixel_to_world_values(x, y), [types.index(kind) for kind in _HPC]  # longitude, latitude
+    world, axes = coords.pixel_to_world_values(x, y), [types.index(kind) for kind in HPC]  # longitude, latitude
     lonlat = np.stack([u.Unit(coords.world_axis_units[i]).to(u.deg, world[i]) for i in axes], -1)
     table = fits.BinTableHDU(np.array([(lonlat,)], dtype=[("COORDS", float, lonlat.shape)]), name="WCS-TABLE")
     frame = HighLevelWCSWrapper(coords).pixel_to_world(0, 0).frame

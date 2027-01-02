@@ -42,7 +42,7 @@ links the datasets named in ``others``, such as a map or an SST cube, and leaves
 made. ``others=data_collection`` links every dataset seen from about the same place, as "Link
 helioprojective coordinates" does::
 
-    from glue_solar.sources.loaders.iris import link_hpc
+    from glue_solar.linking import link_hpc
 
     data_collection.add_link(link_hpc(data_collection))  # the IRIS data
     data_collection.add_link(link_hpc(data_collection, others=[aia_map]))  # and a map, aia_map
