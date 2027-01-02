@@ -940,12 +940,15 @@ def _from_folder(path, folder):
         return os.path.abspath(path)
 
 
+class _Stopped(Exception):
+    """Raised out of irispy's read of a stack's files."""
+
+
 def _raster_windows_data(files, windows=None, stack=False, stop=None, step=None, lazy=True):
     """
     `raster_data` by window name, from one read of each file for every window, which maps each file once; None once
-    ``stop``, a `threading.Event`, is set between files, or before a stack's are read together; ``step()`` is called
-    after each file. Not ``lazy``, as with
-    `LAZY` off.
+    ``stop``, a `threading.Event`, is set between files; ``step()`` is called after each file, and for a stack once
+    more, as irispy reads them together. Not ``lazy``, as with `LAZY` off.
     """
     from irispy.io import read_raster
 
@@ -975,10 +978,19 @@ def _raster_windows_data(files, windows=None, stack=False, stop=None, step=None,
             if step is not None:
                 step()
         if stack:
-            # shortcut: neither stopped nor counted by ``step``, most of a stack's load: irispy's ``progress`` could
-            if stop is not None and stop.is_set():
+
+            def followed(paths):
+                for path in paths:
+                    if stop is not None and stop.is_set():
+                        raise _Stopped
+                    yield path
+                    if step is not None:
+                        step()
+
+            try:
+                cubes = read_raster(plain, spectral_windows=windows, lazy=lazy, progress=followed)
+            except _Stopped:
                 return None
-            cubes = read_raster(plain, spectral_windows=windows, lazy=lazy)
     scaling = scaling if lazy else dict.fromkeys(scaling)
     if stack:
         scans = {window: [_stack_data(window, cube, read, scaling[window])] for window, cube in cubes.items()}
@@ -1417,8 +1429,9 @@ def _load(load, observations, picks, stack, shown, stop, report):
     for i, kind, name in picks:
         if kind == "raster":
             windows.setdefault(i, []).append(name)
-    # one step per file, and one for the color limits
-    files = sum(len(observations[i].rasters) for i in windows) + sum(kind != "raster" for _, kind, _ in picks) + 1
+    # one step per file, two per file of a stack (`_raster_windows_data`), and one for the color limits
+    rasters_of = [len(observations[i].rasters) for i in windows]
+    files = sum(2 * n if stack and n > 1 else n for n in rasters_of) + sum(kind != "raster" for _, kind, _ in picks) + 1
     done = itertools.count(1)
 
     def step():

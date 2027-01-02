@@ -257,8 +257,8 @@ def test_load_reads_a_file_at_a_time_off_the_gui_thread(dialog, qtbot, monkeypat
     assert dialog.result() == QDialog.Accepted
     assert [files for files, _ in reads] == [*reads[2][0], reads[2][0]]  # each file, then irispy's of them together
     assert on_gui == [False, False, False, True]  # the reads, then the result
-    # from the scan's 100%, the slit-jaw file, each raster file, then the color limits
-    assert progress == [(0, False), (25, False), (50, False), (75, False), (100, False)]
+    # from the scan's 100%, the slit-jaw file, each raster file, each again as irispy reads them, then the color limits
+    assert progress == [(value, False) for value in (0, 16, 33, 50, 66, 83, 100)]
     assert [data.ndim for data in dialog.datasets] == [3, 4]
 
 
@@ -298,6 +298,31 @@ def test_stop_keeps_every_window_of_a_raster_read_in_full(dialog, qtbot, monkeyp
     assert len(reads) == last
     assert dialog.result() == QDialog.Accepted
     assert [name for _, _, name, _ in dialog.loaded] == ["C II 1336", "Mg II k 2796"]
+
+
+@pytest.mark.parametrize(("pressed", "loaded"), [(1, []), (2, ["C II 1336", "Mg II k 2796"])])
+def test_stop_while_irispy_reads_a_stack_s_files_waits_for_the_one_it_is_in(
+    dialog, qtbot, monkeypatch, pressed, loaded
+):
+    tick(dialog, "C II", "Mg II k")
+    dialog.stack.setChecked(True)
+    opened = []
+
+    def read(files, *, progress=None, **kwargs):
+        def pressing(paths):
+            for path in progress(paths):
+                opened.append(path)
+                if len(opened) == pressed:
+                    from_the_worker(dialog.cancel, "click")
+                yield path
+
+        return read_raster(files, progress=pressing, **kwargs)
+
+    monkeypatch.setattr("irispy.io.read_raster", read)
+    load_selected(qtbot, dialog)
+    assert len(opened) == pressed
+    assert [name for _, _, name, _ in dialog.loaded or []] == loaded  # the last file read, the stack is in full
+    assert dialog.status.text() == ("" if loaded else "Nothing was loaded")
 
 
 def test_stop_before_a_stack_s_files_are_read_together_loads_nothing(dialog, qtbot, monkeypatch):
