@@ -33,8 +33,8 @@ from sunpy.visualization.colormaps import cmlist
 # Before anything of glue-solar registers with glue
 if not qtpy.QT6:
     message = (
-        f"glue-solar needs Qt 6 (PyQt6), not {qtpy.API_NAME} on Qt {qtpy.QT_VERSION}: install PyQt6, and set "
-        "QT_API=pyqt6 where PyQt5 is installed too, as qtpy takes it first"
+        f"glue-solar needs Qt 6 (PyQt6), not {qtpy.API_NAME} on Qt {qtpy.QT_VERSION}: install PyQt6, and "
+        "leave QT_API unset or set it to pyqt6"
     )
     logger.error(message)  # glue logs a plugin that fails to load only at info level, which it does not show
     raise RuntimeError(message)
