@@ -4,6 +4,7 @@ files: what glue gets of irispy's own calls.
 """
 
 import gzip
+import traceback
 
 import glue.config
 import numpy as np
@@ -310,7 +311,8 @@ def test_the_action_shows_the_observations_drift_and_adds_the_window_without_it(
     collection, tree, shown, accept = app.data_collection, app._layer_widget, [], [False, True]
 
     def answer(dialog):
-        assert not iris._RUNNING  # the worker that measured it ended
+        assert "_add" not in {frame.name for frame in traceback.extract_stack()}  # the worker's slot has returned
+        qtbot.waitUntil(lambda: not iris._RUNNING)  # the worker ends in the dialog's event loop, if not before
         [canvas] = dialog.findChildren(FigureCanvasQTAgg)
         canvas.draw()
         shown.append((dialog.findChild(QtWidgets.QLabel).text(), canvas.figure.axes[0]))
@@ -385,7 +387,9 @@ def test_the_raster_files_of_an_observation_are_found_beside_its_own(tmp_path, d
     for path, copy in zip(drift_paths, cached):
         copy.write_bytes(path.read_bytes())
     assert _raster_files(raster_data(cached[1:], ["Si IV 1394"])[0]) == (cached[1:], tuple(cached))
-    [alone] = raster_data([first.rename(tmp_path / "scan.fits")], ["Si IV 1394"])
+    scan = tmp_path / "scan.fits"
+    scan.write_bytes(first.read_bytes())  # not renamed: Windows renames no file mapped into memory
+    [alone] = raster_data([scan], ["Si IV 1394"])
     assert _raster_files(alone) == ([tmp_path / "scan.fits"], (tmp_path / "scan.fits",))
 
 
