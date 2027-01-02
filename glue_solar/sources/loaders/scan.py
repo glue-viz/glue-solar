@@ -30,7 +30,7 @@ _FITS = (".fits", ".fits.gz")
 _LONGEST = 1 * u.day
 
 
-def _gzipped(path):
+def gzipped(path):
     """Whether the file ``path`` is gzipped, by its first bytes rather than its name."""
     with open(path, "rb") as file:
         return file.read(2) == b"\x1f\x8b"
@@ -41,7 +41,7 @@ def _primary_header(path):
     The primary header of the FITS file ``path``, gzipped or not. astropy's ``getheader`` decompresses all of a
     gzipped file to find where the next HDU starts.
     """
-    with gzip.open(path) if _gzipped(path) else open(path, "rb") as stream:
+    with gzip.open(path) if gzipped(path) else open(path, "rb") as stream:
         # as astropy does: a header is read up to its END card, so any other file would be read to its end
         if stream.read(6) != b"SIMPLE":
             raise OSError(f"{path} is not a FITS file")
@@ -112,10 +112,10 @@ class Observation:
 
 def _obsid_description(obsid):
     try:
-        from irispy.obsid import ObsID
+        from irispy.obsid import ObservingMode
 
-        return ObsID(int(obsid))["raster_fulldesc"]
-    except Exception:  # noqa: BLE001 - only OBSID versions 36/38/40 decode
+        return ObservingMode(obsid)["full_description"]
+    except ValueError:  # an OBSID with no OBS table, as a calibration's, or not a number, as an SST cube's
         return ""
 
 

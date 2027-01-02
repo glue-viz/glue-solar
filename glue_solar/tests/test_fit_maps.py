@@ -15,7 +15,7 @@ import weakref
 
 import dask.local
 import dask.multiprocessing
-import irispy.utils.fitting
+import irispy.fitting
 import numpy as np
 import pytest
 from glue.core.fitters import PolynomialFitter
@@ -692,8 +692,8 @@ def test_the_profile_fit_of_a_window_maps_every_spectrum_into_one_linked_dataset
 def test_saturated_samples_are_left_out_of_the_fits(app, qtbot, monkeypatch, scan_path, calls, once):
     """
     A sample at the Level 2 ceiling, 16182 DN, a lower bound only, is left out of each spectrum's fit and its start,
-    irispy's ``starts_from_model`` of the masked cube; the window's mean, whose other pixels are not saturated there,
-    keeps it in its Profile fit, which says so.
+    irispy's ``estimate_starting_values`` of the masked cube; the window's mean, whose other pixels are not saturated
+    there, keeps it in its Profile fit, which says so.
     """
     [raster] = raster_data([scan_path], ["Si IV 1403"])
     peak = np.argmin(np.abs(describe.wavelengths(raster)[0] - 1402.77))
@@ -705,9 +705,9 @@ def test_saturated_samples_are_left_out_of_the_fits(app, qtbot, monkeypatch, sca
     tools = profile(app, raster)
     fitted = fit(qtbot, tools)
     assert (fitted.meta["saturated"], fitted.meta["partly_saturated"]) == (0, 1)
-    handed, starts = [], irispy.utils.fitting.starts_from_model
+    handed, starts = [], irispy.fitting.estimate_starting_values
     monkeypatch.setattr(
-        irispy.utils.fitting, "starts_from_model", lambda *args: handed.append((*args, starts(*args))) or handed[-1][2]
+        irispy.fitting, "estimate_starting_values", lambda *args: handed.append((*args, starts(*args))) or handed[-1][2]
     )
     run(app, qtbot, tools)
     [call] = calls
@@ -886,11 +886,11 @@ def test_a_stack_s_scans_are_fitted_together_a_chunk_a_task(app, qtbot, monkeypa
     keep_hpc_linked(collection)
     tools = profile(app, stack)
     fit(qtbot, tools)
-    # irispy's maps_from_fit runs without WCS_LOCK, as test_linking's analyses (#311)
+    # irispy's make_fit_maps runs without WCS_LOCK, as test_linking's analyses (#311)
     entered, fit_maps_ = [], fit_maps._fit_maps
 
     def trace(frame, event, arg):
-        if event == "call" and frame.f_code.co_name == "maps_from_fit":
+        if event == "call" and frame.f_code.co_name == "make_fit_maps":
             entered.append(WCS_LOCK._is_owned())
 
     def traced(*args):  # on glue-qt's Worker, a QThread, which threading.setprofile_all_threads does not reach
@@ -994,8 +994,8 @@ def test_the_fit_of_every_spectrum_ends_with_its_window(qtbot, monkeypatch, scan
     app.data_collection.append(raster)
     tools = profile(app, raster)
     fit(qtbot, tools)
-    gone, starts = threading.Event(), irispy.utils.fitting.starts_from_model
-    monkeypatch.setattr(irispy.utils.fitting, "starts_from_model", lambda *args: gone.wait(60) and starts(*args))
+    gone, starts = threading.Event(), irispy.fitting.estimate_starting_values
+    monkeypatch.setattr(irispy.fitting, "estimate_starting_values", lambda *args: gone.wait(60) and starts(*args))
     tools.button_fit_every.click()
     [worker] = iris._RUNNING
     results = []

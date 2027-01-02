@@ -92,9 +92,9 @@ def _wrapped(wcs, world):
 def _is_repeat(name):
     """
     Whether a pixel axis named ``name`` is that of a raster's repeats: a DKIST dataset's repeats or measurements
-    (``DPNAMEn``), or the scans of irispy's cube, 'raster' alone, as DKIST names its steps 'raster scan step number'.
+    (``DPNAMEn``), or the scans of irispy's cube, 'scan' alone, as DKIST names its steps 'raster scan step number'.
     """
-    return name == "raster" or "measurement" in name or "repeat" in name
+    return name == "scan" or "measurement" in name or "repeat" in name
 
 
 def glue_order(wcs, shape, names=()):
@@ -281,7 +281,7 @@ class DKISTWCS(BaseLowLevelWCS, HighLevelWCSMixin):
             off = (np.rint(pixel[p]) < 0) | (np.rint(pixel[p]) > size - 1)  # as Ravel rounds
             inputs[p], past = np.where(off, np.clip(pixel[p], 0, size - 1), pixel[p]), past | off
         for p, name in enumerate(self._names):
-            if name == "raster":  # irispy gives a pointing and time at whole scans only, and WCSAxes asks between them
+            if name == "scan":  # irispy gives a pointing and time at whole scans only, and WCSAxes asks between them
                 inputs[p] = np.rint(pixel[p])
         with self._lock:
             world = _wrapped(self._wcs, self._wcs.pixel_to_world_values(*inputs))

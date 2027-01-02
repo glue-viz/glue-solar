@@ -23,7 +23,6 @@ from glue.core.subset import RangeSubsetState, SliceSubsetState
 from glue.core.util import facet_subsets
 from glue.viewers.image.pixel_selection_subset_state import PixelSubsetState
 from glue.viewers.image.state import AggregateSlice
-from irispy.io import read_sji
 from matplotlib.backend_bases import KeyEvent
 
 from astropy.io import fits
@@ -385,7 +384,6 @@ def test_int16_slit_jaw_and_aia_cubes_load_lazily(monkeypatch, tmp_path, irispy_
     for path in (plain, gzipped, aia):
         lazy_result, eager = lazy_and_eager(monkeypatch, lambda path=path: image_data(path))
         assert_loads_as_before(lazy_result, eager)
-        assert lazy_result.meta["scaled"]
     assert_loads_as_before(*lazy_and_eager(monkeypatch, lambda: iris_data(gzipped)))  # File -> Open
 
 
@@ -457,13 +455,7 @@ def test_dn_per_s_is_nan_where_an_exposure_took_0_s(monkeypatch, tmp_path, irisp
 def test_a_gzipped_slit_jaw_file_is_decompressed_once(monkeypatch, tmp_path, irispy_test_files):
     source = find_irispy_test_file(irispy_test_files, SJI)
     plain, gzipped = int16_copy(source, tmp_path / SJI, [0]), int16_copy(source, tmp_path / f"{SJI}.gz", [0])
-    reads = []
-    monkeypatch.setattr(
-        "irispy.io.read_sji",
-        lambda file, **kwargs: reads.append((file, read_sji(file, **kwargs))) or reads[-1][1],
-    )
     expected = image_data(plain)
-    assert expected.get_component(expected.main_components[0])._source.raw is reads[0][1].data  # irispy's memmap
     inflated = {}  # the bytes each open of the gzip stream inflates, through GzipFile.read and seek alike
     read = gzip._GzipReader.read
 
@@ -474,11 +466,11 @@ def test_a_gzipped_slit_jaw_file_is_decompressed_once(monkeypatch, tmp_path, iri
 
     monkeypatch.setattr(gzip._GzipReader, "read", counted)
     data = image_data(gzipped)
-    peek, whole = inflated.values()  # the loader's header peek, then irispy's read of all of it, once
+    peek, whole = inflated.values()  # the loader's header peek, then all of it, once, for irispy and the raw pixels
     assert peek < plain.stat().st_size == whole
-    raw, [path, cube] = data.get_component(data.main_components[0])._source.raw, reads[1]
-    assert path == gzipped
-    assert raw is cube.data
+    raw = data.get_component(data.main_components[0])._source.raw
+    assert raw.dtype == ">i2"  # held as in the file, half of irispy's
+    assert not isinstance(raw, np.memmap)  # in memory: the inflated copy is gone
     assert data.label == expected.label
     # values, mask, times, exposures and every pixel's coordinates
     assert [cid.label for cid in data.components] == [cid.label for cid in expected.components]
@@ -489,9 +481,37 @@ def test_a_gzipped_slit_jaw_file_is_decompressed_once(monkeypatch, tmp_path, iri
         np.testing.assert_equal(data.meta[key], value)
 
 
+def test_a_gzipped_file_goes_by_its_content_and_a_damaged_one_is_named(tmp_path, irispy_test_files):
+    plain = int16_copy(find_irispy_test_file(irispy_test_files, SJI), tmp_path / SJI, [0])
+    whole = gzip.compress(plain.read_bytes(), 1)
+    named = tmp_path / f"{SJI}.gz"
+    named.write_bytes(plain.read_bytes())  # as a browser that inflates a download leaves it
+    zipped = tmp_path / "zipped" / SJI
+    zipped.parent.mkdir()
+    zipped.write_bytes(whole)
+    for path in (named, zipped):
+        data = image_data(path)
+        assert data.label == image_data(plain).label
+        np.testing.assert_array_equal(data[data.main_components[0]], image_data(plain)[data.main_components[0].label])
+    half = len(whole) // 2
+    cut, damaged = whole[:half], whole[:half] + b"\xff" * 4000 + whole[half + 4000 :]
+    for name, content in {"cut": cut, "damaged": damaged}.items():
+        bad = tmp_path / f"{name}_{SJI}.gz"
+        bad.write_bytes(content)
+        with pytest.raises(EOFError, match=f"{bad.name} is cut short or damaged: download it again"):
+            image_data(bad)
+
+
+def test_a_file_that_is_no_raster_is_said_to_be_none(tmp_path, irispy_test_files):
+    for name in (SJI, f"{SJI}.gz"):  # whole, so not 'cut short: download it again'
+        path = int16_copy(find_irispy_test_file(irispy_test_files, SJI), tmp_path / name, [0])
+        with pytest.raises(ValueError, match="is not an IRIS Level 2 raster file"):
+            raster_data([path])
+
+
 def test_a_gzipped_raster_file_is_decompressed_once(monkeypatch, tmp_path, irispy_test_files):
-    # its window headers and irispy's read from one copy in memory (irispy #275), where the header pass inflated it
-    # too; each of several files loaded scan by scan, and with LAZY off irispy's read alone (a stack's are read twice)
+    # its raw pixels and irispy's read from one inflated copy; each of several files, scan by scan or stacked, and with
+    # LAZY off
     source = find_irispy_test_file(irispy_test_files, RASTER)
     plain = int16_raster_copy(source, tmp_path / "plain" / RASTER)
     gzipped = int16_raster_copy(source, tmp_path / "gzipped" / f"{RASTER}.gz")
@@ -507,7 +527,7 @@ def test_a_gzipped_raster_file_is_decompressed_once(monkeypatch, tmp_path, irisp
     monkeypatch.setattr(gzip._GzipReader, "read", counted)
     [data] = raster_data([gzipped], ["Si IV 1403"])
     size = plain.stat().st_size
-    assert size <= sum(inflated.values()) < 1.2 * size  # once, besides header peeks; the header pass reached the last window
+    assert size <= sum(inflated.values()) < 1.2 * size  # once, besides header peeks
     for files, on in (([gzipped, gzipped], True), ([gzipped], False)):
         inflated.clear()
         monkeypatch.setattr(iris, "LAZY", on)

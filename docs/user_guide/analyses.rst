@@ -57,8 +57,8 @@ within it.
      - Attributes
    * - Line moments
      - ``<label> moments <rest>``
-     - ``intensity``, the sum over the velocities, in DN / s; ``centroid`` and ``width``, in
-       Angstrom; ``velocity`` and ``velocity_width``, in km / s
+     - ``intensity``, the sum over the velocities, in DN / s; ``centroid`` and ``stddev``, in
+       Angstrom; ``velocity`` and ``stddev_velocity``, in km / s
    * - Doppler image
      - ``<label> Doppler image <rest>``
      - ``red - blue <v> km / s`` at 10, 20, 30, 40 and 50 km / s
@@ -68,37 +68,43 @@ within it.
 
 **Line moments** are irispy's line moments of the wavelengths within the velocities. With continuum
 windows, each spectrum's background is fitted first, a constant to one window or a straight line to
-more, and subtracted. Without them, any continuum adds to every map. ``width`` is the standard
-deviation about the centroid, not the full width at half maximum, which is 2.355 times it for a
-Gaussian. Mg II h and k and C II are optically thick, so their centroid and width are proxies for
-the plasma's motions and broadening, not measurements of them.
+more, and subtracted. Without them, any continuum adds to every map, and a background below zero, as
+some files have, takes from it. ``stddev`` is the line's width, the standard deviation about the
+centroid, not the full width at half maximum, which is 2.355 times it for a Gaussian. Mg II h and k and
+C II are optically thick, so their centroid and width are proxies for the plasma's motions and
+broadening, not measurements of them.
+
+Negative samples count as they are, so that noise adds nothing to the intensity on average. Many faint
+lines then have no velocity or width: both are NaN where the intensity is not above zero or the centroid
+is outside the velocities, and the width also where noise makes the variance negative. Narrower
+velocities and continuum windows leave fewer such pixels, and a :ref:`line fit
+<glue_solar_users_guide_iris_line_fit_maps>` often works better there.
 
 **Error maps** add ``<map> error``: the photon and read noise of each sample, propagated by irispy.
-They are statistical only and unreliable below a signal-to-noise ratio of about 5. They are refused
-for a rebinned window, whose bins would each get the noise of one sample.
+They are statistical only, and too large for the width of a faint line. They are refused for a
+rebinned window, whose bins would each get the noise of one sample.
 
 **Doppler images**, as CRISPEX makes them, are the red wing less the blue wing, each interpolated at
 rest × (1 ± v / c): positive where the red wing is brighter, as for a redshift of an emission line. In
 an absorption line, that is a blueshift.
 
-**Red-blue asymmetry** is irispy's red-blue asymmetry of the wavelengths within 1 Å of the rest
-wavelength. It is the mean of the red wing, 30 to 55 km / s above the peak, less that of the blue
-wing as far below, over the peak. The wings and step are those of SolarSoft's iris_xfiles. It is
-positive for excess red emission. ``quality`` is 0 where it is computed, else 1 with no data within
-55 km / s of the rest wavelength, 2 where the profile still rises at the edge of that range, 3 with too
-few samples, 4 where the interpolation fails, 5 for a peak of zero, 6 where over a fifth of a wing is
-missing and 8 where a sample is saturated. The peak is the brightest sample within 55 km / s of the rest wavelength: on Mg II and
-C II, the brighter of the two about the central reversal. A cosmic ray in a wing of a faint line can
-give an asymmetry well beyond ±1.
+**Red-blue asymmetry** is irispy's: the mean of the red wing, 30 to 55 km / s above the peak, less
+that of the blue wing as far below, over the peak. The wings are those of SolarSoft's iris_xfiles. It
+is positive for excess red emission, and negative samples count as they are. ``quality`` is 0 where
+it is computed, else 1 with no data within 55 km / s of the rest wavelength, 2 where the profile still
+rises at the edge of that range, 5 for a peak not above zero, 6 where a sample of a wing is missing
+and 8 where one of a wing or that range is saturated. The peak is that of the brightest sample within
+55 km / s of the rest wavelength and the two beside it: on Mg II and C II, the brighter of the two about
+the central reversal. A cosmic ray in a wing of a faint line can give an asymmetry well beyond ±1.
 
 The velocities are on the uncorrected Level 2 wavelength scale. To correct them, set a rest
 wavelength measured on a line at rest (see "Rest wavelength from a measured line" under
 `Line fit maps`_).
 
-A line moments pixel is NaN where every sample within the velocities is missing, or one there is
+Every line moments map is NaN where every sample within the velocities is missing, or one there is
 saturated (see :ref:`Missing and saturated samples <glue_solar_users_guide_iris_saturation>`).
-Any other missing sample counts as 0, so lowers its intensity. The red-blue asymmetry leaves missing
-samples out, and is NaN where ``quality`` is not 0. A Doppler image pixel is NaN
+Any other missing sample counts as 0, so lowers its intensity. The red-blue asymmetry is NaN where
+``quality`` is not 0, as with a missing sample in a wing (6). A Doppler image pixel is NaN
 where either sample it interpolates between is missing or saturated. The status bar counts the
 saturated pixels of the line moments.
 
@@ -145,7 +151,9 @@ The result, such as ``<label> Moffat fit <rest>``, holds for each line ``i`` its
 ``integrated_intensity_i``. Then comes ``quality``: 0 for a good fit, 1 for none (too few samples),
 2 where the fitter did not converge, 3 where a parameter stopped at a bound and 4 where the spectrum
 has samples left out, missing or saturated. Then comes each parameter of the model. Each map but
-``quality`` has ``<map> error``, from the fit's covariance. Where the lines' rest wavelengths differ, the
+``quality`` has ``<map> error``, from the fit's covariance. It is NaN where a fixed or tied parameter
+enters the map, and where the covariance holds no error, as for a line so narrow that it lies between two
+samples: a fit of noise, though its ``quality`` can be 0. Where the lines' rest wavelengths differ, the
 name gives each line's in order, such as ``C II 1336 … Gaussian + Gaussian fit 1334.5326 + 1335.7079``, as
 does ``meta['fit_rest_wavelengths']``, with ``None`` for a background.
 
@@ -219,22 +227,24 @@ multiplying. For C II 1334.53 Å and its 1335.66 and 1335.71 Å blend:
 2. Tie ``mean_2`` to ``mean_1`` by 1.1300, and ``mean_3`` to ``mean_1`` by 1.1753.
 3. Give each amplitude the lower bound 0, press "OK", drag over 1334.1 to 1336.2 Å and press "Fit".
 
-The report under the button gives each parameter, then each line's ``center_i``, its ``velocity_i`` and
-the rest wavelength that is from, its ``fwhm_velocity_i`` and its ``integrated_intensity_i``, as the maps
-of "Fit every spectrum" do. Each has its standard deviation, from the fit's covariance, unless a fixed or
-tied parameter enters it. The report starts with "Not converged", and why, where the fitter gave up: try
-another range, or give starts. The fit is drawn over the spectrum in a darker shade of its color, with
-each line on the background dashed; "Clear" removes them. Once the spectrum changes, as where the point
-moves, the curves go and the report, which stays, says so, or the fit of "Fit every spectrum" there
-takes their place. A line without a start begins at one of the most prominent peaks: emission peaks only
-where each such line's amplitude has a lower bound of 0 or more, and absorption peaks only where each
-has an upper bound of 0 or less. One whose center has bounds begins within them. Each line then starts
-at its peak among the samples nearer its center than any other line's, so give a blend's lines starts or
-ties. Lines whose centers are tied are fitted twice, the second time from the centers the first fit found, and
-the closer fit kept. A line on its own whose amplitude has no start and no bounds is fitted in emission and in
-absorption, and the closer fit kept; how far each fit's center is from its start, where you gave one,
-counts too. Give the amplitude a lower bound of 0 for emission alone. The fit can be made with the x
-unit in a length, such as Å, or in ``km / s``, the starts, bounds and separations then in it.
+The report under the button gives each parameter, then each line's ``center_i``, its ``velocity_i``
+and the rest wavelength that is from, its ``fwhm_velocity_i`` and its ``integrated_intensity_i``, as
+the maps of "Fit every spectrum" do. Each has its standard deviation, from the fit's covariance,
+unless a fixed or tied parameter enters it or the covariance holds none. The report starts with "Not
+converged", and why, where the fitter gave up: try another range, or give starts. The fit is drawn
+over the spectrum in a darker shade of its color, with each line on the background dashed; "Clear"
+removes them. Once the spectrum changes, as where the point moves, the curves go and the report,
+which stays, says so, or the fit of "Fit every spectrum" there takes their place. A line without a
+start begins at one of the most prominent peaks: emission peaks only where each such line's
+amplitude has a lower bound of 0 or more, and absorption peaks only where each has an upper bound of
+0 or less. One whose center has bounds begins within them. Each line then starts at its peak among
+the samples nearer its center than any other line's, so give a blend's lines starts or ties. Lines
+whose centers are tied are fitted twice, the second time from the centers the first fit found, and
+the closer fit kept. A line on its own whose amplitude has no start and no bounds is fitted in
+emission and in absorption, and the closer fit kept; how far each fit's center is from its start,
+where you gave one, counts too. Give the amplitude a lower bound of 0 for emission alone. The fit
+can be made with the x unit in a length, such as Å, or in ``km / s``, the starts, bounds and
+separations then in it.
 
 **Saving a model.** "Save…" in Settings writes the components and every start, "Fixed", bound, tie
 and rest wavelength to a file, and "Open…" reads one back. Its values are in the x unit it was made in, its
@@ -343,7 +353,8 @@ The table is a text file of two columns, separated by spaces or commas, after an
 line and ``#`` comments. The first column is the quantity, such as log10 of the electron density in
 cm⁻³. The second is the theoretical ratio there, monotonic in it, such as one computed with CHIANTI.
 The maps' ratio is interpolated on the table. The result,
-``<numerator> / <denominator> <name>``, holds ``ratio`` and the quantity, NaN where the ratio lies
+``<numerator> / <denominator> <name>``, holds ``ratio``, NaN where the denominator is not above 0 and
+negative where the numerator is, as line maps can be, and the quantity, NaN where the ratio lies
 outside the table's.
 
 The O IV preset takes CHIANTI's ratio, which fiasco computes at the densities and the temperature
@@ -371,8 +382,9 @@ Mg II features
 3. Press OK.
 
 irispy's Mg II feature search, after Pereira et al. (2013), finds each line's center, k3 or h3, at
-its central reversal, and its blue and red emission peaks, k2v and k2r or h2v and h2r. The result,
-``<label> Mg II features``, has for each feature:
+its central reversal, and its blue and red emission peaks, k2v and k2r or h2v and h2r, the highest
+within 50 km / s on either side of the center. The result, ``<label> Mg II features``, has for each
+feature:
 
 - ``<feature>_velocity``, in km / s from the line's rest wavelength, on the uncorrected Level 2
   wavelength scale;
@@ -414,16 +426,18 @@ such as ``time`` against ``intensity``, or ``coordinate.Tx`` against ``coordinat
      - irispy's search for bright events in an image
    * - A burst pixel
      - The mean over the velocities, ±50 km / s of Si IV 1402.77 Å, in DN / s, reaches the threshold,
-       but stays below 10 times their median, a particle-hit test ("off" turns it off). A threshold
-       left blank is irispy's default, scaled by the effective area at the observation's date.
+       but stays below 10 times their median, a particle-hit test ("off" turns it off). The threshold is
+       for a pixel of the window, so data summed by 2 need twice that of data not summed. Left blank, it
+       is irispy's default, 500 DN / s for data summed by 2 in wavelength on 2013-10-22, scaled by the
+       window's summing and by the effective area at its date.
      - 10 standard deviations above its frame's median, unless changed.
    * - A burst
      - Pixels that touch, diagonally too; on a sit-and-stare raster, in time too.
      - Pixels that touch within a frame, diagonally too, 2 or more unless changed.
    * - Table columns
-     - ``label``, ``raster`` (a stack's scan) and ``npix``; the ``step``, ``y``, ``time``,
+     - ``label``, ``scan``, of a stack, and ``n_pixels``; the ``step``, ``slit_row``, ``time``,
        ``coordinate.Tx``, ``coordinate.Ty`` and ``intensity`` of its brightest pixel
-     - ``label``, ``frame``, ``npix`` and ``threshold``; the ``y``, ``x``, ``time``,
+     - ``label``, ``frame``, ``n_pixels`` and ``threshold``; the ``y``, ``x``, ``time``,
        ``coordinate.Tx``, ``coordinate.Ty`` and ``intensity`` of its brightest pixel
 
 On a slit-jaw image, 10 standard deviations are a quick look: on active-region data they find bursts

@@ -73,7 +73,7 @@ def test_frame_time_tool_follows_the_sliders(app, irispy_test_files):
     assert tool.label.text() == f"{clock[5]} · exp {exposure[5]:.4g} s"
     # the whole line too, whose end a slit-jaw panel beside three others cuts
     assert tool.label.toolTip().startswith(f"{tool.label.text()}\n{stamp[5]} UTC\n")
-    assert f"PZT offset {sji.meta['pztx'][5]:.2f}″, {sji.meta['pzty'][5]:.2f}″" in tool.label.toolTip()
+    assert f"PZT offset {sji.meta['PZT x offset'][5]:.2f}″, {sji.meta['PZT y offset'][5]:.2f}″" in tool.label.toolTip()
 
     viewer.state.x_att = sji.pixel_component_ids[0]  # exposure against slit spans the whole sequence
     shortest, longest = f"{exposure.min():.4g}", f"{exposure.max():.4g}"

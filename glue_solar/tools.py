@@ -595,12 +595,17 @@ class FrameTimeTool(Tool, HubListener):
 
 
 def _pointing(meta, frame):
-    """The SJI pointing of one frame, or nothing when several frames or no pointing are shown."""
-    if not isinstance(frame, int | np.integer) or "pztx" not in meta:
+    """
+    The pointing of one frame of a slit-jaw image, or the center alone of an AIA cutout's or Hinode/SOT image's; nothing
+    when several frames or no pointing are shown.
+    """
+    if not isinstance(frame, int | np.integer) or "xcenix" not in meta:
         return ""
+    center = f"FOV center {meta['xcenix'][frame]:.2f}″, {meta['ycenix'][frame]:.2f}″"
+    if "PZT x offset" not in meta:
+        return center
     return (
-        f"PZT offset {meta['pztx'][frame]:.2f}″, {meta['pzty'][frame]:.2f}″; "
-        f"FOV center {meta['xcenix'][frame]:.2f}″, {meta['ycenix'][frame]:.2f}″; "
+        f"PZT offset {meta['PZT x offset'][frame]:.2f}″, {meta['PZT y offset'][frame]:.2f}″; {center}; "
         f"slit at x = {meta['slit x position'][frame]:.1f} px"
     )
 

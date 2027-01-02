@@ -7,9 +7,9 @@ import glue.config
 import numpy as np
 import pytest
 from glue.core import Data
+from irispy.calibration import apply_radiometric_calibration
+from irispy.dust import remove_dust as irispy_remove_dust
 from irispy.io import read_raster, read_sji
-from irispy.utils.dust import remove_dust as irispy_remove_dust
-from irispy.utils.spectrograph import radiometric_calibration as irispys_calibration
 from qtpy import QtWidgets
 
 from astropy.io import fits
@@ -79,7 +79,7 @@ def test_the_action_adds_irispys_dust_removed_slit_jaw_image_linked_and_no_viewe
     assert dust.label == label
     name = sji.main_components[0].label  # its values', as the slit-jaw image's
     assert [(cid.label, dust.get_component(cid).units) for cid in dust.main_components] == [
-        (name, "DN_IRIS_SJI_1400"),  # its passband's DN, as irispy reads it
+        (name, "DN_IRIS_SJI_FUV"),  # its passband's DN, as irispy reads it
         (f"{name} mask", ""),
         ("Time", ""),
         ("Exposure time", "s"),
@@ -142,7 +142,7 @@ def test_the_radiance_is_irispys_radiometric_calibration(app, request, which, wi
     assert raster.get_component(radiance).units == "erg / (Angstrom s sr cm2)"
     assert raster.get_component(factor).units == "erg / (Angstrom DN sr cm2)"
     assert not any(raster.get_component(factor).data.strides[:-1])  # one spectrum held
-    direct = irispys_calibration(read_raster(path, spectral_windows=[window])[window][0])
+    direct = apply_radiometric_calibration(read_raster(path, spectral_windows=[window])[window][0])
     values, kept = raster[radiance], ~direct.mask
     np.testing.assert_array_equal(np.isnan(values), direct.mask)
     np.testing.assert_allclose(values[kept], direct.data[kept], rtol=1e-6, atol=0)

@@ -22,8 +22,9 @@ from glue_solar.sources.loaders.iris import SAMPLED_EXPOSURE, _add_time, _GlueWC
 
 __all__ = ["bursts_iris", "si_iv_bursts", "sji_bursts"]
 
-# irispy's defaults: the half-width averaged about Si IV 1402.77 Å in km / s and the particle-hit test factor; the
-# slit-jaw threshold in standard deviations and the fewest pixels of an event
+SI_IV = 1402.77 * u.AA  # the line irispy has a default threshold for
+# irispy's defaults: the half-width averaged about it in km / s and the particle-hit test factor; the slit-jaw threshold
+# in standard deviations and the fewest pixels of an event
 VELOCITY_RANGE = 50.0
 MEDIAN_FACTOR = 10.0
 SIGMA_FACTOR = 10.0
@@ -49,10 +50,8 @@ def _crop(data, velocity_range):
     The wavelength pixels of ``data`` from the first to the last within ``velocity_range`` km / s of Si IV 1402.77 Å, a
     pixel wider at either end, so irispy picks the same within them; raises why for none.
     """
-    from irispy.utils.bursts import _SI_IV
-
     wavelengths, _ = describe.wavelengths(data)
-    velocity = (wavelengths * u.AA).to_value(u.km / u.s, equivalencies=u.doppler_optical(_SI_IV))
+    velocity = (wavelengths * u.AA).to_value(u.km / u.s, equivalencies=u.doppler_optical(SI_IV))
     inside = np.flatnonzero(np.abs(velocity) <= velocity_range)
     if not inside.size:
         raise ValueError(
@@ -103,9 +102,9 @@ def _shift_events(table, offset):
 
 def _si_iv_bursts(data, crop, threshold, velocity_range, median_factor):
     """`si_iv_bursts` given ``crop`` of the wavelength pixels; on any thread."""
-    from irispy.spectrograph import SpectrogramCube
-    from irispy.utils.bursts import find_si_iv_bursts
-    from irispy.utils.constants import DN_UNIT
+    from irispy.bright_events import find_bright_spectral_events
+    from irispy.constants import DN_UNIT
+    from irispy.spectrograph import SGCube
 
     labels, tables = [], []
     for k, scan in enumerate(np.ndindex(data.shape[:-3])):  # each scan of a stack, as that scan alone gives them
@@ -118,25 +117,25 @@ def _si_iv_bursts(data, crop, threshold, velocity_range, median_factor):
         # a time for a regridded gap's NaT, which irispy's gwcs cannot convert; its NaN values give no burst
         times = Time(np.where(np.isnat(times), np.nanmin(data[data.id["Time"], (..., 0, 0)]), times), scale="utc")
         meta = _irispy_meta(data, scan)
-        cube = SpectrogramCube(
+        cube = SGCube(
             values,
             SlicedLowLevelWCS(data.coords._wcs, rows),
             unit=DN_UNIT[meta.detector_band],
-            mask=np.isnan(values),
             meta=meta.slice[rows[len(scan) :]],  # irispy's, with each step's exposure time
         )
         cube.extra_coords.add("time", 0, times, physical_types="time")
-        found, events = find_si_iv_bursts(
+        found, events = find_bright_spectral_events(
             cube,
             threshold=None if threshold is None else threshold * u.DN / u.s,
+            rest_wavelength=SI_IV,
             velocity_range=[-velocity_range, velocity_range] * u.km / u.s,
-            median_factor=median_factor,
+            max_mean_to_median=median_factor,
         )
         # numbered on through the scans, as irispy numbers a sequence's
         count = sum(len(table) for table in tables)
         labels.append(np.where(found.data > 0, found.data + count, 0))
         events["label"] += count
-        events["raster"] = k
+        events["scan"] = k
         tables.append(events)
     maps = analysis.dataset(data, f"{data.label} bursts")
     maps.meta.update(
@@ -152,16 +151,16 @@ def _si_iv_bursts(data, crop, threshold, velocity_range, median_factor):
 def si_iv_bursts(data, threshold=None, velocity_range=VELOCITY_RANGE, median_factor=MEDIAN_FACTOR):
     """
     irispy's UV bursts in ``data``, an IRIS raster window of one scan covering Si IV 1402.77 Å or a stack of its
-    scans, by ``find_si_iv_bursts``, as a list of two datasets: a map of their labels on the window's scans, raster
-    steps and slit pixels, and a table of them; a stack's scan by scan, its labels numbered on from the previous
+    scans, by ``find_bright_spectral_events``, as a list of two datasets: a map of their labels on the window's scans,
+    raster steps and slit pixels, and a table of them; a stack's scan by scan, its labels numbered on from the previous
     scan's. How a burst is found is in :ref:`UV bursts <glue_solar_users_guide_iris_bursts>`.
 
     The map, ``<label> bursts``, has ``label``, 0 outside bursts and 1 to N for the N bursts, ``Time``, that of each
     raster step, and ``meta`` with the observation's ``OBSID`` and ``STARTOBS``, ``bursts_threshold``, irispy's in
-    DN / s per wavelength bin, ``bursts_velocity_range`` and ``bursts_median_factor``. The table,
-    ``<label> burst events``, has irispy's columns a row a burst: ``label``, ``raster``, the scan, ``npix``, and the
-    ``step``, ``y``, ``time``, ``coordinate.Tx``, ``coordinate.Ty`` and ``intensity`` of its brightest pixel; and the
-    map's ``meta``.
+    DN / s per wavelength pixel, ``bursts_velocity_range`` and ``bursts_median_factor``. The table,
+    ``<label> burst events``, has irispy's columns a row a burst: ``label``, ``scan``, ``n_pixels``, and the ``step``,
+    ``slit_row``, ``time``, ``coordinate.Tx``, ``coordinate.Ty`` and ``intensity`` of its brightest pixel; and the map's
+    ``meta``.
 
     Parameters
     ----------
@@ -169,8 +168,9 @@ def si_iv_bursts(data, threshold=None, velocity_range=VELOCITY_RANGE, median_fac
         An IRIS raster window of one scan, (raster step, slit, wavelength), or a stack of its scans, (scan, raster
         step, slit, wavelength).
     threshold : float, optional
-        In DN / s per wavelength bin of data summed by 2 in wavelength, which irispy scales by the data's summing; None
-        for irispy's, 500 DN / s scaled by the effective area at the observation's date, a stack's first scan's.
+        In DN / s per wavelength pixel, as the data are summed; None for irispy's: 500 DN / s of data summed by 2 in
+        wavelength, scaled by the data's summing and by the effective area at the observation's date, a stack's first
+        scan's.
     velocity_range : float
         The half-width averaged, in km / s.
     median_factor : float or None
@@ -197,7 +197,7 @@ def sji_bursts(data, sigma_factor=SIGMA_FACTOR, min_pixels=MIN_PIXELS):
     The cube, ``<label> bursts``, has ``label``, 0 outside bursts and 1 to N for the N bursts, the image's ``Time``
     and ``meta``, its per-frame pointing included, so that the time sync and the helioprojective links reach it, and
     ``bursts_sigma_factor`` and ``bursts_min_pixels``. The table, ``<label> burst events``, has irispy's columns a row
-    a burst: ``label``, ``frame``, ``npix``, the frame's ``threshold``, and the ``y``, ``x``, ``time``,
+    a burst: ``label``, ``frame``, ``n_pixels``, the frame's ``threshold``, and the ``y``, ``x``, ``time``,
     ``coordinate.Tx``, ``coordinate.Ty`` and ``intensity`` of its brightest pixel; and the observation's ``OBSID`` and
     ``STARTOBS`` and those parameters in ``meta``.
 
@@ -206,9 +206,9 @@ def sji_bursts(data, sigma_factor=SIGMA_FACTOR, min_pixels=MIN_PIXELS):
     ValueError
         For other data than a 1400 Å slit-jaw image.
     """
+    from irispy.bright_events import find_bright_image_events
+    from irispy.constants import DN_UNIT
     from irispy.sji import SJICube
-    from irispy.utils.bursts import find_bright_image_events
-    from irispy.utils.constants import DN_UNIT
 
     if not _is_sji(data):
         raise ValueError(f"{data.label} is not an IRIS slit-jaw image.")
@@ -222,7 +222,7 @@ def sji_bursts(data, sigma_factor=SIGMA_FACTOR, min_pixels=MIN_PIXELS):
         values = data[data.main_components[0], rows]  # scaled float32, NaN where missing
         wcs = SlicedLowLevelWCS(data.coords._wcs, rows)
         # a dict: irispy's own meta keeps the shape of every frame
-        cube = SJICube(values, wcs, unit=unit, mask=np.isnan(values), meta=dict(data.meta))
+        cube = SJICube(values, wcs, unit=unit, meta=dict(data.meta))
         found, events = find_bright_image_events(cube, sigma_factor=sigma_factor, min_pixels=min_pixels)
         count = sum(len(table) for table in tables)  # numbered on through the frames, as irispy numbers them
         labels[rows] = np.where(found.data > 0, found.data + count, 0)
@@ -258,7 +258,7 @@ def _ask(data, sji):
         form.addRow("Fewest pixels of a burst:", pixels)
         return (sigma.value(), pixels.value()) if analysis.accepted(dialog, form) else None
     threshold = QtWidgets.QLineEdit(objectName="threshold", placeholderText="irispy's, from the effective area")
-    form.addRow("Threshold [DN / s, summed by 2]:", threshold)
+    form.addRow("Threshold [DN / s per pixel]:", threshold)
     velocity = QtWidgets.QDoubleSpinBox(objectName="velocity_range", decimals=1, maximum=1000, suffix=" km / s")
     velocity.setValue(VELOCITY_RANGE)
     form.addRow("Velocities averaged, ±:", velocity)

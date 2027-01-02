@@ -6,16 +6,16 @@ gets of irispy's labels and events, of a scan or a stack.
 import gc
 import weakref
 
-import irispy.utils.bursts
+import irispy.bright_events
 import numpy as np
 import pytest
 from glue.core import Data
 from glue.core.subset import RangeSubsetState
 from glue_qt.viewers.table import TableViewer
 from glue_qt.viewers.table.data_viewer import DataTableModel
+from irispy.bright_events import find_bright_image_events, find_bright_spectral_events
 from irispy.io import read_raster, read_sji
 from irispy.sji import SJICube
-from irispy.utils.bursts import find_bright_image_events, find_si_iv_bursts
 from qtpy import QtCore, QtWidgets
 
 import astropy.units as u
@@ -70,49 +70,49 @@ def test_a_raster_window_gives_irispys_labels_and_events_linked_and_the_labels_i
     [raster] = raster_data([path])
     collection = app.data_collection
     collection.append(raster)
-    opened = answer(monkeypatch, threshold=" 80 ")
+    opened = answer(monkeypatch, threshold=" 40 ")
     labels, table = run(app, qtbot, raster, 3)
     assert opened == [{"threshold": "", "velocity_range": 50.0, "median_factor": 10.0}]
     [[viewer]] = app.viewers  # glue's Image viewer of the labels, none of the table
     assert viewer.state.layers[0].attribute is labels.main_components[0]
     cube = read_raster(path)["Si IV 1403"][0]
-    direct, events = find_si_iv_bursts(cube, threshold=80 * u.DN / u.s)
+    direct, events = find_bright_spectral_events(cube, threshold=40 * u.DN / u.s)
     assert_irispys(labels, table, direct, events)
     assert (labels.label, table.label) == (f"{raster.label} bursts", f"{raster.label} burst events")
     assert labels.meta == {
         "OBSID": raster.meta["OBSID"],
         "STARTOBS": raster.meta["STARTOBS"],
-        "bursts_threshold": 40.0,  # irispy's, for data not summed in wavelength
+        "bursts_threshold": 40.0,
         "bursts_velocity_range": 50.0,
         "bursts_median_factor": 10.0,
     }
     # with the offset its coordinates include, and the datasets whose shifts move them
     assert table.meta == {**labels.meta, "pointing_offset": [0.0, 0.0], "pointing_follows": [labels.uuid, raster.uuid]}
-    assert [cid.label for cid in table.main_components] == ["label", "raster", "npix", "step", "y", *POSITION]
+    assert [cid.label for cid in table.main_components] == ["label", "scan", "n_pixels", "step", "slit_row", *POSITION]
     # on the raster's steps and slit pixels, their helioprojective coordinates linked with the others'
     assert labels.shape == raster.shape[:2]
     for cid, raster_cid in zip(labels.world_component_ids, raster.world_component_ids):
         np.testing.assert_allclose(labels[cid], raster[raster_cid, (..., 0)], rtol=0, atol=1e-9)
     assert link_hpc(collection) == []
     # the typed velocities and the median test off
-    answer(monkeypatch, threshold="80", velocity_range=30.0, median_factor=0.0)
+    answer(monkeypatch, threshold="40", velocity_range=30.0, median_factor=0.0)
     labels, table = run(app, qtbot, raster, 6, "_01")
     assert (labels.meta["bursts_velocity_range"], labels.meta["bursts_median_factor"]) == (30.0, None)
     speeds = [-30, 30] * u.km / u.s
-    direct, events = find_si_iv_bursts(
-        cube, threshold=80 * u.DN / u.s, velocity_range=speeds, median_factor=None
+    direct, events = find_bright_spectral_events(
+        cube, threshold=40 * u.DN / u.s, velocity_range=speeds, max_mean_to_median=None
     )
     assert_irispys(labels, table, direct, events)
     # 'IRIS: shift pointing…' moves the table's coordinates as the map's
     raster.coords.pointing_offset = (5.0, -3.0)
-    shifted = si_iv_bursts(raster, 80, 30.0, None)[1]
+    shifted = si_iv_bursts(raster, 40, 30.0, None)[1]
     np.testing.assert_allclose(shifted["coordinate.Tx"], table["coordinate.Tx"] + 5, rtol=0, atol=1e-9)
     np.testing.assert_allclose(shifted["coordinate.Ty"], table["coordinate.Ty"] - 3, rtol=0, atol=1e-9)
     raster.coords.pointing_offset = (0.0, 0.0)
     # irispy's threshold, left blank, which finds none here
     answer(monkeypatch)
     labels, table = run(app, qtbot, raster, 0, "_02")
-    direct, events = find_si_iv_bursts(cube)
+    direct, events = find_bright_spectral_events(cube)
     assert_irispys(labels, table, direct, events)
     assert labels.meta["bursts_threshold"] == events.meta["threshold"].value
 
@@ -122,7 +122,7 @@ def test_the_event_table_opens_in_a_table_viewer(app, irispy_test_files):
     assert installed == glue_patches.needs_table_time_workaround()  # probes glue-qt's own method
     assert not glue_patches.needs_table_time_workaround(glue_patches.get_filter_mask)
     [raster] = raster_data([find_irispy_test_file(irispy_test_files, SI_IV)])
-    _, table = si_iv_bursts(raster, threshold=80)
+    _, table = si_iv_bursts(raster, threshold=40)
     app.data_collection.append(table)
     # glue-qt 0.4.2 alone: "argument of type 'numpy.datetime64' is not iterable"
     viewer = app.new_data_viewer(TableViewer, data=table)
@@ -155,7 +155,7 @@ def test_the_event_table_opens_in_a_table_viewer(app, irispy_test_files):
 def assert_each_scans(labels, table, paths, **parameters):
     """
     ``labels`` and ``table`` of a stack are those of each scan of ``paths`` loaded alone, the labels numbered on
-    through the scans and ``raster`` the scan, and its threshold each scan's within 0.2%.
+    through the scans and ``scan`` the scan, and its threshold each scan's within 0.2%.
     """
     count = 0
     for k, path in enumerate(paths):
@@ -167,7 +167,7 @@ def assert_each_scans(labels, table, paths, **parameters):
         np.testing.assert_array_equal(labels["label"][k], np.where(alone["label"] > 0, alone["label"] + count, 0))
         for maps, at in ((labels, k), (alone, ...)):
             np.testing.assert_array_equal(maps["Time"][at], scan["Time"][..., 0])
-        rows, shifted = table["raster"] == k, {"label": events["label"] + count, "raster": np.full(events.size, k)}
+        rows, shifted = table["scan"] == k, {"label": events["label"] + count, "scan": np.full(events.size, k)}
         for cid in events.main_components:
             expected = shifted.get(cid.label, events[cid])
             np.testing.assert_array_equal(table[cid.label][rows], expected, err_msg=cid.label)
@@ -187,7 +187,7 @@ def test_a_stack_gives_each_scans_labels_and_events(app, qtbot, monkeypatch, sta
     answer(monkeypatch, threshold="5", median_factor=0.0)
     labels, table = run(app, qtbot, stack, 12)
     assert labels.shape == stack.shape[:-1]
-    assert sorted(set(table["raster"])) == [0, 1, 2]
+    assert sorted(set(table["scan"])) == [0, 1, 2]
     assert link_hpc(collection) == []
     assert labels.meta["bursts_threshold"] == 5.0
     assert_each_scans(labels, table, stack_paths, threshold=5, median_factor=None)
@@ -204,7 +204,7 @@ def test_a_rebinned_window_gives_bursts_at_its_own_exposure_times(irispy_test_fi
     binned = rebin(raster, (2, 2, 1))
     seconds = binned[binned.id["Exposure time"], (slice(None), 0, 0)]  # the mean of each bin's
     np.testing.assert_array_equal(iris._irispy_meta(binned)["exposure time"].to_value(u.s), seconds)
-    labels, table = si_iv_bursts(binned, threshold=80)
+    labels, table = si_iv_bursts(binned, threshold=40)
     assert (labels.shape, table.size) == (binned.shape[:2], 1)
 
 
@@ -222,7 +222,7 @@ def test_a_slit_jaw_image_gives_irispys_labels_and_events_on_its_coordinates(
     with monkeypatch.context() as patch:
         patch.setattr(analysis, "SLAB", 2 * sji.shape[1] * sji.shape[2])
         patch.setattr(
-            irispy.utils.bursts,
+            irispy.bright_events,
             "find_bright_image_events",
             lambda cube, **kwargs: given.append(cube.shape[0]) or find_bright_image_events(cube, **kwargs),
         )
@@ -235,7 +235,8 @@ def test_a_slit_jaw_image_gives_irispys_labels_and_events_on_its_coordinates(
     # every burst white, its label 1 or 26: in grays up to the last label the first were as black as no burst
     assert (layer.v_min, layer.v_max) == (0, 1)
     assert_irispys(labels, table, *find_bright_image_events(read_sji(path)))
-    assert [cid.label for cid in table.main_components] == ["label", "frame", "npix", "threshold", "y", "x", *POSITION]
+    columns = ["label", "frame", "n_pixels", "threshold", "y", "x", *POSITION]
+    assert [cid.label for cid in table.main_components] == columns
     assert table.meta == {
         "OBSID": sji.meta["OBSID"],
         "STARTOBS": sji.meta["STARTOBS"],
@@ -282,7 +283,7 @@ def test_each_slab_of_a_slit_jaw_image_is_freed_before_the_next(monkeypatch, iri
         return found
 
     monkeypatch.setattr(analysis, "SLAB", 1)  # a frame a slab
-    monkeypatch.setattr(irispy.utils.bursts, "find_bright_image_events", find)
+    monkeypatch.setattr(irispy.bright_events, "find_bright_image_events", find)
     gc.disable()  # else it may free them too
     try:
         sji_bursts(sji)
@@ -335,7 +336,7 @@ def test_a_full_si_iv_window_and_slit_jaw_image_give_irispys_bursts(irispy_data)
     """4000005156's full Si IV 1403 and the first 50 full-size frames of 4000255147's SJI 1400, both lazy."""
     path = irispy_data("iris_l2_20130902_182935_4000005156_raster_t000_r00000_si_iv.fits.gz")
     [raster] = raster_data([path])
-    direct = find_si_iv_bursts(read_raster(path)["Si IV 1403"][0], threshold=80 * u.DN / u.s)
-    assert_irispys(*si_iv_bursts(raster, threshold=80), *direct)
+    direct = find_bright_spectral_events(read_raster(path)["Si IV 1403"][0], threshold=40 * u.DN / u.s)
+    assert_irispys(*si_iv_bursts(raster, threshold=40), *direct)
     path = irispy_data("iris_l2_20130902_163935_4000255147_SJI_1400_t000_f050.fits.gz")
     assert_irispys(*sji_bursts(image_data(path)), *find_bright_image_events(read_sji(path)))

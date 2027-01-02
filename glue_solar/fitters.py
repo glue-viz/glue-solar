@@ -68,7 +68,7 @@ def _tied_to(leaf, name, line):
 def _measures(leaf):
     """
     The full width at half maximum of ``leaf``, a line, and its integral, each with its slope with every parameter that
-    enters it, by name. They are those of irispy's ``maps_from_fit``, which takes no Voigt: the width of one is within
+    enters it, by name. They are those of irispy's ``make_fit_maps``, which takes no Voigt: the width of one is within
     0.02 % of its profile's (Olivero & Longbothum 1977), and the integral that of the Lorentzian its amplitude is of.
     """
     value = dict(zip(leaf.param_names, leaf.parameters, strict=True))
@@ -466,9 +466,9 @@ class GaussianConstantFitter(AstropyFitter1D):
     start's sign, as a blend otherwise fits as one line up and one down, but a line alone is fitted each way, and lines
     tied by their centers twice, the second time from the centers found. The summary says why a fit did not converge and
     adds each line's center, its Doppler velocity and full width at half maximum from its rest wavelength
-    (`line_rests`) and its integrated intensity, as irispy's ``maps_from_fit`` gives them, each value's standard
-    deviation, from the fit's covariance to first order, but for those a fixed or tied parameter enters, how many
-    saturated samples were left out and how many kept include saturated pixels.
+    (`line_rests`) and its integrated intensity, as irispy's ``make_fit_maps`` gives them, each value's standard
+    deviation, from the fit's covariance to first order, but for those a fixed or tied parameter or one of variance 0
+    enters, how many saturated samples were left out and how many kept include saturated pixels.
     """
 
     label = "Gaussian + constant"
@@ -743,10 +743,12 @@ class GaussianConstantFitter(AstropyFitter1D):
         rest, unit, leaves = model.meta.get("rest_wavelength"), model.meta.get("x_unit"), _leaves(model)
         free = [name for name in model.param_names if not (model.fixed[name] or model.tied[name])]
         covariance = fitter.fit_info["param_cov"]  # of the free parameters; None with no sample more than those
+        # one that changes the model at no sample has a variance of 0, and an unknown error, as irispy's maps have it
+        known = set() if covariance is None else {name for name, var in zip(free, np.diag(covariance)) if var}
 
         def error(gradient, scale=1):
             """' ± ' and the standard deviation of ``scale`` times what has ``gradient`` by parameter name."""
-            if covariance is None or not set(gradient) <= set(free):
+            if not set(gradient) <= known:
                 return ""
             slopes = np.array([gradient.get(name, 0) for name in free])
             return f" ± {scale * np.sqrt(slopes @ covariance @ slopes):.2g}"

@@ -7,9 +7,9 @@ session keeps of them.
 import numpy as np
 import pytest
 from glue.core import Data
-from irispy.spectrograph import SpectrogramCube
-from irispy.utils.constants import DN_UNIT
-from irispy.utils.mg_features import _REST_WAVELENGTH, calculate_mg_features
+from irispy.constants import DN_UNIT
+from irispy.mg_features import _REST_WAVELENGTH, calculate_mg_features
+from irispy.spectrograph import SGCube
 from ndcube.wcs.wrappers import ResampledLowLevelWCS
 from qtpy import QtWidgets
 
@@ -180,7 +180,8 @@ def test_a_rest_wavelength_set_shifts_the_wavelengths_irispy_is_given(app, qtbot
     wavelengths, _ = describe.wavelengths(raster)
     shift = -(raster.meta["rest_wavelength"] - rest["k"]) * (wavelengths.size - 1) / (wavelengths[-1] - wavelengths[0])
     cube = dn_per_second_cube(raster, DN_UNIT["NUV"])
-    cube = SpectrogramCube(cube.data, ResampledLowLevelWCS(cube.wcs.low_level_wcs, 1, (shift, 0, 0)), unit=cube.unit, mask=cube.mask)
+    wcs = ResampledLowLevelWCS(cube.wcs.low_level_wcs, 1, (shift, 0, 0))
+    cube = SGCube(cube.data, wcs, unit=cube.unit, mask=cube.mask)
     assert_irispys(mg_features.mg_features(raster), raster, cube=cube)
     del raster.meta["rest_wavelength"]
     again = run(app, qtbot, raster)

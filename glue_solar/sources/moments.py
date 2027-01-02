@@ -47,8 +47,8 @@ def _sigma(values, unit, seconds):
     ``uncertainty=True``: its ``calculate_uncertainty`` of their DN, the photon and read noise, over each step's
     exposure time with ``seconds``.
     """
-    from irispy.utils import calculate_uncertainty
-    from irispy.utils.constants import DN_UNIT, READOUT_NOISE
+    from irispy.calibration import calculate_uncertainty
+    from irispy.constants import DN_UNIT, READOUT_NOISE
 
     detector = "FUV" if (unit if seconds is None else unit * u.s) == DN_UNIT["FUV"] else "NUV"
     if seconds is None:
@@ -68,8 +68,8 @@ def _moments(data, center, velocity_range, continuum, crop, unit, errors=False):
     `line_moments` given ``crop`` of the wavelength pixels and ``unit`` the unit of the values irispy is given; on any
     thread.
     """
-    from irispy.utils.moments import calculate_moments
-    from irispy.utils.spectrograph import subtract_background
+    from irispy.calibration import subtract_background
+    from irispy.moments import calculate_moments
 
     maps, saturated = {}, 0
     degree = 1 if len(continuum or ()) > 1 else 0  # a constant for one continuum window, a straight line for more
@@ -83,13 +83,9 @@ def _moments(data, center, velocity_range, continuum, crop, unit, errors=False):
         slab = calculate_moments(cube, rest_wavelength=center * u.AA, velocity_range=velocity_range * u.km / u.s)
         saturated += int(slab.pop("saturated").data.sum())
         for name, moment in slab.items():
-            # irispy sums masked samples as 0, and masks a pixel with none in the velocity range, or with a saturated
-            # sample there: NaN there
-            maps.setdefault(name, []).append((np.where(moment.mask, np.nan, moment.data), moment.unit))
-            if errors:  # NaN too where irispy leaves them undefined
-                maps.setdefault(f"{name} error", []).append(
-                    (np.where(moment.mask, np.nan, moment.uncertainty.array), moment.unit)
-                )
+            maps.setdefault(name, []).append((moment.data, moment.unit))
+            if errors:
+                maps.setdefault(f"{name} error", []).append((moment.uncertainty.array, moment.unit))
     moments = analysis.dataset(data, f"{data.label} moments {center}")
     moments.meta.update(moments_center=center, moments_velocity_range=tuple(velocity_range))
     if continuum:
@@ -97,10 +93,8 @@ def _moments(data, center, velocity_range, continuum, crop, unit, errors=False):
     if saturated:  # for the status bar and scripts; maps without keep the meta they had
         moments.meta["moments_saturated"] = saturated
     for name, parts in maps.items():
-        values, unit = np.concatenate([values for values, _ in parts]).reshape(data.shape[:-1]), parts[0][1]
-        if unit.is_equivalent(u.AA):  # irispy's centroid and width are in nm
-            values, unit = unit.to(u.AA, values), u.AA
-        moments.add_component(Component(values, units=str(unit)), name)
+        values = np.concatenate([values for values, _ in parts]).reshape(data.shape[:-1])
+        moments.add_component(Component(values, units=str(parts[0][1])), name)
     return analysis.with_times(moments, data)
 
 
@@ -111,20 +105,22 @@ def line_moments(data, center, velocity_range=VELOCITY_RANGE, continuum=None, er
     scan's at its own coordinates; with ``continuum`` windows, of the line less irispy's background fitted to them: a
     constant to one window, a straight line to more.
 
-    irispy is given the window's ``<label> DN / s`` where it has one, else its values, with NaN, -Inf and the samples
-    the window's mask marks saturated, at the Level 2 ceiling, 16182 DN, masked. Its components are irispy's:
-    ``intensity`` in that unit, ``centroid`` and ``width`` in Angstrom, and ``velocity`` and ``velocity_width`` in
-    km / s, relative to ``center``; all are NaN where every sample within the velocity range is missing, no background
-    could be fitted, or a sample there is saturated. ``Time``, last, is that of each raster step. ``meta`` holds the
-    observation's ``OBSID`` and ``STARTOBS``, ``moments_center`` and ``moments_velocity_range``, with a continuum
-    ``moments_continuum`` and ``moments_continuum_degree``, the degree of the background, and with saturated pixels
-    ``moments_saturated``, how many.
+    irispy is given the window's ``<label> DN / s`` where it has one, else its values, with those not finite and those
+    the window's mask marks saturated, at the Level 2 ceiling, 16182 DN, masked, and negative ones, of noise about 0,
+    kept. Its components are irispy's: ``intensity`` in that unit, ``centroid`` and ``stddev``, the line's width as a
+    standard deviation, in Angstrom, and ``velocity``, relative to ``center``, and ``stddev_velocity`` in km / s; all
+    are NaN where every sample within the velocity range is missing, no background could be fitted, or a sample there
+    is saturated, and all but ``intensity`` where noise leaves a faint line no positive intensity or a centroid outside
+    that range, or the two widths alone a negative variance. ``Time``, last, is that of each raster step. ``meta``
+    holds the observation's ``OBSID`` and ``STARTOBS``, ``moments_center`` and ``moments_velocity_range``, with a
+    continuum ``moments_continuum`` and ``moments_continuum_degree``, the degree of the background, and with saturated
+    pixels ``moments_saturated``, how many.
 
     With ``errors``, each map ``<name>`` has ``<name> error``, irispy's standard deviation of it, in its unit,
     propagated to first order from that of each sample its reader gives with ``uncertainty=True``: the photon and read
     noise of its DN, over the step's exposure time for DN / s, taken as independent (a background's error is left
-    out). irispy leaves it NaN where it is undefined: the intensity's where no sample is left, the centroid's and the
-    velocity's where fewer than two are, and the widths' where the width is 0.
+    out). irispy leaves it NaN where the map is, the centroid's and the velocity's also where fewer than two samples are
+    left, and the widths' where the width is 0.
 
     Parameters
     ----------
@@ -246,15 +242,14 @@ def _ask(data, drawn=None):
     for widget in (*boxes, continuum, errors):  # the line moments' alone
         moments.toggled.connect(widget.setEnabled)
     # at their scripting functions' defaults
-    taken, wings = red_blue.WAVELENGTHS, red_blue.VELOCITIES
+    wings = red_blue.VELOCITIES
     ticks = [moments]
     for name, label, tooltip in (
         ("doppler", "Doppler image", f"Red less blue wing at {', '.join(f'{v:g}' for v in doppler.VELOCITIES)} km / s"),
         (
             "red_blue",
             "Red-blue asymmetry",
-            f"irispy's, from {taken[0]:g} Å below to {taken[1]:g} Å above the rest wavelength, the wings {wings[0]:g} "
-            f"to {wings[1]:g} km / s from the peak",
+            f"irispy's, the wings {wings[0]:g} to {wings[1]:g} km / s from the peak",
         ),
     ):
         ticks.append(QtWidgets.QCheckBox(label, objectName=name, toolTip=tooltip))
@@ -291,8 +286,8 @@ def _jobs(data, rest, velocity_range, continuum, errors, ticked):
         wings = doppler._wings(data, rest, doppler.VELOCITIES)
         jobs.append(partial(doppler._doppler, data, rest, doppler.VELOCITIES, False, wings, analysis.unit(data)))
     if "red_blue" in ticked:
-        line = rest, red_blue.WAVELENGTHS, red_blue.VELOCITIES, red_blue.STEP
-        jobs.append(partial(red_blue._red_blue, data, *line, *red_blue._taken(data, rest, red_blue.WAVELENGTHS)))
+        wings = red_blue.VELOCITIES
+        jobs.append(partial(red_blue._red_blue, data, rest, wings, *red_blue._taken(data, rest, wings)))
     return jobs
 
 

@@ -1,6 +1,6 @@
 """
 'Line ratio diagnostic…', on line moments of irispy's test raster and on synthetic maps: what glue gets of
-irispy's density_diagnostic, on a table and on a stand-in for fiasco, which CI does not install.
+irispy's calculate_density, on a table and on a stand-in for fiasco, which CI does not install.
 """
 
 import sys
@@ -11,7 +11,7 @@ import pytest
 from glue.core import Data
 from glue.core.component import Component
 from glue.core.data_factories import load_data
-from irispy.utils.density import density_diagnostic
+from irispy.density import calculate_density
 from qtpy import QtWidgets
 
 import astropy.units as u
@@ -76,8 +76,8 @@ def run(app, layers):
 
 
 def direct(numerator, denominator, quantity=LOG_NE, curve=CURVE):
-    """irispy's own map from the ratio of the arrays ``numerator`` to ``denominator``, NaN where it is 0."""
-    found = density_diagnostic(numerator, denominator, quantity, curve)
+    """irispy's own map from the ratio of the arrays ``numerator`` to ``denominator``, NaN where it is not above 0."""
+    found = calculate_density(numerator, denominator, quantity, curve)
     return found["ratio"].value, found["density"].value
 
 
@@ -145,13 +145,13 @@ def test_a_synthetic_ratio_gives_irispys_quantity(app, monkeypatch, tmp_path):
     """
     Two maps whose ratio is known give irispy's own quantity for it, here from a decreasing curve in a CSV table with
     a comment and a header, picked with Browse…, the numerator and denominator swapped and the quantity typed: NaN for
-    a ratio outside the curve, a denominator of 0 or a missing sample.
+    a ratio outside the curve, a denominator of 0 or below, or a missing sample.
     """
     path = tmp_path / "ratio.csv"
     rows = "".join(f"{x}, {y}\n" for x, y in zip(LOG_NE[::-1], CURVE))
     path.write_text(f"# from CHIANTI\nlog_t, ratio\n{rows}")  # a comment of as many words as columns
-    known = np.array([[CURVE[0], CURVE[13], CURVE[20], CURVE[40]], [0.1, 0.5, 0.3, 0.3]])
-    values = np.array([[2.0, 4.0, 8.0, 0.5], [1.0, 16.0, 0.0, np.nan]])  # powers of 2: the ratio is exactly known
+    known = np.array([[CURVE[0], CURVE[13], CURVE[20], CURVE[40]], [0.1, 0.3, 0.3, 0.3]])
+    values = np.array([[2.0, 4.0, 8.0, 0.5], [1.0, -16.0, 0.0, np.nan]])  # powers of 2: the ratio is exactly known
     over, under = Data(label="over"), Data(label="under")
     over.add_component(Component(known * values, units="DN / s"), "intensity")
     under.add_component(Component(values, units="DN / s"), "intensity")
@@ -355,7 +355,7 @@ def preset(monkeypatch, typed=()):
     return opened
 
 
-def test_the_o_iv_preset_adds_irispys_density_diagnostic_of_two_moments_maps(
+def test_the_o_iv_preset_adds_irispys_calculate_density_of_two_moments_maps(
     app, monkeypatch, qtbot, irispy_test_files, fiasco
 ):
     [raster] = raster_data([find_irispy_test_file(irispy_test_files, SCAN)], ["Si IV 1403"])
@@ -367,7 +367,7 @@ def test_the_o_iv_preset_adds_irispys_density_diagnostic_of_two_moments_maps(
     tree = app._layer_widget
     tree.ui.layerTree.set_selected_layers(lines)
     tree._actions[ACTION].trigger()
-    assert opened == [(True, "log n_e from irispy's density_diagnostic, in place of a table", (8, 13, 5.15))]
+    assert opened == [(True, "log n_e from irispy's calculate_density, in place of a table", (8, 13, 5.15))]
     assert iris._RUNNING  # on glue-qt's worker, as fiasco may first download and build CHIANTI
     assert app.statusBar().currentMessage() == "Mapping the O IV density; fiasco first builds CHIANTI, for minutes…"
     qtbot.waitUntil(lambda: len(collection) == 4 and not iris._RUNNING)
@@ -403,7 +403,7 @@ def test_the_o_iv_preset_adds_irispys_density_diagnostic_of_two_moments_maps(
     np.testing.assert_array_equal(densities, DENSITIES * u.cm**-3)
     assert ratio_kwargs == {"use_two_ion_model": False}
     over, under = (maps["intensity"] for maps in lines)
-    direct = density_diagnostic(over, under, DENSITIES * u.cm**-3, o_iv_ratio(DENSITIES))
+    direct = calculate_density(over, under, DENSITIES * u.cm**-3, o_iv_ratio(DENSITIES))
     np.testing.assert_array_equal(result["ratio"], direct["ratio"].value)
     np.testing.assert_allclose(result["log n_e"], np.log10(direct["density"].to_value(u.cm**-3)), rtol=1e-9)
     assert np.isfinite(result["log n_e"]).any()
@@ -420,7 +420,7 @@ def test_the_o_iv_preset_adds_irispys_density_diagnostic_of_two_moments_maps(
     assert typed.meta == {**result.meta, "ratio_curve": curve, "ratio_log_n_e": (9, 12), "ratio_log_t": 5.4}
     [_, (_, densities, _)] = fiasco.calls
     np.testing.assert_array_equal(densities, np.logspace(9, 12, 31) * u.cm**-3)
-    direct = density_diagnostic(over, under, densities, o_iv_ratio(densities.value, 5.4))
+    direct = calculate_density(over, under, densities, o_iv_ratio(densities.value, 5.4))
     np.testing.assert_allclose(typed["log n_e"], np.log10(direct["density"].to_value(u.cm**-3)), rtol=1e-9)
     both = np.isfinite(typed["log n_e"]) & np.isfinite(result["log n_e"])
     assert both.any()

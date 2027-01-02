@@ -160,6 +160,8 @@ def test_a_slit_jaw_image_regrids_on_its_frame_times(tmp_path, irispy_test_files
     assert list(check_regrid(sji, regridded)) == list(range(30, 40))
     assert regridded.shape[0] == frames
     assert set(_SJI_POINTING) <= set(sji.meta)
+    # nor a value per frame of the source's
+    assert not [key for key, value in regridded.meta.items() if key != "frame headers" and np.shape(value)[:1] == (62,)]
     # a regular time axis: steps after frame 0's time, as the slit-jaw image's own coordinates give it, up to its
     # last frame's, which a last pixel past it takes
     time = list(sji.coords.world_axis_physical_types).index("time")

@@ -148,6 +148,28 @@ def test_a_profile_shows_a_layer_whose_attribute_has_another_unit_than_the_other
         assert (point.plot_artist.get_visible(), viewer.state.y_axislabel) == (True, given)
 
 
+def test_iris_counts_are_drawn_in_their_own_unit_alone(app, irispy_test_files):
+    # irispy's units convert through photons: with a region defined, Mg II k was drawn at 4.5 times its counts
+    path = find_irispy_test_file(irispy_test_files, "iris_l2_20210905_001833_3620258102_raster_t000_r00000.fits")
+    si, mg = raster_data([path], ["Si IV 1403", "Mg II k 2796"])
+    app.data_collection.extend([si, mg])
+    for ids in zip(si.pixel_component_ids[:2], mg.pixel_component_ids[:2]):
+        app.data_collection.add_link(LinkSame(*ids))
+    viewer = app.new_data_viewer(ProfileViewer, data=si)
+    viewer.state.x_att, viewer.state.function = si.pixel_component_ids[0], "mean"
+    assert ProfileViewerState.y_display_unit.get_choices(viewer.state) == [None, "DN_IRIS_FUV"]
+    app.data_collection.new_subset_group("region", SliceSubsetState(si, [slice(None), slice(10, 20)]))
+    viewer.add_data(mg)
+    assert viewer.state.y_display_unit is None
+    [drawn] = [layer.plot_artist.get_ydata() for layer in viewer.layers if layer.layer is mg]
+    np.testing.assert_allclose(drawn, np.nanmean(mg["Mg II k 2796"], axis=(1, 2)), rtol=1e-5)
+    fit = Data(label="fit", integrated_intensity=np.ones(3))  # as 'Fit every spectrum' gives it
+    cid, fit.get_component("integrated_intensity").units = fit.id["integrated_intensity"], "Angstrom DN_IRIS_FUV"
+    assert UnitConverter().equivalent_units(fit, cid) == ["Angstrom DN_IRIS_FUV"]
+    with pytest.raises(u.UnitConversionError, match="shown in no other unit"):
+        UnitConverter().to_unit(fit, cid, 1.0, "Angstrom DN_IRIS_NUV")
+
+
 def test_a_profile_keeps_the_y_unit_picked_where_every_layer_converts_to_it(app):
     # a region added reset it, and drew the same flux in each dataset's own unit, 1000 times apart
     one, other = Data(label="one", flux=np.full((3, 4), 5e3)), Data(label="other", flux=np.full((3, 4), 5))
