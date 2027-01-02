@@ -1183,7 +1183,7 @@ def test_a_restored_quicklook_keeps_its_regions_outlines(app, qtbot, monkeypatch
 
 
 def links(collection):
-    """``collection``'s links, each as its datasets' and components' labels, its function and a `_ScanAt`'s scans."""
+    """``collection``'s links, each as its datasets' and components' labels, its function and a `ScanAt`'s scans."""
     found = set()
     for link in collection.external_links:
         for member in link if isinstance(link, LinkCollection) else [link]:

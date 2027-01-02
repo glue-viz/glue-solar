@@ -75,20 +75,12 @@ from qtpy.QtWidgets import (
 import astropy.units as u
 
 from glue_solar import describe
+from glue_solar.coordinates import HPC, SlitAt, SlitPlace, axes_of, slit_lines
 from glue_solar.describe import nearest, observation_key, sji_to_raster
 from glue_solar.glue_patches import COLLECT, busy, stop_playing
 from glue_solar.lines import ClockTicks
-from glue_solar.sources.dkist import (
-    DKISTData,
-    _context_imager,
-    _held_axes,
-    _held_names,
-    _slit,
-    _SlitAt,
-    _SlitPlace,
-    _time_axes,
-)
-from glue_solar.sources.loaders.iris import _HPC, _axes_of, keep_hpc_linked
+from glue_solar.sources.dkist import DKISTData, _context_imager, _held_axes, _held_names, _time_axes
+from glue_solar.sources.loaders.iris import keep_hpc_linked
 
 __all__ = [
     "Coordinator",
@@ -707,16 +699,16 @@ class Coordinator(HubListener):
                     values[axis] = at.to_value(other.coords.world_axis_units[axis])
                 pixel = np.asarray(other.coords.world_to_pixel_values(*values), float)[::-1]
                 # a scanning DKIST raster's step, not `spatial` as its time varies along it too: that whose slit passes
-                # nearest the place, and the slit pixel level with it, as an IRIS point reaches it (`_SlitAt`), at
+                # nearest the place, and the slit pixel level with it, as an IRIS point reaches it (`SlitAt`), at
                 # its point's repeat or measurement, along which its pointing may move too (`link_hpc`)
                 kinds = other.coords.world_axis_physical_types
-                steps = [a for a in range(other.ndim) if a not in spatial and kinds[len(kinds) - 1 - a] in _HPC]
+                steps = [a for a in range(other.ndim) if a not in spatial and kinds[len(kinds) - 1 - a] in HPC]
                 at = {axis: point.slices[axis].start or 0 for axis in _held_axes(other)}
-                raster = _slit(other, steps[0], at) if len(steps) == 1 else None
+                raster = slit_lines(other, steps[0], at) if len(steps) == 1 else None
                 if raster is not None:
                     slit, starts, pixels = raster
                     there = [values[axis] for axis in axes]
-                    pixel[steps[0]], pixel[slit] = (_SlitAt(starts, pixels, along)(*there) for along in (False, True))
+                    pixel[steps[0]], pixel[slit] = (SlitAt(starts, pixels, along)(*there) for along in (False, True))
                     spatial = [*steps, *spatial]
                 slices = list(point.slices)
                 for axis in spatial:
@@ -767,7 +759,7 @@ class Coordinator(HubListener):
         """
         As `_to_raster`, a click on a quicklook's DKIST context image: the point of its raster at the step whose
         slit passes nearest the place clicked, or on a sit-and-stare raster the step nearest the frame's time within half
-        its cadence, as IRIS's (`sji_to_raster`), and the slit pixel level with it (`_SlitAt`), at the raster's
+        its cadence, as IRIS's (`sji_to_raster`), and the slit pixel level with it (`SlitAt`), at the raster's
         sliders.
         """
         imager = state.reference_data
@@ -800,7 +792,7 @@ class Coordinator(HubListener):
             times = describe.times(raster, self._timing(raster)[1])
             [near], [offset] = nearest([imager[imager.id["Time"], tuple(at)]], times)
             place, steps = (*place, 0), [near if abs(offset) <= describe.half_cadence(times) else np.nan]
-        step, along = (np.round(_SlitAt(starts, pixels, kind, steps)(*place)) for kind in (False, True))
+        step, along = (np.round(SlitAt(starts, pixels, kind, steps)(*place)) for kind in (False, True))
         index = [self._index(raster, axis) for axis in range(raster.ndim)]
         index[describe.time_axis(raster)], index[slit] = step, along
         inside = 0 <= step < len(starts) and 0 <= along < raster.shape[slit]  # NaN off the raster never is
@@ -826,14 +818,14 @@ class Coordinator(HubListener):
 
     def _slit_table(self, raster):
         """
-        The per-step slit table (`_slit`) of ``raster``, a DKIST raster of a pair, at the point's indices, or its
+        The per-step slit table (`slit_lines`) of ``raster``, a DKIST raster of a pair, at the point's indices, or its
         sliders', along the axes but its steps and slit along which its pointing moves too, such as Cryo-NIRSP's
         measurements, kept.
         """
-        at = {axis: self._index(raster, axis) for axis in _held_axes(raster) & _axes_of(raster, *_HPC)}
+        at = {axis: self._index(raster, axis) for axis in _held_axes(raster) & axes_of(raster, *HPC)}
         key = (raster, tuple(sorted(at.items())))
         if key not in self._slits:
-            self._slits[key] = _slit(raster, describe.time_axis(raster), at)
+            self._slits[key] = slit_lines(raster, describe.time_axis(raster), at)
         return self._slits[key]
 
     def _index(self, data, axis):
@@ -1331,7 +1323,7 @@ class Coordinator(HubListener):
             slit, starts, pixels = table
             step, ends = np.full(2, self._timing(raster)[0]), [-0.5, raster.shape[slit] - 0.5]
             return describe.frame_pixels(
-                sji, _frame_index(state), *(_SlitPlace(starts, pixels, k)(step, ends) for k in (0, 1))
+                sji, _frame_index(state), *(SlitPlace(starts, pixels, k)(step, ends) for k in (0, 1))
             )
         frame = _sji_frame(state)
         if frame is None or describe.role(sji) != "sji" or "slit x position" not in sji.meta:
@@ -1452,7 +1444,7 @@ class _RasterRoiSubsetState(RoiSubsetState):
             return super().to_mask(data, view)
         view = (slice(None),) * data.ndim if view is None else view
         types = getattr(data.coords, "world_axis_physical_types", None) or ()
-        angles = [i for i, kind in enumerate(types) if kind in _HPC]
+        angles = [i for i, kind in enumerate(types) if kind in HPC]
         if len(angles) != 2 or len(view) != data.ndim or not all(isinstance(s, slice) for s in view):
             return self.world.to_mask(data, view)
         # as glue does for a region of pixels, place one plane along the axes on which longitude and latitude do not
@@ -2183,7 +2175,7 @@ def _cube_table(app, cube):
     else:
         t, s, w, y, x = describe.cube_axes(cube)
         name, core = cube.label.replace("&", "and"), cube.shape[w] // 2
-        if x in _axes_of(cube, "time") or cube.shape[x] == 1:
+        if x in axes_of(cube, "time") or cube.shape[x] == 1:
             # a slit raster's, as IRIS's maps: AIOMGG's steps are 16 slit pixels wide, and a sit-and-stare's one a sliver
             aspect = "auto"
         if t is not None and cube.shape[t] == 1:  # a SPICE raster's, whose steps have the times: no light curve

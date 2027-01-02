@@ -49,9 +49,10 @@ from sunpy.coordinates import get_earth
 
 from glue_solar import describe, glue_patches
 from glue_solar.conftest import find_irispy_test_file, int16_copy
+from glue_solar.coordinates import SlitAt, SlitPlace
 from glue_solar.quicklook import QuicklookImageViewer, coordinator, quicklook
 from glue_solar.regrid import regrid_on_time
-from glue_solar.sources.dkist import DKISTWCS, DKISTData, _close, _data, _SlitAt, _SlitPlace, dkist_data, glue_order
+from glue_solar.sources.dkist import DKISTWCS, DKISTData, _close, _data, dkist_data, glue_order
 from glue_solar.sources.dkist_actions import frame_quality_dkist
 from glue_solar.sources.iris import link_iris
 from glue_solar.sources.loaders.iris import image_data
@@ -1017,7 +1018,7 @@ def test_link_helioprojective_coordinates_links_dkist_data_by_time(app, tmp_path
     assert drawn_over(app, tile, sji)
     assert drawn_over(app, sji, tile)
     # a scanning raster's point reaches the slit-jaw frame nearest its step in time, its last, where it was
-    # incompatible (`_SlitAt`), and the slit-jaw image draws over its map, its steps by its slit
+    # incompatible (`SlitAt`), and the slit-jaw image draws over its map, its steps by its slit
     assert point(visp, (0, 344, 488, 1277), sji)[0] == last
     assert drawn_over(app, visp, sji, y=1)
 
@@ -1215,7 +1216,7 @@ def test_iris_points_reach_a_dkist_raster_at_its_step_and_slit_pixel_and_back(
     dc.extend([sji, iris_raster, raster])
     link_iris(app.session, dc)
     # it reaches the raster, where glue inverted the raster's coordinates from one world value per axis, not its time,
-    # and the point was incompatible (`_SlitAt`)
+    # and the point was incompatible (`SlitAt`)
     assert point(sji, (10, 20, 18), raster) == reached
     quicklook_point = PixelSubsetState(iris_raster, [slice(5, 6), slice(20, 21), slice(None)])  # at every wavelength
     assert quicklook_point._to_linked_pixel_coords(raster) == reached
@@ -1228,9 +1229,9 @@ def test_iris_points_reach_a_dkist_raster_at_its_step_and_slit_pixel_and_back(
     # no axis
     assert drawn_over(app, raster, sji, *[axis for axis, pixel in enumerate(reached) if pixel is not None])
     # and the links, named as glue's Link Data dialog shows them, save in sessions
-    usings = [link.get_using() for link in dc.links if isinstance(link.get_using(), (_SlitAt, _SlitPlace))]
+    usings = [link.get_using() for link in dc.links if isinstance(link.get_using(), (SlitAt, SlitPlace))]
     assert usings
-    assert all(u.__name__ == ("slit_pixel" if u.slit else "nearest_step") for u in usings if isinstance(u, _SlitAt))
+    assert all(u.__name__ == ("slit_pixel" if u.slit else "nearest_step") for u in usings if isinstance(u, SlitAt))
     for using in usings:
         restored = GlueUnSerializer.loads(GlueSerializer(using).dumps()).object("__main__")
         assert (type(restored), restored.__gluestate__(None)) == (type(using), using.__gluestate__(None))
@@ -1275,7 +1276,7 @@ def test_an_iris_point_reaches_a_dkist_raster_with_repeats_at_the_step_whose_sli
     # and none a step east of its first, 3 slit-jaw pixels, 0.5", past half a step
     with pytest.raises(IncompatibleAttribute):
         point(sji, (10, 20, 15), raster)
-    for using in [link.get_using() for link in dc.links if isinstance(link.get_using(), _SlitAt)]:  # saved in sessions
+    for using in [link.get_using() for link in dc.links if isinstance(link.get_using(), SlitAt)]:  # saved in sessions
         restored = GlueUnSerializer.loads(GlueSerializer(using).dumps()).object("__main__")
         assert restored.__gluestate__(None) == using.__gluestate__(None)
 
@@ -3103,10 +3104,10 @@ def test_exposures_of_one_pointing_are_on_their_raster(repeats):
     starts = np.repeat(np.arange(8 // repeats), repeats)[:, None] * [1.0, 0.0] + [100.0, -200.0]
     pixels = [0.0, 0.166] + rng.normal(0, 1e-6, (8, 2))  # slits not quite parallel
     places = starts[:, None] + np.arange(400)[:, None] * pixels[:, None]
-    found = _SlitAt(starts, pixels, False)(places[..., 0], places[..., 1])
+    found = SlitAt(starts, pixels, False)(places[..., 0], places[..., 1])
     np.testing.assert_allclose(starts[np.round(found).astype(int)], np.broadcast_to(starts[:, None], places.shape))
     # past an end, a step of that position, not one on the way to the next, however rounding orders its exposures
     starts[[0, -1], 0] += [1e-6, -1e-6]
-    first, last = _SlitAt(starts, pixels, False)(starts[[0, -1], 0] + [-0.005, 0.005], starts[[0, -1], 1])
+    first, last = SlitAt(starts, pixels, False)(starts[[0, -1], 0] + [-0.005, 0.005], starts[[0, -1], 1])
     assert 0 <= first <= repeats - 1
     assert 8 - repeats <= last <= 7

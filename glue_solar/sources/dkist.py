@@ -7,7 +7,6 @@ import contextlib
 import contextvars
 import copy
 import hashlib
-import inspect
 import os
 import threading
 import time
@@ -40,7 +39,8 @@ from astropy.wcs.wcsapi import (
     HighLevelWCSMixin,
 )
 
-from glue_solar.sources.loaders.iris import _HPC, AXIS_NAMES, _add_exposure, _add_time, _axes_of, _ScanAt
+from glue_solar.coordinates import HPC, axes_of
+from glue_solar.sources.loaders.iris import AXIS_NAMES, _add_exposure, _add_time
 from glue_solar.sources.loaders.lazy import allow_open_files, logged_state
 
 __all__ = ["dkist_data", "is_dkist_asdf"]
@@ -83,7 +83,7 @@ def _wrapped(wcs, world):
     """
     world = [world] if wcs.world_n_dim == 1 else list(world)
     for k, kind in enumerate(wcs.world_axis_physical_types):
-        if kind in _HPC:
+        if kind in HPC:
             half = (180 * u.deg).to_value(wcs.world_axis_units[k])
             world[k] = (np.asarray(world[k]) + half) % (2 * half) - half
     return world
@@ -108,7 +108,7 @@ def glue_order(wcs, shape, names=()):
     the time goes to them. Each other world axis goes to the pixel axis it changes most along, of those left.
     """
     types, matrix = wcs.world_axis_physical_types, np.asarray(wcs.axis_correlation_matrix)
-    hpc = [types.index(kind) for kind in _HPC if kind in types]
+    hpc = [types.index(kind) for kind in HPC if kind in types]
     timed = matrix[types.index("time")] if "time" in types else np.zeros(len(shape), bool)
     size = np.array(shape)
     middle, low, high = size // 2, 0 * size, size - 1
@@ -287,7 +287,7 @@ class DKISTWCS(BaseLowLevelWCS, HighLevelWCSMixin):
             world = _wrapped(self._wcs, self._wcs.pixel_to_world_values(*inputs))
         if past.any():
             types = self._wcs.world_axis_physical_types
-            world = [np.where(past, np.nan, values) if kind in _HPC else values for values, kind in zip(world, types)]
+            world = [np.where(past, np.nan, values) if kind in HPC else values for values, kind in zip(world, types)]
         world = self._pick(world, lambda p: pixel[p] * 1.0)
         return world if self.world_n_dim > 1 else world[0]  # as APE 14 has it
 
@@ -698,147 +698,6 @@ def _frame_times(data):
     return axes, time.datetime64
 
 
-def _slit(data, step, at=None):
-    """
-    The array axis along the slit of ``data``, a DKIST raster stepping along array axis ``step``, and at each step the
-    helioprojective longitude and latitude (arcsec) of the slit's first pixel and their change over one pixel along it,
-    at the middle of the other axes, or at ``at``, indices by axis of those they vary along too, such as a Cryo-NIRSP
-    raster's measurement, or a column of them for a table per index (`link_hpc`); None where they vary along
-    other axes too.
-    """
-    wcs, at = data.coords, at or {}
-    types = list(wcs.world_axis_physical_types)
-    if not set(_HPC) <= set(types):
-        return None
-    axes = _axes_of(data, *_HPC) - {step, *at}
-    if len(axes) != 1:
-        return None
-    [slit] = axes
-    ends = []
-    for end in (0, data.shape[slit] - 1):
-        pixel = [
-            np.arange(n) if a == step else end if a == slit else at.get(a, n // 2) for a, n in enumerate(data.shape)
-        ]
-        world = wcs.pixel_to_world_values(*pixel[::-1])
-        # in arcsec, as IRIS data's: an NDCube's FITS coordinates are in degrees
-        arcsec = [u.Unit(wcs.world_axis_units[types.index(kind)]).to(u.arcsec) for kind in _HPC]
-        ends.append(np.stack([world[types.index(kind)] * scale for kind, scale in zip(_HPC, arcsec)], axis=-1))
-    return slit, ends[0], (ends[1] - ends[0]) / (data.shape[slit] - 1)
-
-
-class _SlitAt:
-    """
-    A DKIST raster's step, or with ``slit`` its slit pixel, at helioprojective longitude and latitude ``lon, lat``
-    (arcsec) of IRIS data, and on a sit-and-stare raster at its frame ``index`` (`link_hpc`): glue inverts the
-    raster's coordinates from one world value per array axis, never its time, from which dkist's gWCS takes the step.
-    The step is that whose slit passes nearest, as the quicklook places a point on a scanning IRIS raster, NaN past half
-    a step beyond either end, as the quicklook's no match, or on a sit-and-stare raster that nearest the frame's
-    time however far, ``steps`` by frame, as `_ScanAt` gives a stack's scan; the slit pixel is that level with the place
-    along that step's slit, from its first pixel, ``starts``, and one pixel along it, ``pixels``, per step (`_slit`).
-    A scanning raster with repeats or measurements has them per repeat or measurement, and at its frame ``index`` IRIS
-    data take that ``repeats`` gives by frame, the one nearest its time. Saved in sessions.
-    """
-
-    def __init__(self, starts, pixels, slit, steps=None, repeats=None):
-        self.starts, self.pixels = np.asarray(starts, dtype=float), np.asarray(pixels, dtype=float)
-        self.slit, self.steps, self.repeats = slit, steps, repeats
-        self.__name__ = "slit_pixel" if slit else "nearest_step"  # glue's name of a link function, as its helpers set
-        # its inputs to glue and its link editor, not self too
-        inputs = (lambda lon, lat: None) if steps is None and repeats is None else (lambda lon, lat, index: None)
-        self.__signature__ = inspect.signature(inputs)
-        if repeats is not None:
-            self._frames = _ScanAt(repeats)
-            self._tables = [_SlitAt(*table, slit) for table in zip(self.starts, self.pixels, strict=True)]
-            return
-        if steps is not None:
-            self._frames = _ScanAt(steps)
-            return
-        # the slits' offsets across them, in order, and half a step past each end, beyond which a point is no match
-        known = np.flatnonzero(np.isfinite(self.starts).all(axis=-1))  # a step with no pointing is at no place
-        if not known.size:
-            self._across, self._offsets, self._steps = np.zeros(2), np.zeros(1), np.full(1, np.nan)
-            return
-        along = self.pixels[known].mean(axis=0)
-        self._across = np.array([-along[1], along[0]])
-        offsets = self.starts[known] @ self._across
-        order = np.argsort(offsets, kind="stable")
-        if len(order) == 1:  # one step, of a raster with repeats or measurements: half a slit pixel either side of it
-            half = along @ along / 2
-            self._offsets, self._steps = np.r_[offsets[0] - half, offsets, offsets[0] + half], np.repeat(known, 3)
-            return
-        x, steps = offsets[order], known[order]
-        run = np.diff(steps)[[0, -1]]
-        # or 0.01 arcsec, as exposures of one pointing are no distance apart and the ends of their own slits, up to 0.006
-        # off the outer slits' lines on real rasters, were past it; there the outer exposure's own step, as half a step
-        # on can be toward an exposure of the next position
-        half, least = np.diff(x)[[0, -1]] / abs(run) / 2, 0.01 * np.linalg.norm(along)
-        before, after = np.maximum(half, least)
-        ends = np.where(half < least, 0, np.sign(run) / 2)
-        self._offsets = np.r_[x[0] - before, x, x[-1] + after]
-        self._steps = np.r_[steps[0] - ends[0], steps, steps[-1] + ends[1]]
-
-    def __call__(self, lon, lat, index=None):
-        if self.repeats is not None:
-            lon, lat, repeat = np.broadcast_arrays(lon, lat, self._frames(index))
-            found = np.full(repeat.shape, np.nan)  # none for a frame of no time
-            for k in np.unique(repeat[~np.isnan(repeat)]):
-                found[repeat == k] = self._tables[int(k)](lon[repeat == k], lat[repeat == k])
-            return found
-        place = np.stack(np.broadcast_arrays(lon, lat), axis=-1)
-        if self.steps is None:
-            step = np.interp(place @ self._across, self._offsets, self._steps, left=np.nan, right=np.nan)
-        else:
-            step = self._frames(index)
-        if not self.slit:
-            return step
-        at = np.clip(np.round(np.nan_to_num(step)), 0, len(self.starts) - 1).astype(int)
-        pixel = self.pixels[at]
-        along = np.sum((place - self.starts[at]) * pixel, axis=-1) / np.sum(pixel**2, axis=-1)
-        return np.where(np.isnan(step), np.nan, along)
-
-    def __gluestate__(self, context):
-        steps = None if self.steps is None else np.asarray(self.steps, dtype=float).tolist()
-        repeats = None if self.repeats is None else np.asarray(self.repeats, dtype=float).tolist()
-        return {
-            "starts": self.starts.tolist(),
-            "pixels": self.pixels.tolist(),
-            "slit": self.slit,
-            "steps": steps,
-            "repeats": repeats,
-        }
-
-    @classmethod
-    def __setgluestate__(cls, rec, context):
-        return cls(rec["starts"], rec["pixels"], rec["slit"], rec["steps"], rec["repeats"])
-
-
-class _SlitPlace:
-    """
-    The helioprojective longitude, or latitude with ``kind`` 1, (arcsec) of a DKIST raster at its ``step`` and
-    ``slit`` pixel, ``starts`` and ``pixels`` as `_SlitAt` takes them (`link_hpc`): where glue gives it none, as
-    a sit-and-stare raster's step axis has its time (`DKISTWCS`), so that IRIS data are placed on it. Saved in sessions.
-    """
-
-    __name__ = "slit_place"  # glue's name of a link function, as its own link helpers set it
-    __signature__ = inspect.signature(lambda step, slit: None)  # its inputs to glue and its link editor, not self too
-
-    def __init__(self, starts, pixels, kind):
-        self.starts, self.pixels = np.asarray(starts, dtype=float), np.asarray(pixels, dtype=float)
-        self.kind = kind
-
-    def __call__(self, step, slit):
-        at = np.clip(np.round(np.nan_to_num(step)), 0, len(self.starts) - 1).astype(int)
-        place = self.starts[at, self.kind] + np.asarray(slit, dtype=float) * self.pixels[at, self.kind]
-        return np.where(np.isnan(step), np.nan, place)
-
-    def __gluestate__(self, context):
-        return {"starts": self.starts.tolist(), "pixels": self.pixels.tolist(), "kind": self.kind}
-
-    @classmethod
-    def __setgluestate__(cls, rec, context):
-        return cls(rec["starts"], rec["pixels"], rec["kind"])
-
-
 def is_dkist_asdf(filename, **_kwargs):
     """An ASDF file that dkist wrote or reads, as the DKIST data center's dataset files are."""
     if not str(filename).endswith(".asdf"):
@@ -905,7 +764,7 @@ def _held_axes(data):
     if not isinstance(wcs, DKISTWCS):
         return set()
     named = {data.ndim - 1 - p for p, name in enumerate(wcs._names) if _is_repeat(name)}
-    return named | _axes_of(data, "phys.polarization.stokes")
+    return named | axes_of(data, "phys.polarization.stokes")
 
 
 def _held_names(data):
@@ -923,7 +782,7 @@ def _frame_axis(data):
 
 def _time_axes(data):
     """The array axes of ``data``, a DKIST dataset, along which its time varies."""
-    return _axes_of(data, "time")
+    return axes_of(data, "time")
 
 
 # The context imager observed with each spectrograph

@@ -17,11 +17,11 @@ from qtpy.QtTest import QTest
 
 def angles(data):
     """The helioprojective longitude and latitude of ``data`` at its first and last pixels, in arcsec, a row each."""
-    from glue_solar.sources.loaders.iris import _HPC
+    from glue_solar.coordinates import HPC
 
     types = list(data.coords.world_axis_physical_types)
     world = data.coords.pixel_to_world_values(*zip([0] * data.ndim, np.subtract(data.shape[::-1], 1)))
-    return np.array([world[types.index(kind)] for kind in _HPC])
+    return np.array([world[types.index(kind)] for kind in HPC])
 
 
 def press_ok(dialog, accept=True):

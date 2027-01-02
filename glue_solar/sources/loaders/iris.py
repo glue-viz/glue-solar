@@ -6,7 +6,6 @@ observation browser (`QtIRISImporter`).
 
 import base64
 import gzip
-import inspect
 import io
 import itertools
 import json
@@ -52,6 +51,7 @@ from astropy.wcs.wcsapi.wrappers import BaseWCSWrapper, SlicedLowLevelWCS
 
 from sunpy.coordinates import get_earth
 
+from glue_solar.coordinates import HPC, ScanAt, SlitAt, SlitPlace, slit_lines
 from ..maps import _Style
 from .lazy import LazyData, RawComponent, RawStack, allow_open_files, fill_mask, iris_mask
 from .scan import _observation, _primary_header, extract_archive, gzipped, scan_directory, strip_pooch
@@ -78,17 +78,6 @@ AXIS_NAMES = {
     "custom:pos.helioprojective.lon": "Helioprojective Longitude",
     "custom:pos.helioprojective.lat": "Helioprojective Latitude",
 }
-_HPC = ("custom:pos.helioprojective.lon", "custom:pos.helioprojective.lat")
-
-
-def _axes_of(data, *kinds):
-    """The array axes of ``data`` along which its world axes of physical types ``kinds`` vary; none without them."""
-    types = getattr(data.coords, "world_axis_physical_types", None) or ()
-    world = [k for k, kind in enumerate(types) if kind in kinds]
-    if not world:
-        return set()
-    varies = np.asarray(data.coords.axis_correlation_matrix)[world].any(axis=0)
-    return {data.ndim - 1 - int(p) for p in np.flatnonzero(varies)}  # APE 14 orders pixel axes opposite to numpy
 
 
 # wcslib is not thread-safe (astropy/astropy#19174), and Glue computes profiles and histograms in
@@ -246,7 +235,7 @@ class _GlueWCS(BaseWCSWrapper):
             if shown is not None:
                 unit = u.Unit(unit)
                 full_circle = (360 * u.deg).to_value(unit) if physical_type.endswith(".lon") else None
-                angle = _HPC.index(physical_type) if physical_type in _HPC else None
+                angle = HPC.index(physical_type) if physical_type in HPC else None
                 # the scales a Quantity conversion multiplies by
                 axes.append((i, unit.to(shown), shown.to(unit), full_circle, angle))
         return axes
@@ -1011,36 +1000,6 @@ def _raster_windows_data(files, windows=None, stack=False, stop=None, step=None,
     }
 
 
-class _ScanAt:
-    """
-    A stack's ``Scan``, an SST cube's or a DKIST dataset's time at each index along another dataset's frames, exposures,
-    steps or scans, or a slit-jaw image's time along a DKIST dataset's time axis, or at each index along its axes of
-    time (`link_hpc`), and NaN off it: ``scans``. Saved in sessions.
-    """
-
-    __name__ = "nearest_scan"  # glue's name of a link function, as its own link helpers set it
-    __signature__ = inspect.signature(lambda index: None)  # one input to glue and its link editor, not self too
-
-    def __init__(self, scans):
-        self.scans = np.asarray(scans, dtype=float)
-        if self.scans.ndim > 1:  # an input per axis, named apart: glue's link editor keeps one choice per name (#245)
-            kind = inspect.Parameter.POSITIONAL_OR_KEYWORD
-            inputs = [inspect.Parameter(f"index{k}", kind) for k in range(self.scans.ndim)]
-            self.__signature__ = inspect.Signature(inputs)
-
-    def __call__(self, *index):
-        index = np.round(np.broadcast_arrays(*(np.asarray(i, dtype=float) for i in index)))
-        inside = np.all([(i >= 0) & (i < n) for i, n in zip(index, self.scans.shape)], axis=0)  # not NaN
-        return np.where(inside, self.scans[tuple(np.where(inside, index, 0).astype(int))], np.nan)
-
-    def __gluestate__(self, context):
-        return {"scans": self.scans.tolist()}
-
-    @classmethod
-    def __setgluestate__(cls, rec, context):
-        return cls(rec["scans"])
-
-
 # How far apart, in AU, the observers of two datasets linked by their longitude and latitude may be: a place on the Sun
 # is then up to 19" off, and L1's spacecraft, such as SOHO, 0.01 AU from the Earth, stay linked with those near it
 _NEAR = 0.02
@@ -1081,9 +1040,6 @@ def link_hpc(data_collection, others=()):
         _frame_axis,
         _frame_times,
         _held_axes,
-        _slit,
-        _SlitAt,
-        _SlitPlace,
     )
     from glue_solar.sources.sst import _LockedTabularWCS, _TabularWCS  # which imports this module
 
@@ -1143,7 +1099,7 @@ def link_hpc(data_collection, others=()):
             when = describe.times(data, 0)
             # none for a frame with no time
             nearby = np.where(np.isnat(when), np.nan, values[describe.nearest(when, times)[0]])
-            links.append(ComponentLink([frame], scan, using=_ScanAt(nearby)))
+            links.append(ComponentLink([frame], scan, using=ScanAt(nearby)))
     for data in data_collection:
         if describe.role(data) == "sst":
             data.meta.pop("IRIS observation", None)  # set again below while linked
@@ -1155,7 +1111,7 @@ def link_hpc(data_collection, others=()):
         for other in cubes - {cube}:
             if frozenset((seconds, other.pixel_component_ids[0])) not in linked:
                 when = (describe.times(other, None) - np.datetime64(cube.meta["DATEREF"])) / np.timedelta64(1, "s")
-                links.append(ComponentLink([other.pixel_component_ids[0]], seconds, using=_ScanAt(when)))
+                links.append(ComponentLink([other.pixel_component_ids[0]], seconds, using=ScanAt(when)))
         for data in datasets:
             frame = data.pixel_component_ids[0]
             if not describe.timed(data):
@@ -1168,7 +1124,7 @@ def link_hpc(data_collection, others=()):
                     nearest_offset, cube.meta["IRIS observation"] = offset, [key[0], str(key[1])]
             if frozenset((seconds, frame)) not in linked:
                 start = np.datetime64(cube.meta["DATEREF"])
-                links.append(ComponentLink([frame], seconds, using=_ScanAt((when - start) / np.timedelta64(1, "s"))))
+                links.append(ComponentLink([frame], seconds, using=ScanAt((when - start) / np.timedelta64(1, "s"))))
             kinds = list(data.coords.world_axis_physical_types)
             if "time" not in kinds:  # a raster's
                 continue
@@ -1177,7 +1133,7 @@ def link_hpc(data_collection, others=()):
             if frozenset((time, scan)) not in linked:
                 first = data[time, (0,) * data.ndim] * u.Unit(data.coords.world_axis_units[kinds.index("time")])
                 values = (first + (scans - when[0]) / np.timedelta64(1, "s") * u.s).to_value(first.unit)
-                links.append(ComponentLink([scan], time, using=_ScanAt(values)))
+                links.append(ComponentLink([scan], time, using=ScanAt(values)))
     # a DKIST dataset's longitude and latitude vary with its time too: each IRIS frame, exposure or step gives
     # its time that of its frame nearest in time, and each of its frames a slit-jaw image's time that of the nearest
     # frame, as dkist's gWCS gives no position at a time off its frames; a frame is a step and measurement of a
@@ -1196,28 +1152,28 @@ def link_hpc(data_collection, others=()):
         timed = given[0] == "time"
         stamps = [dataset.world_component_ids[axis] for axis, kind in zip(axes, given) if kind in ("time", None)]
         # a raster's step and slit pixel at IRIS data's places, which glue cannot invert from fewer world values than
-        # the raster's (`_SlitAt`): a scanning raster's at the first IRIS dataset's, a sit-and-stare's at each's frames
-        # too (below); and at its pixels the longitude or latitude glue gives none of its axes (`_SlitPlace`)
-        hpc = [first for kind in _HPC for first in anchors.get(kind, ()) if one_observer(dataset, first.parent)]
+        # the raster's (`SlitAt`): a scanning raster's at the first IRIS dataset's, a sit-and-stare's at each's frames
+        # too (below); and at its pixels the longitude or latitude glue gives none of its axes (`SlitPlace`)
+        hpc = [first for kind in HPC for first in anchors.get(kind, ()) if one_observer(dataset, first.parent)]
         raster = None
         if len(axes) == 1 and datasets and len(hpc) == 2 and wcs.world_n_dim > wcs.pixel_n_dim:
-            raster = _slit(dataset, axes[0])
+            raster = slit_lines(dataset, axes[0])
         # a scanning raster with repeats or measurements, its time along both, by a slit table per repeat or measurement
         # at each IRIS frame's nearest in time (below), where glue placed a point by its time alone
         step, held = _frame_axis(dataset), sorted(set(axes) & _held_axes(dataset))
         repeated = None
-        if len(axes) == 2 and datasets and len(held) == 1 and given[axes.index(step)] in _HPC:
-            repeated = _slit(dataset, step, {held[0]: np.arange(dataset.shape[held[0]])[:, None]})
+        if len(axes) == 2 and datasets and len(held) == 1 and given[axes.index(step)] in HPC:
+            repeated = slit_lines(dataset, step, {held[0]: np.arange(dataset.shape[held[0]])[:, None]})
         if raster is not None:
             slit, starts, pixels = dataset.pixel_component_ids[raster[0]], *raster[1:]
             if not timed:
                 for to, along in ((frames, False), (slit, True)):
                     if frozenset((to, *hpc)) not in linked:
-                        links.append(ComponentLink(hpc, to, using=_SlitAt(starts, pixels, along)))
+                        links.append(ComponentLink(hpc, to, using=SlitAt(starts, pixels, along)))
             shown = {wcs.world_axis_physical_types[wcs.world_n_dim - 1 - a] for a in range(dataset.ndim)}
-            for k, (kind, to) in enumerate(zip(_HPC, hpc)):
+            for k, (kind, to) in enumerate(zip(HPC, hpc)):
                 if kind not in shown and frozenset((to, frames, slit)) not in linked:
-                    links.append(ComponentLink([frames, slit], to, using=_SlitPlace(starts, pixels, k)))
+                    links.append(ComponentLink([frames, slit], to, using=SlitPlace(starts, pixels, k)))
         for data in datasets:
             frame = data.pixel_component_ids[0]
             if not describe.timed(data):
@@ -1230,32 +1186,32 @@ def link_hpc(data_collection, others=()):
             for stamp in stamps:
                 if frozenset((stamp, frame)) not in linked:
                     values = np.where(np.isnat(when), np.nan, dataset[stamp, at].ravel()[nearby])
-                    links.append(ComponentLink([frame], stamp, using=_ScanAt(values)))
+                    links.append(ComponentLink([frame], stamp, using=ScanAt(values)))
             kinds = list(data.coords.world_axis_physical_types)
-            if raster is not None and timed and set(_HPC) <= set(kinds):
-                lonlat = [data.world_component_ids[data.ndim - 1 - kinds.index(kind)] for kind in _HPC]
+            if raster is not None and timed and set(HPC) <= set(kinds):
+                lonlat = [data.world_component_ids[data.ndim - 1 - kinds.index(kind)] for kind in HPC]
                 steps = np.where(np.isnat(when), np.nan, describe.nearest(when, times)[0])
                 if frozenset((frames, frame)) not in linked:
-                    links.append(ComponentLink([frame], frames, using=_ScanAt(steps)))
+                    links.append(ComponentLink([frame], frames, using=ScanAt(steps)))
                 if frozenset((slit, *lonlat, frame)) not in linked:
-                    links.append(ComponentLink([*lonlat, frame], slit, using=_SlitAt(starts, pixels, True, steps)))
-            if repeated is not None and set(_HPC) <= set(kinds):
-                lonlat = [data.world_component_ids[data.ndim - 1 - kinds.index(kind)] for kind in _HPC]
+                    links.append(ComponentLink([*lonlat, frame], slit, using=SlitAt(starts, pixels, True, steps)))
+            if repeated is not None and set(HPC) <= set(kinds):
+                lonlat = [data.world_component_ids[data.ndim - 1 - kinds.index(kind)] for kind in HPC]
                 # the repeat or measurement of the frame nearest in time
                 repeats = np.where(np.isnat(when), np.nan, np.unravel_index(nearby, times.shape)[axes.index(held[0])])
                 ids = dataset.pixel_component_ids
                 if frozenset((ids[held[0]], frame)) not in linked:
-                    links.append(ComponentLink([frame], ids[held[0]], using=_ScanAt(repeats)))
+                    links.append(ComponentLink([frame], ids[held[0]], using=ScanAt(repeats)))
                 for to, along in ((ids[step], False), (ids[repeated[0]], True)):
                     if frozenset((to, *lonlat, frame)) not in linked:
-                        using = _SlitAt(*repeated[1:], along, repeats=repeats)
+                        using = SlitAt(*repeated[1:], along, repeats=repeats)
                         links.append(ComponentLink([*lonlat, frame], to, using=using))
             if "time" not in kinds:  # a raster's
                 continue
             time = data.world_component_ids[data.ndim - 1 - kinds.index("time")]
             if frozenset((time, *time_ids)) not in linked:
                 values = data[time, (slice(None),) + (0,) * (data.ndim - 1)][describe.nearest(times, when)[0]]
-                links.append(ComponentLink(time_ids, time, using=_ScanAt(values)))
+                links.append(ComponentLink(time_ids, time, using=ScanAt(values)))
     return links
 
 

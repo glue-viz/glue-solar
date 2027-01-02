@@ -7,6 +7,8 @@ import numpy as np
 import astropy.units as u
 from astropy.wcs.wcsapi.wrappers import BaseWCSWrapper
 
+from glue_solar.coordinates import SlitAt
+
 # IRIS Level 2 missing-data codes, as in iris_raster_browser (missing=[-200, -199])
 MISSING_VALUES = (-200, -199)
 
@@ -24,7 +26,7 @@ class _RasterWCS(BaseWCSWrapper):
     scan numbers.
 
     irispy's takes the raster step from the time, which glue's links never give and its data have as a component. This
-    one takes it from the place, as a click on a slit-jaw image does (`~glue_solar.sources.dkist._SlitAt`): the step
+    one takes it from the place, as a click on a slit-jaw image does (`~glue_solar.coordinates.SlitAt`): the step
     whose slit passes nearest, NaN past half a step beyond either end, or half a pixel past either end of the slit. The
     slit pixel is that level with the place on the slit at that fraction of a step, as rebinned steps lie between two.
     """
@@ -97,18 +99,16 @@ class _RasterWCS(BaseWCSWrapper):
     @cached_property
     def _slits(self):
         """
-        The `_SlitAt` giving the raster step at a longitude and latitude (arcsec) in a scan, and the longitude and latitude
+        The `SlitAt` giving the raster step at a longitude and latitude (arcsec) in a scan, and the longitude and latitude
         of the first pixel, and of one pixel along the slit, by scan and step.
         """
-        from glue_solar.sources.dkist import _SlitAt  # which imports this module
-
         scans, steps, rows, _ = self._wcs.array_shape
         scan, step = np.indices((scans, steps), dtype=float)
         first, last = (
             np.stack(self._wcs.pixel_to_world_values(0, row, step, scan)[1:3], axis=-1) for row in (0, rows - 1)
         )
         pixels = (last - first) / (rows - 1)
-        return _SlitAt(first, pixels, False, repeats=np.arange(scans)), first, pixels
+        return SlitAt(first, pixels, False, repeats=np.arange(scans)), first, pixels
 
     def _slit_pixel(self, lon, lat, step, scan):
         """The slit pixel level with a longitude and latitude (arcsec) on the slit at a fractional ``step`` of a scan."""

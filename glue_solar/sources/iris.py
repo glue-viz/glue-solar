@@ -24,6 +24,7 @@ from astropy.wcs.wcsapi import HighLevelWCSWrapper
 
 from glue_solar import describe
 from glue_solar.actions import application, layer_action
+from glue_solar.coordinates import HPC
 from glue_solar.glue_patches import export_fits
 from glue_solar.quicklook import PERCENTILE, _pick_sjis, _pick_windows, add_note, coordinator, quicklook
 from glue_solar.regrid import _NorthUp
@@ -31,7 +32,6 @@ from glue_solar.sources import analysis
 from glue_solar.sources.bursts import _shift_events
 from glue_solar.sources.dkist import DKISTData
 from glue_solar.sources.loaders.iris import (
-    _HPC,
     QtIRISImporter,
     _GlueWCS,
     days_apart,
@@ -219,7 +219,7 @@ def _linked_note(data_collection):
     """
     groups, bare = [], []  # of helioprojective coordinates, and with none
     for data in data_collection:
-        if set(_HPC) & set(getattr(data.coords, "world_axis_physical_types", None) or ()):
+        if set(HPC) & set(getattr(data.coords, "world_axis_physical_types", None) or ()):
             groups.append({data})
         elif data.ndim > 1:  # not a table or a curve
             bare.append(data)
@@ -332,13 +332,13 @@ def export_iris_fits(filename, data, components=None):
     maps = data.data if isinstance(data, Subset) else data
     coords = maps.coords
     types = list(getattr(coords, "world_axis_physical_types", ()))
-    if maps.ndim != 2 or set(types) != set(_HPC):
+    if maps.ndim != 2 or set(types) != set(HPC):
         raise ValueError(
             f"{maps.label} is not a 2-D map on helioprojective coordinates alone; an image cut from a cube can have a "
             "time or wavelength too. glue's 'FITS (1 component/HDU)' exports it without them."
         )
     y, x = np.indices(maps.shape)
-    world, axes = coords.pixel_to_world_values(x, y), [types.index(kind) for kind in _HPC]  # longitude, latitude
+    world, axes = coords.pixel_to_world_values(x, y), [types.index(kind) for kind in HPC]  # longitude, latitude
     lonlat = np.stack([u.Unit(coords.world_axis_units[i]).to(u.deg, world[i]) for i in axes], -1)
     table = fits.BinTableHDU(np.array([(lonlat,)], dtype=[("COORDS", float, lonlat.shape)]), name="WCS-TABLE")
     frame = HighLevelWCSWrapper(coords).pixel_to_world(0, 0).frame

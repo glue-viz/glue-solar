@@ -13,6 +13,7 @@ The modules
 In ``glue_solar``:
 
 - ``__init__.py``: ``setup``, the order of the data actions, and the last session, kept as glue quits.
+- ``coordinates.py``: the longitude and latitude axes of datasets, and the functions that link them.
 - ``describe.py``: what a dataset is: its role, observation, times, axes and place.
 - ``quicklook.py``: the quicklook: its ``Coordinator``, panels, Point window, toolbar and sessions.
 - ``tools.py``: the tools and menus of the viewers' toolbars, and the keys (``KEYS``).

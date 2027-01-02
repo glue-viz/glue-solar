@@ -32,11 +32,12 @@ from astropy.wcs.wcsapi.wrappers import SlicedLowLevelWCS
 
 from glue_solar import describe
 from glue_solar.conftest import SCAN, find_irispy_test_file, int16_copy, int16_raster_copy
+from glue_solar.coordinates import HPC
 from glue_solar.lines import rest_wavelength
 from glue_solar.sources import analysis, moments
 from glue_solar.sources.doppler import doppler_image
 from glue_solar.sources.loaders import iris
-from glue_solar.sources.loaders.iris import _HPC, _GlueWCS, image_data, keep_hpc_linked, link_hpc, raster_data
+from glue_solar.sources.loaders.iris import _GlueWCS, image_data, keep_hpc_linked, link_hpc, raster_data
 from glue_solar.sources.moments import line_moments
 from glue_solar.sources.red_blue import red_blue_asymmetry
 from glue_solar.tests import helpers
@@ -897,8 +898,8 @@ def test_moment_and_sliced_maps_export_with_their_coordinates_and_time(qtbot, mo
                 with warnings.catch_warnings(action="ignore", category=FITSFixedWarning):  # MJDREF from TIME's DATEREF
                     wcs = WCS(hdu.header, fobj=hdus)
                 lon, lat = np.multiply(wcs.pixel_to_world_values(x, y), 3600)
-                np.testing.assert_allclose((lon + 648000) % 1296000 - 648000, world[_HPC[0]], rtol=0, atol=1e-9)
-                np.testing.assert_allclose(lat, world[_HPC[1]], rtol=0, atol=1e-9)
+                np.testing.assert_allclose((lon + 648000) % 1296000 - 648000, world[HPC[0]], rtol=0, atol=1e-9)
+                np.testing.assert_allclose(lat, world[HPC[1]], rtol=0, atol=1e-9)
             got, want = wcs.pixel_to_world(0, 0).frame, HighLevelWCSWrapper(data.coords).pixel_to_world(0, 0).frame
             assert got.obstime == want.obstime
             assert want.observer.separation_3d(got.observer) < 1 * u.m
