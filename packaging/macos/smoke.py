@@ -6,16 +6,17 @@ A check of the built app, which runs it in place of glue with the files of an IR
         raster.fits sji.fits
 
 It starts glue as ``glue`` does, checks that glue-solar's menu entries are there on PyQt6 and that glue's IPython
-terminal starts, that fiasco, the O IV preset's, is bundled, that sunpy.map finds its extra dependencies, without
-which it warns as a session saves or loads, and that matplotlib runs the bundled ffmpeg and saves a two-frame MP4
-through it, loads the files and opens their quicklook as ``glue --startup=iris_quicklook`` does, adds irispy's
-radiometric calibration of the raster, which needs irispy's response files, saves and restores the session, which
-needs asdf's schemas, and prints when the window showed and the seconds each step took. It exits 1 at the first
-failure.
+terminal starts, that fiasco, the O IV preset's, and the certificates that downloads need are bundled, that sunpy.map
+finds its extra dependencies, without which it warns as a session saves or loads, and that matplotlib runs the
+bundled ffmpeg and saves a two-frame MP4 through it, loads the files and opens their quicklook as
+``glue --startup=iris_quicklook`` does, adds irispy's radiometric calibration of the raster, which needs irispy's
+response files, saves and restores the session, which needs asdf's schemas, and prints when the window showed and the
+seconds each step took. It exits 1 at the first failure.
 """
 
 import os
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -52,6 +53,8 @@ def check(app):
         } <= entries, entries
         assert app.has_terminal()
         assert _has_fiasco()
+        certificates = ssl.get_default_verify_paths().cafile  # else the build environment's, on this Mac alone
+        assert str(certificates).startswith(sys._MEIPASS), certificates
         assert not find_dependencies(extras=["map"])[0]  # reproject's metadata
         ffmpeg = shutil.which(animation.FFMpegWriter.bin_path())  # as 'Save frames or movie…' offers MP4
         assert str(ffmpeg).startswith(sys._MEIPASS), ffmpeg
