@@ -674,7 +674,8 @@ def _scan_data(window, cube, raw, path, several, scaling):
     scan, wcs = cube[0], _RasterWCS(cube.wcs.low_level_wcs, 0)
     del scan.meta["scan headers"]  # which a session cannot save; the meta has their keywords
     del scan.meta["file name"]  # a gzipped file's copy's
-    scan.meta["raster files"] = (path.name,)  # which tell the files of an observation apart
+    # which tell the files of an observation apart; a list, as a session gives a tuple back as one
+    scan.meta["raster files"] = [path.name]
     scan.meta["spectral dispersion"] = cube.spectral_dispersion  # which calibration needs of a rebinned window too
     # its file's raster number, which File -> Open, loading a file alone, gives it too
     number = re.search(r"_r(\d{5})", path.name)
@@ -700,7 +701,7 @@ def _stack_data(window, cube, raw, scaling):
         values = RawStack([_in_order(raw[path][window][0], scan) for path, scan in zip(paths, times)])
     meta = dict(cube[0].meta)  # scan 0's, so exposure times and raster files come per scan
     del meta["scan headers"], meta["file name"]  # as `_scan_data`
-    meta["raster files"] = tuple(path.name for path in paths)
+    meta["raster files"] = [path.name for path in paths]
     meta["spectral dispersion"] = cube.spectral_dispersion
     wcs, label = _RasterWCS(cube.wcs.low_level_wcs), _label(window, meta, "stack")
     cmap = f"irissji{cube.meta.detector_band}"

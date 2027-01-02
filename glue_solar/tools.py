@@ -2764,6 +2764,7 @@ class AnalyzeTool(_ToolMenu):
     CORRECTIONS = (
         "Set rest wavelength…",
         "IRIS: radiometric calibration",
+        "IRIS: correct wavelength drift…",
         "IRIS: subtract mean spectrum",
         "IRIS: remove dust",
         "IRIS: north up",

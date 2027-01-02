@@ -5,9 +5,9 @@ Data actions
 ============
 
 These actions are in a dataset's right-click menu in the data collection, and in the submenu
-"Correct or resample" of the Analyze menu of its quicklook panels. Regridding, rebinning, north up
-and dust removal add a new dataset, linked as the original is, named ``…_01`` and on where another
-has its name; only north up opens a viewer, so drag the others onto one.
+"Correct or resample" of the Analyze menu of its quicklook panels. Regridding, rebinning, north up,
+dust removal and the wavelength drift's correction add a new dataset, linked as the original is, named
+``…_01`` and on where another has its name; only north up opens a viewer, so drag the others onto one.
 
 .. _glue_solar_users_guide_iris_regrid:
 
@@ -96,10 +96,32 @@ from the effective area of its latest response at the window's ``DATE_OBS``. Unl
 calibration, it is per Angstrom. It is NaN at wavelengths the response does not cover. A slit-jaw
 image cannot be calibrated.
 
+.. _glue_solar_users_guide_iris_wavelength_drift:
+
+Correcting the wavelength drift
+-------------------------------
+
+The wavelengths of Level 2 rasters are off by a constant, up to about 20 km / s, and drift by up to a few
+km / s over IRIS's 98-minute orbit, the FUV and the NUV each by its own. "IRIS: correct wavelength drift…",
+on a raster window or stack as loaded, has irispy measure both: on O I 1355.60 Å for the FUV, or Ni I
+2799.47 Å for the NUV, over every raster file of the observation in the same folder, loaded or not. Keep the
+whole observation there: a short scan alone covers too little of an orbit, and gets one constant shift or
+none.
+
+A window then shows what each exposure gives, irispy's fit and where your data lie in it. Look whether the
+fit follows the points. "OK" adds ``<label> drift corrected``, held in memory; "Cancel" adds nothing. If the
+line is too faint, or in none of the observation's windows, a message says that no drift was measured.
+
+The copy's spectra are interpolated between wavelength pixels, which widens narrow lines a little: measure
+line widths on the original. The sample beside a saturated or missing one is saturated or missing too, and a
+few at an end of the window are missing. A rest wavelength set on the window is not taken over, as it can hold the same
+offset. Rebin the copy, not the data it is made from: rebinned data are refused.
+
 In glue's terminal
 ------------------
 
 ``glue_solar.regrid.regrid_on_time(data)``, ``glue_solar.regrid.rebin(data, bins)``, with a bin per
 axis in numpy's order, ``glue_solar.regrid.north_up_iris(data, dc)``,
-``glue_solar.sources.calibration.remove_dust(data)`` and
-``glue_solar.sources.calibration.radiometric_calibration(data)`` do the same.
+``glue_solar.sources.calibration.remove_dust(data)``,
+``glue_solar.sources.calibration.radiometric_calibration(data)`` and
+``glue_solar.sources.calibration.correct_wavelength_drift(data)`` do the same, the last without showing the fit.
