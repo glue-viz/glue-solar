@@ -34,10 +34,11 @@ from glue_solar import describe
 from glue_solar.conftest import SCAN, find_irispy_test_file, int16_copy, int16_raster_copy
 from glue_solar.coordinates import HPC, GlueWCS
 from glue_solar.lines import rest_wavelength
+from glue_solar.linking import keep_hpc_linked, link_hpc
 from glue_solar.sources import analysis, moments
 from glue_solar.sources.doppler import doppler_image
 from glue_solar.sources.loaders import iris
-from glue_solar.sources.loaders.iris import image_data, keep_hpc_linked, link_hpc, raster_data
+from glue_solar.sources.loaders.iris import image_data, raster_data
 from glue_solar.sources.moments import line_moments
 from glue_solar.sources.red_blue import red_blue_asymmetry
 from glue_solar.tests import helpers

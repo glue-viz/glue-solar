@@ -28,12 +28,13 @@ from glue_solar.conftest import (
     later_scan,
     startobs,
 )
+from glue_solar.linking import keep_hpc_linked, link_hpc
 from glue_solar.quicklook import quicklook
 from glue_solar.regrid import north_up, north_up_iris, rebin, regrid_on_time
 from glue_solar.sources import analysis
 from glue_solar.sources.bursts import si_iv_bursts, sji_bursts
 from glue_solar.sources.loaders import iris
-from glue_solar.sources.loaders.iris import _SJI_POINTING, image_data, keep_hpc_linked, link_hpc, raster_data
+from glue_solar.sources.loaders.iris import _SJI_POINTING, image_data, raster_data
 from glue_solar.sources.loaders.lazy import LazyData, RawComponent
 from glue_solar.sources.moments import line_moments
 from glue_solar.sources.sst import sst_data

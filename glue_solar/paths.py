@@ -46,9 +46,9 @@ from astropy.wcs.wcsapi import HighLevelWCSWrapper
 from glue_solar import describe
 from glue_solar.coordinates import HPC, axes_of
 from glue_solar.lines import _icon
+from glue_solar.linking import one_observer
 from glue_solar.quicklook import PERCENTILE, add_result, band_stretch
 from glue_solar.sources import analysis
-from glue_solar.sources.loaders.iris import one_observer
 
 
 class _DiagramCoordinates(Coordinates):

@@ -22,12 +22,13 @@ import astropy.units as u
 
 from glue_solar import glue_patches
 from glue_solar.conftest import SCAN, find_irispy_test_file
+from glue_solar.linking import keep_hpc_linked, link_hpc
 from glue_solar.regrid import rebin
 from glue_solar.sources import analysis
 from glue_solar.sources.bursts import si_iv_bursts, sji_bursts
 from glue_solar.sources.calibration import remove_dust
 from glue_solar.sources.loaders import iris
-from glue_solar.sources.loaders.iris import image_data, keep_hpc_linked, link_hpc, raster_data
+from glue_solar.sources.loaders.iris import image_data, raster_data
 from glue_solar.tests.helpers import answer, refused, run_action
 from glue_solar.tests.test_lazy import SJI
 

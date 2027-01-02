@@ -79,8 +79,8 @@ from glue_solar.coordinates import HPC, SlitAt, SlitPlace, axes_of, slit_lines
 from glue_solar.describe import nearest, observation_key, sji_to_raster
 from glue_solar.glue_patches import COLLECT, busy, stop_playing
 from glue_solar.lines import ClockTicks
+from glue_solar.linking import keep_hpc_linked
 from glue_solar.sources.dkist import DKISTData, _context_imager, _held_axes, _held_names, _time_axes
-from glue_solar.sources.loaders.iris import keep_hpc_linked
 
 __all__ = [
     "Coordinator",

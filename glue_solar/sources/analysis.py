@@ -26,8 +26,9 @@ from astropy.wcs.wcsapi.wrappers import SlicedLowLevelWCS
 from glue_solar import describe
 from glue_solar.actions import application, refresh_layer_actions
 from glue_solar.coordinates import AXIS_NAMES, HPC, WCS_LOCK, GlueWCS
+from glue_solar.linking import keep_hpc_linked
 from glue_solar.quicklook import QuicklookImageViewer, _show, add_result, coordinator, zoom_to
-from glue_solar.sources.loaders.iris import _RUNNING, SAMPLED_EXPOSURE, keep_hpc_linked, per_second
+from glue_solar.sources.loaders.iris import _RUNNING, SAMPLED_EXPOSURE, per_second
 from glue_solar.sources.loaders.lazy import at_ceiling
 
 # Samples per irispy call, which copies its input about seven times as float64, and per read of a mean spectrum

@@ -42,10 +42,10 @@ import glue_solar
 from glue_solar import describe, glue_patches
 from glue_solar.coordinates import WCS_LOCK, LockedWCS
 from glue_solar.lines import rest_wavelength
+from glue_solar.linking import keep_hpc_linked, link_hpc
 from glue_solar.paths import PathData
 from glue_solar.quicklook import QuicklookImageViewer, coordinator, quicklook
 from glue_solar.sources.iris import iris_quicklook, link_iris, quicklook_cube
-from glue_solar.sources.loaders.iris import keep_hpc_linked, link_hpc
 from glue_solar.sources.loaders.scan import scan_directory
 from glue_solar.sources.sst import _Cube, _line_core, _LockedTabularWCS, _TabularWCS, sst_data
 from glue_solar.tests.helpers import check_labels, linked_data, mouse, mouse_click, press, restore, select_point

@@ -34,6 +34,9 @@ API Reference
    :skip: Coordinator
    :skip: QuicklookImageViewer
 
+.. automodapi:: glue_solar.linking
+   :no-inheritance-diagram:
+
 .. automodapi:: glue_solar.lines
    :no-inheritance-diagram:
 

@@ -15,9 +15,10 @@ import astropy.units as u
 from astropy import constants
 
 from glue_solar.conftest import SCAN, find_irispy_test_file, int16_copy
+from glue_solar.linking import keep_hpc_linked, link_hpc
 from glue_solar.sources import mg_features
 from glue_solar.sources.loaders import iris
-from glue_solar.sources.loaders.iris import image_data, keep_hpc_linked, link_hpc, raster_data
+from glue_solar.sources.loaders.iris import image_data, raster_data
 from glue_solar.tests import helpers
 from glue_solar.tests.helpers import refused, run_action
 from glue_solar.tests.test_lazy import SJI

@@ -47,6 +47,7 @@ from sunpy.visualization.colormaps import cmlist
 import glue_solar
 from glue_solar import describe, glue_patches
 from glue_solar.conftest import MD5, OBS_A, SCAN, find_irispy_test_file
+from glue_solar.linking import link_hpc
 from glue_solar.paths import PathData
 from glue_solar.quicklook import MARK, _off, _PointWindow, _viewers, coordinator, quicklook, shared_toolbar
 from glue_solar.regrid import north_up, rebin, regrid_on_time
@@ -60,7 +61,6 @@ from glue_solar.sources.loaders.iris import (
     QtIRISImporter,
     _raster_windows_data,
     image_data,
-    link_hpc,
     raster_data,
 )
 from glue_solar.sources.loaders.lazy import LazyData

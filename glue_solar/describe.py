@@ -32,7 +32,7 @@ def observation_key(data):
     The ``(OBSID, STARTOBS)`` pair that identifies the IRIS observation ``data`` belongs to, or None.
 
     The OBSID alone names an observing program, which runs many times, so both are needed. An SST cube's is that of the
-    IRIS observation it is linked to (`~glue_solar.sources.loaders.iris.link_hpc`), else the one it shares with the SST
+    IRIS observation it is linked to (`~glue_solar.linking.link_hpc`), else the one it shares with the SST
     cubes whose scan times overlap, or lie within a cadence of, its own (`Coordinator`), or before its collection has a
     coordinator ``('SST', DATE-OBS)``. A DKIST spectrograph's dataset and its context imager's share ``('DKIST', their
     observing program execution)`` once their collection has a coordinator, and other DKIST datasets have none.
@@ -211,7 +211,7 @@ def timed(data):
 def times(data, step):
     """
     The 1-D times of ``data``: per frame, exposure or step, per scan at raster step ``step`` of a stack, or per scan of
-    an SST cube at its line core, as `~glue_solar.sources.loaders.iris.link_hpc` times them; a DKIST pair's along its
+    an SST cube at its line core, as `~glue_solar.linking.link_hpc` times them; a DKIST pair's along its
     frames or steps, at ``step``'s (axis, index) pairs, such as its repeat's (`Coordinator._timing`).
     """
     index = [0] * data.ndim

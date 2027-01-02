@@ -33,9 +33,10 @@ from sunpy.coordinates import Helioprojective, get_earth
 import glue_solar  # noqa: F401, registers the reader
 from glue_solar.conftest import find_irispy_test_file
 from glue_solar.describe import cube_axes, wavelengths
+from glue_solar.linking import keep_hpc_linked
 from glue_solar.quicklook import quicklook
 from glue_solar.sources.iris import _check_quicklook
-from glue_solar.sources.loaders.iris import keep_hpc_linked, raster_data
+from glue_solar.sources.loaders.iris import raster_data
 from glue_solar.tests.helpers import select_point
 from glue_solar.tests.test_dkist import labels
 from glue_solar.tests.test_quicklook import bare_app_for, point_window, rows, settle

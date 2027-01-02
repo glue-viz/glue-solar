@@ -27,8 +27,9 @@ from sunpy.coordinates import get_earth
 
 from glue_solar import describe
 from glue_solar.conftest import find_irispy_test_file
+from glue_solar.linking import link_hpc
 from glue_solar.paths import PathData, _open_diagram, reuse_path
-from glue_solar.sources.loaders.iris import image_data, link_hpc, raster_data
+from glue_solar.sources.loaders.iris import image_data, raster_data
 from glue_solar.sources.sst import sst_data
 from glue_solar.tests.helpers import mouse, raster_point_on_sji, restore
 from glue_solar.tests.test_plugin import SIT_AND_STARE

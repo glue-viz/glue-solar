@@ -58,6 +58,7 @@ from astropy.wcs import WCS
 import glue_solar
 from glue_solar import describe
 from glue_solar.conftest import MD5, OBS_B, SCAN, find_irispy_test_file, later_scan
+from glue_solar.linking import keep_hpc_linked
 from glue_solar.quicklook import (
     MARK,
     Coordinator,
@@ -76,7 +77,7 @@ from glue_solar.quicklook import (
 from glue_solar.regrid import north_up_iris, regrid_on_time
 from glue_solar.sources import analysis
 from glue_solar.sources.iris import export_ecsv, link_iris, shift_pointing_iris
-from glue_solar.sources.loaders.iris import _RUNNING, image_data, keep_hpc_linked, raster_data
+from glue_solar.sources.loaders.iris import _RUNNING, image_data, raster_data
 from glue_solar.sources.moments import line_moments
 from glue_solar.tests.helpers import (
     check_labels,

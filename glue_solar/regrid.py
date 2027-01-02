@@ -21,6 +21,7 @@ from astropy.wcs.wcsapi.wrappers import SlicedLowLevelWCS
 from glue_solar import describe
 from glue_solar.actions import application, layer_action
 from glue_solar.coordinates import WCS_LOCK, Broadcast, GlueWCS, NorthUp, Regridded
+from glue_solar.linking import keep_hpc_linked
 from glue_solar.quicklook import add_note, add_result
 from glue_solar.sources import analysis
 from glue_solar.sources.loaders.iris import (
@@ -31,7 +32,6 @@ from glue_solar.sources.loaders.iris import (
     _BroadcastComponent,
     _dataset,
     _per_frame,
-    keep_hpc_linked,
 )
 from glue_solar.sources.loaders.lazy import RawComponent, RawStack
 

@@ -17,9 +17,9 @@ from astropy.utils.data import get_readable_fileobj
 
 from glue_solar import describe
 from glue_solar.actions import application, layer_action
+from glue_solar.linking import one_observer
 from glue_solar.sources import analysis
 from glue_solar.sources.dkist import DKISTData
-from glue_solar.sources.loaders.iris import one_observer
 
 __all__ = ["line_ratio", "line_ratio_iris", "o_iv_density"]
 

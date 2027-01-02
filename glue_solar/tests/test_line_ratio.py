@@ -19,9 +19,10 @@ from astropy.table import MaskedColumn
 from astropy.wcs import WCS
 
 from glue_solar.conftest import SCAN, find_irispy_test_file
+from glue_solar.linking import keep_hpc_linked, link_hpc
 from glue_solar.sources.line_ratio import O_IV, line_ratio, o_iv_density
 from glue_solar.sources.loaders import iris
-from glue_solar.sources.loaders.iris import keep_hpc_linked, link_hpc, raster_data
+from glue_solar.sources.loaders.iris import raster_data
 from glue_solar.sources.moments import line_moments
 from glue_solar.tests.helpers import press_ok, refused
 from glue_solar.tests.test_dkist import small_visp, small_visp_dated_2044

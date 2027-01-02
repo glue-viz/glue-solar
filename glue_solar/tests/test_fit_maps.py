@@ -39,9 +39,10 @@ from glue_solar.coordinates import WCS_LOCK
 from glue_solar.fitters import GaussianConstantFitter, VoigtConstantFitter, _component, line_rests
 from glue_solar.glue_patches import _get_fitter
 from glue_solar.lines import GROUND_LINES, main_lines
+from glue_solar.linking import keep_hpc_linked, link_hpc
 from glue_solar.sources import analysis, fit_maps
 from glue_solar.sources.loaders import iris
-from glue_solar.sources.loaders.iris import keep_hpc_linked, link_hpc, raster_data
+from glue_solar.sources.loaders.iris import raster_data
 from glue_solar.tests.helpers import add_component, click, fit_settings
 
 LINE = (1401.9, 1403.7)  # Si IV 1402.77, in Angstrom: seven of the window's 0.25 Å samples

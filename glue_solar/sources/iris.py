@@ -26,18 +26,12 @@ from glue_solar import describe
 from glue_solar.actions import application, layer_action
 from glue_solar.coordinates import HPC, GlueWCS, NorthUp
 from glue_solar.glue_patches import export_fits
+from glue_solar.linking import days_apart, keep_hpc_linked
 from glue_solar.quicklook import PERCENTILE, _pick_sjis, _pick_windows, add_note, coordinator, quicklook
 from glue_solar.sources import analysis
 from glue_solar.sources.bursts import _shift_events
 from glue_solar.sources.dkist import DKISTData
-from glue_solar.sources.loaders.iris import (
-    QtIRISImporter,
-    days_apart,
-    iris_data,
-    keep_hpc_linked,
-    last_directory,
-    mosaic_data,
-)
+from glue_solar.sources.loaders.iris import QtIRISImporter, iris_data, last_directory, mosaic_data
 from glue_solar.sources.loaders.scan import _is_supported_file, _primary_header, strip_pooch
 
 __all__ = [
