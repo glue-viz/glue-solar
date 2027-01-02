@@ -37,12 +37,11 @@ With "Open quicklook" ticked, each observation opens in a quicklook (see :ref:`Q
 in "Main window", Mg II k 2796 unless changed. That box shows once two or more windows are ticked.
 Unticked, the first slit-jaw image or AIA cutout opens in an Image viewer.
 
-"Stop" ends a search or a load with what has been read in full; :kbd:`Esc` drops it. The files of a
-stack are read together, the longest part of its load, which "Stop" waits for with the bar near its
-end: about 15 s for 1,200 files. If an entry
-fails to load, or an archive to unpack, a message under the progress bar names the file and the
-error, and the browser stays open. After a search the message names the Level 2 files it cannot read,
-such as one an interrupted download left empty: download them again.
+"Stop" ends a search or a load with what has been read in full; :kbd:`Esc` drops it. A stack is read in
+full once all of its files are: stopped before, none of it is loaded. If an entry fails to load, or an
+archive to unpack, a message under the progress bar names the file and the error, and the browser stays
+open. After a search the message names the Level 2 files it cannot read, such as one an interrupted
+download left empty: download them again.
 
 To narrow the list:
 
