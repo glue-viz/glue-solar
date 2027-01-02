@@ -215,7 +215,7 @@ def test_refusals_and_errors_show_why(app, qtbot, monkeypatch, scan_path, irispy
     monkeypatch.setattr(analysis, "read", Mock(side_effect=RuntimeError("unreadable")))
     answer(monkeypatch, "1402.77")
     action.trigger()
-    qtbot.waitUntil(lambda: len(shown) == 6 and not iris._RUNNING)
+    qtbot.waitUntil(lambda: len(shown) == 6 and not analysis.RUNNING)
     maps, settings = "Could not compute line maps", "Could not apply the settings"
     assert [text.split("\n", 1)[0] for text in shown] == [maps, maps, settings, settings, settings, maps]
     span = f"{raster.label} (1398.63 to 1405.75 Å)"

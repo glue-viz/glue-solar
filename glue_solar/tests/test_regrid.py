@@ -575,7 +575,7 @@ def test_the_rebin_action_adds_a_linked_dataset_that_follows_the_time_sync(
         tree.ui.layerTree.set_selected_layers([data])
         tree._actions["IRIS: rebin…"].trigger()
         assert app.statusBar().currentMessage() == f"Rebinning {data.label}…"
-        qtbot.waitUntil(lambda: not iris._RUNNING)
+        qtbot.waitUntil(lambda: not analysis.RUNNING)
     assert opened == [[2, 2, 1], [1, 2, 2]]  # exposures and slit pixels; y and x
     binned_raster, binned_sji = collection[-2:]
     assert binned_raster.shape == (raster.shape[0] // 2, raster.shape[1] // 2, raster.shape[2])

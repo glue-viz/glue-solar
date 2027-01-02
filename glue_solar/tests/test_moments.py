@@ -227,7 +227,7 @@ def test_the_typed_velocity_range_and_cancel(app, qtbot, monkeypatch, scan_path)
     tree.ui.layerTree.set_selected_layers([raster])  # glue selects the dataset added
     answer(monkeypatch, "1402.77", accept=False)
     tree._actions[ACTION].trigger()
-    assert not iris._RUNNING  # no thread started
+    assert not analysis.RUNNING  # no thread started
     assert len(collection) == 3
 
 
@@ -303,7 +303,7 @@ def test_the_maps_ticked_are_their_functions_at_their_defaults(app, qtbot, monke
     tree.ui.layerTree.set_selected_layers([raster])  # glue selects a dataset added
     tree._actions[ACTION].trigger()
     assert enabled == [False] * 4
-    assert not iris._RUNNING
+    assert not analysis.RUNNING
     assert len(collection) == 4
 
 
@@ -537,7 +537,7 @@ def test_refusals_and_errors_show_why(app, qtbot, monkeypatch, scan_path, irispy
     monkeypatch.setattr(irispy.moments, "calculate_moments", Mock(side_effect=RuntimeError("irispy failed")))
     answer(monkeypatch, "1402.77")
     action.trigger()
-    qtbot.waitUntil(lambda: len(shown) == 10 and not iris._RUNNING)
+    qtbot.waitUntil(lambda: len(shown) == 10 and not analysis.RUNNING)
     assert shown[-1] == "Could not compute line maps\nirispy failed"
     assert app.statusBar().currentMessage() == ""
     assert len(collection) == 3
@@ -801,9 +801,9 @@ def test_a_pixel_profile_less_the_mean_spectrum_is_its_spectrum_less_numpys_nanm
     collection.append(data)
     tree.ui.layerTree.set_selected_layers([data])
     tree._actions[MEAN].trigger()
-    assert iris._RUNNING  # on glue-qt's worker
+    assert analysis.RUNNING  # on glue-qt's worker
     assert app.statusBar().currentMessage() == f"Computing the mean spectrum of {data.label}…"
-    qtbot.waitUntil(lambda: not iris._RUNNING, timeout=60_000)
+    qtbot.waitUntil(lambda: not analysis.RUNNING, timeout=60_000)
     said = f"pick '{cid.label} minus mean spectrum' as a layer's attribute to see it"  # no viewer shows it by itself
     said = "2 saturated samples are left out of the mean spectrum" if which == "window" else said
     assert app.statusBar().currentMessage() == f"{data.label}: {said}"
@@ -845,7 +845,7 @@ def test_subtracting_the_mean_spectrum_refuses_other_data_and_a_second_run(
     tree.ui.layerTree.set_selected_layers([raster])
     tree._actions[MEAN].trigger()
     refused(tree._actions[MEAN])  # while the first computes: hidden at once, the row still selected
-    qtbot.waitUntil(lambda: not iris._RUNNING)
+    qtbot.waitUntil(lambda: not analysis.RUNNING)
     refused(tree._actions[MEAN])  # subtracted already
     assert shown == [
         f"Could not subtract the mean spectrum\n{sji.label} is not an IRIS raster window.",

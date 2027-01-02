@@ -43,6 +43,7 @@ from glue_solar.coordinates import WCS_LOCK, HeldWCS, LockedWCS
 from glue_solar.linking import keep_hpc_linked, link_hpc
 from glue_solar.quicklook import coordinator, quicklook
 from glue_solar.regrid import north_up, rebin, regrid_on_time
+from glue_solar.sources.analysis import RUNNING
 from glue_solar.sources.bursts import si_iv_bursts, sji_bursts
 from glue_solar.sources.calibration import radiometric_calibration, remove_dust
 from glue_solar.sources.doppler import doppler_image
@@ -422,7 +423,7 @@ def test_copies_of_data_linked_on_request_are_linked_as_it_is(app, qtbot, monkey
     for data in (sot, other):
         tree.ui.layerTree.set_selected_layers([data])
         tree._actions["IRIS: rebin…"].trigger()
-        qtbot.waitUntil(lambda: not _RUNNING)
+        qtbot.waitUntil(lambda: not _RUNNING and not RUNNING)
         tree.ui.layerTree.set_selected_layers([data])
         tree._actions["IRIS: regrid on time"].trigger()
     copies = collection[4:]

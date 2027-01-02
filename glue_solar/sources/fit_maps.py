@@ -31,7 +31,6 @@ from glue_solar import describe
 from glue_solar.actions import application
 from glue_solar.lines import DopplerConverter, lines_of, rest_wavelength
 from glue_solar.sources import analysis
-from glue_solar.sources.loaders.iris import _RUNNING
 
 
 class _Canceled(Exception):
@@ -307,7 +306,7 @@ def _shown(dialog, progress):
 
 def _check_running(data):
     """Raise why ``data`` has its line fit maps being computed: one run a dataset, each with its process pool."""
-    if any(worker.func is _fit_maps and worker.args[0] is data for worker in _RUNNING):
+    if any(worker.func is _fit_maps and worker.args[0] is data for worker in analysis.RUNNING):
         raise ValueError(f"The line fit maps of {data.label} are being computed.")
 
 

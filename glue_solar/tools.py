@@ -68,6 +68,7 @@ from glue_solar.glue_patches import stop_playing
 from glue_solar.lines import KM_S, _icon, rest_wavelength
 from glue_solar.paths import PathData, PathTool, SlopeTool, open_path, reuse_path, reused, save_path, sky_at, typed_path
 from glue_solar.quicklook import (
+    KEYS,
     QuicklookImageViewer,
     _across,
     _check_cut,
@@ -2507,7 +2508,7 @@ def _play_key(session):
 
 
 # The keys glue-solar gives viewers (`glue_solar.setup`), as glue-qt's keyboard shortcuts: functions of the session
-KEYS = {
+KEYS |= {
     QtCore.Qt.Key_D: partial(_frame_key, -1),
     QtCore.Qt.Key_F: partial(_frame_key, 1),
     QtCore.Qt.Key_A: partial(_wavelength_key, -1),

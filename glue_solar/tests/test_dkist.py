@@ -2113,7 +2113,7 @@ def stitched(app, qtbot, tile):
 
     count = len(app.data_collection)
     mosaic_dkist(tile, app.data_collection)
-    qtbot.waitUntil(lambda: not moments._RUNNING and len(app.data_collection) > count, timeout=60_000)
+    qtbot.waitUntil(lambda: not moments.analysis.RUNNING and len(app.data_collection) > count, timeout=60_000)
     return app.data_collection[-1]
 
 
@@ -2629,7 +2629,7 @@ def download(app, qtbot, monkeypatch, data, typed, transfer=None):
 
     monkeypatch.setattr(QtWidgets.QDialog, "exec", exec_)
     download_dkist(data, app.data_collection)
-    qtbot.waitUntil(lambda: not moments._RUNNING, timeout=60_000)
+    qtbot.waitUntil(lambda: not moments.analysis.RUNNING, timeout=60_000)
     return opened, transfer
 
 

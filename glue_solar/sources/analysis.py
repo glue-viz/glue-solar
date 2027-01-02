@@ -10,13 +10,11 @@ import itertools
 from functools import partial
 
 import numpy as np
-from glue.config import colormaps
 from glue.core.data import Data
 from glue.core.link_helpers import LinkSame
 from glue.core.util import disambiguate
 from glue_qt.utils.decorators import messagebox_on_error
 from glue_qt.utils.threading import Worker
-from matplotlib.cm import RdBu_r
 from qtpy import QtCore, QtWidgets
 
 import astropy.units as u
@@ -27,8 +25,8 @@ from glue_solar import describe
 from glue_solar.actions import application, refresh_layer_actions
 from glue_solar.coordinates import AXIS_NAMES, HPC, WCS_LOCK, GlueWCS
 from glue_solar.linking import keep_hpc_linked
-from glue_solar.quicklook import QuicklookImageViewer, _show, add_result, coordinator, zoom_to
-from glue_solar.sources.loaders.iris import _RUNNING, SAMPLED_EXPOSURE, per_second
+from glue_solar.quicklook import QuicklookImageViewer, _show, add_result, coordinator, readable, zoom_to
+from glue_solar.sources.loaders.iris import SAMPLED_EXPOSURE, per_second
 from glue_solar.sources.loaders.lazy import at_ceiling
 
 # Samples per irispy call, which copies its input about seven times as float64, and per read of a mean spectrum
@@ -36,6 +34,9 @@ SLAB = 2**21
 # irispy picks the wavelengths within the velocity range again, rounding its own way: a crop wider by this many
 # Angstrom keeps every one it picks
 HAIR = 1e-6
+
+# glue-qt's workers that are still running: Python would delete one that nothing holds, which aborts the process
+RUNNING = set()
 
 
 def check(data):
@@ -121,6 +122,21 @@ def cube(data, values, rows, wavelengths, unit, saturated, sigma=None):
     return SGCube(values, view, uncertainty=uncertainty, unit=unit, mask=mask, meta={"saturated": saturated})
 
 
+def irispy_meta(data, scan=()):
+    """
+    irispy's metadata of ``data``, a raster window, or of its ``scan`` of a stack, with its own exposure times, as
+    its analyses read it: made again from the dict a session restores, a rebinned or regridded window's, whose exposure
+    times are its source's, or a stack's, scan 0's, whose ``DATE_OBS`` only picks irispy's response.
+    """
+    from irispy.meta import SGMeta
+
+    if isinstance(data.meta, SGMeta):
+        return data.meta
+    meta = dict(data.meta)
+    meta["exposure time"] = data[data.id["Exposure time"], (*scan, slice(None), 0, 0)] * u.s
+    return SGMeta(meta, describe.window(data)[0], data_shape=data.shape[len(scan) :])
+
+
 def slab_rows(data, crop, factor=1, scans=False):
     """
     The ``rows`` of each slab of ``data`` at ``crop``: raster steps of one scan, about `SLAB` / ``factor`` samples; with
@@ -200,46 +216,6 @@ def form(title):
     dialog = QtWidgets.QDialog(QtWidgets.QApplication.activeWindow())
     dialog.setWindowTitle(title)
     return dialog, QtWidgets.QFormLayout(dialog)
-
-
-def _signed(name):
-    """Whether the map ``name`` says which way by its sign: a velocity, not its width or error, or a red less blue wing."""
-    return ("velocity" in name or "blue" in name) and not any(word in name for word in ("stddev", "fwhm", "error"))
-
-
-def readable(layer, seen=()):
-    """
-    Give each map chosen as the attribute of ``layer`` 99 % limits, but 95 % to those of line fits, their velocities
-    aside, as a fit of noise can be thousands of km / s wide and as bright; those of a signed one (`_signed`) as far
-    each side of 0 at any percentage, blue toward us or where the blue wing is brighter, and those of bursts' labels
-    and quality flags from 0 to 1, any but 0 white; those then changed stay, as glue keeps each attribute's, and those
-    of the maps ``seen``.
-    """
-    seen, helper = set(seen), layer.attribute_lim_helper
-    set_limits = helper.set
-
-    def even(cache=True, **values):
-        # those glue takes at a percentage, each end cut alone; a change typed sets 'Custom' alone
-        if values.get("percentile", "Custom") != "Custom" and _signed(layer.attribute.label):
-            furthest = max(-values["lower"], values["upper"])
-            values.update(lower=-furthest, upper=furthest)
-        set_limits(cache=cache, **values)
-
-    def dress(cid):
-        signed = _signed(cid.label)
-        if cid not in seen:
-            seen.add(cid)
-            layer.percentile = 95 if "fit_model" in layer.layer.meta and not signed else 99
-            if not signed and layer.layer.get_component(cid).data.dtype.kind in "iu":  # nearly all 0, so are 99 %
-                layer.v_min, layer.v_max = 0, 1
-        if signed:
-            layer.cmap = RdBu_r
-        elif layer.cmap == RdBu_r:  # a session's is another object
-            layer.cmap = layer.layer.style.preferred_cmap or colormaps.members[0][1]  # as glue
-
-    helper.set = even
-    dress(layer.attribute)
-    layer.add_callback("attribute", dress)
 
 
 def _open(app, data, tab):
@@ -379,10 +355,10 @@ def start(data_collection, text, title, function, *args, said=None, add=None, vi
     if status is not None:  # until the dataset is added or the error shown
         status.showMessage(text)
         worker.finished.connect(partial(clear, data_collection, text))
-    _RUNNING.add(worker)
+    RUNNING.add(worker)
 
     def finished():  # queued: the message cleared, the result added by then
-        _RUNNING.discard(worker)
+        RUNNING.discard(worker)
         refresh_layer_actions(data_collection)  # the entries its result or error changes
 
     # one slot, the last: one queued after the discard could run once the worker is collected, its slots freed (segfault)
@@ -393,5 +369,5 @@ def start(data_collection, text, title, function, *args, said=None, add=None, vi
 def wait(function):
     """Turn the event loop, but for the user's input, until every run of ``function`` (`start`) ended and was handled."""
     flags = QtCore.QEventLoop.WaitForMoreEvents | QtCore.QEventLoop.ExcludeUserInputEvents
-    while any(worker.func is function for worker in _RUNNING):
+    while any(worker.func is function for worker in RUNNING):
         QtWidgets.QApplication.processEvents(flags)

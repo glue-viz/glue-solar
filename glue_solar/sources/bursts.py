@@ -19,7 +19,7 @@ from glue_solar import describe
 from glue_solar.actions import layer_action
 from glue_solar.coordinates import GlueWCS
 from glue_solar.sources import analysis
-from glue_solar.sources.loaders.iris import SAMPLED_EXPOSURE, _add_time, _irispy_meta
+from glue_solar.sources.loaders.iris import SAMPLED_EXPOSURE, _add_time
 
 __all__ = ["bursts_iris", "si_iv_bursts", "sji_bursts"]
 
@@ -117,7 +117,7 @@ def _si_iv_bursts(data, crop, threshold, velocity_range, median_factor):
         times = data[data.id["Time"], (*scan, slice(None), 0, 0)]
         # a time for a regridded gap's NaT, which irispy's gwcs cannot convert; its NaN values give no burst
         times = Time(np.where(np.isnat(times), np.nanmin(data[data.id["Time"], (..., 0, 0)]), times), scale="utc")
-        meta = _irispy_meta(data, scan)
+        meta = analysis.irispy_meta(data, scan)
         cube = SGCube(
             values,
             SlicedLowLevelWCS(data.coords._wcs, rows),

@@ -27,7 +27,6 @@ from glue_solar.regrid import rebin
 from glue_solar.sources import analysis
 from glue_solar.sources.bursts import si_iv_bursts, sji_bursts
 from glue_solar.sources.calibration import remove_dust
-from glue_solar.sources.loaders import iris
 from glue_solar.sources.loaders.iris import image_data, raster_data
 from glue_solar.tests.helpers import answer, refused, run_action
 from glue_solar.tests.test_lazy import SJI
@@ -204,7 +203,7 @@ def test_a_rebinned_window_gives_bursts_at_its_own_exposure_times(irispy_test_fi
     [raster] = raster_data([find_irispy_test_file(irispy_test_files, SI_IV)])
     binned = rebin(raster, (2, 2, 1))
     seconds = binned[binned.id["Exposure time"], (slice(None), 0, 0)]  # the mean of each bin's
-    np.testing.assert_array_equal(iris._irispy_meta(binned)["exposure time"].to_value(u.s), seconds)
+    np.testing.assert_array_equal(analysis.irispy_meta(binned)["exposure time"].to_value(u.s), seconds)
     labels, table = si_iv_bursts(binned, threshold=40)
     assert (labels.shape, table.size) == (binned.shape[:2], 1)
 
@@ -328,7 +327,7 @@ def test_refusals_and_errors_show_why(app, monkeypatch, irispy_test_files):
     # Cancel adds nothing
     answer(monkeypatch, accept=False)
     action.trigger()
-    assert not iris._RUNNING  # no thread started
+    assert not analysis.RUNNING  # no thread started
     assert len(collection) == 5
 
 

@@ -52,6 +52,7 @@ from glue_solar.paths import PathData
 from glue_solar.quicklook import MARK, _off, _PointWindow, _viewers, coordinator, quicklook, shared_toolbar
 from glue_solar.regrid import north_up, rebin, regrid_on_time
 from glue_solar.sources import analysis
+from glue_solar.sources.analysis import RUNNING
 from glue_solar.sources.bursts import si_iv_bursts, sji_bursts
 from glue_solar.sources.calibration import radiometric_calibration, remove_dust
 from glue_solar.sources.iris import browse_iris, link_iris
@@ -1450,7 +1451,7 @@ def test_a_run_that_outlives_its_window_adds_and_raises_nothing(qtbot, monkeypat
     new = app._reset_session()  # as Open Session and 'Restore last session' replace it
     qtbot.addWidget(new)
     go.set()
-    qtbot.waitUntil(lambda: not _RUNNING)  # an error in a slot fails the test
+    qtbot.waitUntil(lambda: not _RUNNING and not RUNNING)  # an error in a slot fails the test
     assert len(collection) == 0  # let go as its window went, and no result added
     assert len(new.data_collection) == 0
 

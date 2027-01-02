@@ -156,16 +156,16 @@ def run_action(app, qtbot, data, action, status, message="", added=1):
     Trigger glue-qt's layer ``action`` on ``data`` and wait for its thread to end and the ``added`` datasets, glue's
     status bar saying ``status`` meanwhile and ``message`` then; returns the datasets added.
     """
-    from glue_solar.sources.loaders.iris import _RUNNING
+    from glue_solar.sources.analysis import RUNNING
 
     collection, tree = app.data_collection, app._layer_widget
     count = len(collection)
     tree.ui.layerTree.set_selected_layers([data])
     tree._actions[action].trigger()
-    assert _RUNNING  # on glue-qt's worker
+    assert RUNNING  # on glue-qt's worker
     assert app.statusBar().currentMessage() == status
     # error maps take seconds
-    qtbot.waitUntil(lambda: len(collection) == count + added and not _RUNNING, timeout=60_000)
+    qtbot.waitUntil(lambda: len(collection) == count + added and not RUNNING, timeout=60_000)
     assert app.statusBar().currentMessage() == message
     return collection[count:]
 

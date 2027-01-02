@@ -20,8 +20,8 @@ from astropy.wcs import WCS
 
 from glue_solar.conftest import SCAN, find_irispy_test_file
 from glue_solar.linking import keep_hpc_linked, link_hpc
+from glue_solar.sources import analysis
 from glue_solar.sources.line_ratio import O_IV, line_ratio, o_iv_density
-from glue_solar.sources.loaders import iris
 from glue_solar.sources.loaders.iris import raster_data
 from glue_solar.sources.moments import line_moments
 from glue_solar.tests.helpers import press_ok, refused
@@ -369,9 +369,9 @@ def test_the_o_iv_preset_adds_irispys_calculate_density_of_two_moments_maps(
     tree.ui.layerTree.set_selected_layers(lines)
     tree._actions[ACTION].trigger()
     assert opened == [(True, "log n_e from irispy's calculate_density, in place of a table", (8, 13, 5.15))]
-    assert iris._RUNNING  # on glue-qt's worker, as fiasco may first download and build CHIANTI
+    assert analysis.RUNNING  # on glue-qt's worker, as fiasco may first download and build CHIANTI
     assert app.statusBar().currentMessage() == "Mapping the O IV density; fiasco first builds CHIANTI, for minutes…"
-    qtbot.waitUntil(lambda: len(collection) == 4 and not iris._RUNNING)
+    qtbot.waitUntil(lambda: len(collection) == 4 and not analysis.RUNNING)
     assert app.statusBar().currentMessage() == ""
     result = collection[-1]
     names = [f"{maps.label}: intensity" for maps in lines]
@@ -415,7 +415,7 @@ def test_the_o_iv_preset_adds_irispys_calculate_density_of_two_moments_maps(
     tree.ui.layerTree.set_selected_layers(lines)
     tree._actions[ACTION].trigger()
     assert app.statusBar().currentMessage() == "Mapping the O IV density…"
-    qtbot.waitUntil(lambda: len(collection) == 5 and not iris._RUNNING)
+    qtbot.waitUntil(lambda: len(collection) == 5 and not analysis.RUNNING)
     typed = collection[-1]
     curve = points(np.linspace(9, 12, 31), o_iv_ratio(np.logspace(9, 12, 31), 5.4))
     assert typed.meta == {**result.meta, "ratio_curve": curve, "ratio_log_n_e": (9, 12), "ratio_log_t": 5.4}
@@ -435,11 +435,11 @@ def test_the_o_iv_preset_adds_irispys_calculate_density_of_two_moments_maps(
     preset(monkeypatch, (13, 8))
     tree.ui.layerTree.set_selected_layers(lines)
     tree._actions[ACTION].trigger()
-    assert not iris._RUNNING
+    assert not analysis.RUNNING
     preset(monkeypatch)
     tree.ui.layerTree.set_selected_layers([lines[0], counts])
     tree._actions[ACTION].trigger()
-    assert not iris._RUNNING
+    assert not analysis.RUNNING
     assert shown == [
         "Could not apply the settings\nThe densities, from log n_e 13 to 8, do not increase.",
         f"Could not apply the settings\n{names[0]} is in 'DN_IRIS_FUV / s' but counts: intensity in ''.",

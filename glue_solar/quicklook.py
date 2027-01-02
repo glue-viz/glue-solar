@@ -16,7 +16,7 @@ from weakref import WeakKeyDictionary, ref
 
 import numpy as np
 from echo import delay_callback
-from glue.config import layer_artist_maker, session_patch, viewer_tool
+from glue.config import colormaps, layer_artist_maker, session_patch, viewer_tool
 from glue.core import Data, Subset
 from glue.core.command import Command
 from glue.core.hub import HubListener
@@ -47,6 +47,7 @@ from glue_qt.viewers.common.toolbar import BasicToolbar
 from glue_qt.viewers.image import ImageViewer
 from glue_qt.viewers.profile import ProfileViewer
 from glue_qt.viewers.scatter import ScatterViewer
+from matplotlib.cm import RdBu_r
 from matplotlib.colors import to_hex
 from matplotlib.dates import AutoDateLocator
 from matplotlib.lines import Line2D
@@ -95,6 +96,8 @@ __all__ = [
 PERCENTILE = 99.5
 # The subset group of the exposure that leads the time, on the light curves (`Coordinator._mark`)
 MARK = "Current exposure"
+# The keys glue-solar gives viewers, which `tools.py` fills in: functions of the session
+KEYS = {}
 
 
 def _frame_index(state):
@@ -1522,6 +1525,46 @@ class _NewSubset(Command):
         session.edit_subset_mode.edit_subset = [group for group in edit if group is not self.group]
 
 
+def _signed(name):
+    """Whether the map ``name`` says which way by its sign: a velocity, not its width or error, or a red less blue wing."""
+    return ("velocity" in name or "blue" in name) and not any(word in name for word in ("stddev", "fwhm", "error"))
+
+
+def readable(layer, seen=()):
+    """
+    Give each map chosen as the attribute of ``layer`` 99 % limits, but 95 % to those of line fits, their velocities
+    aside, as a fit of noise can be thousands of km / s wide and as bright; those of a signed one (`_signed`) as far
+    each side of 0 at any percentage, blue toward us or where the blue wing is brighter, and those of bursts' labels
+    and quality flags from 0 to 1, any but 0 white; those then changed stay, as glue keeps each attribute's, and those
+    of the maps ``seen``.
+    """
+    seen, helper = set(seen), layer.attribute_lim_helper
+    set_limits = helper.set
+
+    def even(cache=True, **values):
+        # those glue takes at a percentage, each end cut alone; a change typed sets 'Custom' alone
+        if values.get("percentile", "Custom") != "Custom" and _signed(layer.attribute.label):
+            furthest = max(-values["lower"], values["upper"])
+            values.update(lower=-furthest, upper=furthest)
+        set_limits(cache=cache, **values)
+
+    def dress(cid):
+        signed = _signed(cid.label)
+        if cid not in seen:
+            seen.add(cid)
+            layer.percentile = 95 if "fit_model" in layer.layer.meta and not signed else 99
+            if not signed and layer.layer.get_component(cid).data.dtype.kind in "iu":  # nearly all 0, so are 99 %
+                layer.v_min, layer.v_max = 0, 1
+        if signed:
+            layer.cmap = RdBu_r
+        elif layer.cmap == RdBu_r:  # a session's is another object
+            layer.cmap = layer.layer.style.preferred_cmap or colormaps.members[0][1]  # as glue
+
+    helper.set = even
+    dress(layer.attribute)
+    layer.add_callback("attribute", dress)
+
+
 class QuicklookImageViewer(ImageViewer):
     """
     The Image viewer of a quicklook and of an analysis's maps (`analysis.view`), whose regions on a raster map or a
@@ -1753,8 +1796,6 @@ class QuicklookImageViewer(ImageViewer):
     @classmethod
     def __setgluestate__(cls, rec, context):
         """An analysis's map as it was, its other maps to open readable: a quicklook's panels come of its recipe."""
-        from glue_solar.sources.analysis import readable
-
         viewer = super().__setgluestate__(rec, context)
         for layer in viewer.state.layers:
             if layer.layer is viewer.state.reference_data:
@@ -3964,8 +4005,6 @@ class _PointWindow(QTableWidget):
 
     def keyPressEvent(self, event):
         """Give the time and wavelength keys to the panel with the toolbar and blue frame, as before the click here."""
-        from glue_solar.tools import KEYS  # which imports this module
-
         area = self.parent().mdiArea()
         bar = getattr(getattr(area, "_solar_toolbar", None), "bar", None)
         if bar is None or event.modifiers() or event.key() not in KEYS:

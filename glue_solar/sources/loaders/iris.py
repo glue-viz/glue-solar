@@ -355,23 +355,6 @@ def _image_cube_data(cube, path, values=None, scaling=None):
     return data
 
 
-def _irispy_meta(data, scan=()):
-    """
-    irispy's metadata of ``data``, a raster window, or of its ``scan`` of a stack, with its own exposure times, as
-    its analyses read it: made again from the dict a session restores, a rebinned or regridded window's, whose exposure
-    times are its source's, or a stack's, scan 0's, whose ``DATE_OBS`` only picks irispy's response.
-    """
-    from irispy.meta import SGMeta
-
-    from glue_solar import describe  # which imports this module
-
-    if isinstance(data.meta, SGMeta):
-        return data.meta
-    meta = dict(data.meta)
-    meta["exposure time"] = data[data.id["Exposure time"], (*scan, slice(None), 0, 0)] * u.s
-    return SGMeta(meta, describe.window(data)[0], data_shape=data.shape[len(scan) :])
-
-
 def _logged(datasets, path, factory, **kwargs):
     """
     ``datasets`` with the load log glue's ``load_data(path, factory=factory, **kwargs)`` gives them, so that a session

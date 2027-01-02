@@ -25,10 +25,9 @@ from glue_solar import describe
 from glue_solar.conftest import SCAN, find_irispy_test_file, int16_copy, int16_raster_copy, later_scan
 from glue_solar.linking import keep_hpc_linked, link_hpc
 from glue_solar.regrid import rebin, regrid_on_time
-from glue_solar.sources import calibration
+from glue_solar.sources import analysis, calibration
 from glue_solar.sources.bursts import sji_bursts
 from glue_solar.sources.calibration import _raster_files, correct_wavelength_drift
-from glue_solar.sources.loaders import iris
 from glue_solar.sources.loaders.iris import image_data, raster_data
 from glue_solar.tests.helpers import refused, restore
 from glue_solar.tests.test_bursts import SJI_1400
@@ -80,9 +79,9 @@ def test_the_action_adds_irispys_dust_removed_slit_jaw_image_linked_and_no_viewe
     tree.ui.layerTree.set_selected_layers([sji])
     assert tree._actions[DUST].isVisible()
     tree._actions[DUST].trigger()
-    assert iris._RUNNING  # on glue-qt's worker
+    assert analysis.RUNNING  # on glue-qt's worker
     assert app.statusBar().currentMessage() == f"Removing dust from {sji.label}…"
-    qtbot.waitUntil(lambda: len(collection) == 3 and not iris._RUNNING, timeout=60000)  # irispy on a slow runner
+    qtbot.waitUntil(lambda: len(collection) == 3 and not analysis.RUNNING, timeout=60000)  # irispy on a slow runner
     assert app.statusBar().currentMessage() == ""
     dust = collection[-1]
     label = f"{sji.label} dust removed"
@@ -260,7 +259,7 @@ def test_refusals_show_why(app, monkeypatch, sji_path, scan_path):
     tree.ui.layerTree.set_selected_layers([raster])
     tree._actions[RADIANCE].trigger()
     refused(tree._actions[RADIANCE])  # calibrated already: hidden at once, the row still selected
-    assert not iris._RUNNING  # no thread started
+    assert not analysis.RUNNING  # no thread started
     assert shown == [
         f"Could not remove dust\n{raster.label} is not an IRIS slit-jaw image.",
         "Could not remove dust\nplain is not an IRIS slit-jaw image.",
@@ -313,7 +312,7 @@ def test_the_action_shows_the_observations_drift_and_adds_the_window_without_it(
 
     def answer(dialog):
         assert "_add" not in {frame.name for frame in traceback.extract_stack()}  # the worker's slot has returned
-        qtbot.waitUntil(lambda: not iris._RUNNING)  # the worker ends in the dialog's event loop, if not before
+        qtbot.waitUntil(lambda: not analysis.RUNNING)  # the worker ends in the dialog's event loop, if not before
         [canvas] = dialog.findChildren(FigureCanvasQTAgg)
         canvas.draw()
         shown.append((dialog.findChild(QtWidgets.QLabel).text(), canvas.figure.axes[0]))
@@ -329,7 +328,7 @@ def test_the_action_shows_the_observations_drift_and_adds_the_window_without_it(
     qtbot.waitUntil(lambda: len(shown) == 1, timeout=60000)
     assert list(collection) == [raster]  # Cancel
     tree._actions[DRIFT].trigger()
-    qtbot.waitUntil(lambda: len(collection) == 2 and not iris._RUNNING, timeout=60000)
+    qtbot.waitUntil(lambda: len(collection) == 2 and not analysis.RUNNING, timeout=60000)
     corrected = collection[-1]
     assert corrected.label == f"{raster.label} drift corrected"
     added = assert_irispys_drift_removed(corrected, drift_paths, "Si IV 1394")
@@ -410,7 +409,7 @@ def test_no_drift_is_said_and_other_data_refused(app, qtbot, monkeypatch, drift_
         refused(tree._actions[DRIFT])
     tree.ui.layerTree.set_selected_layers([raster])
     tree._actions[DRIFT].trigger()
-    qtbot.waitUntil(lambda: len(shown) == 4 and not iris._RUNNING, timeout=60000)
+    qtbot.waitUntil(lambda: len(shown) == 4 and not analysis.RUNNING, timeout=60000)
     title = "Could not measure the wavelength drift\n"
     assert shown[:3] == [
         f"{title}{corrected.label} has its wavelength drift corrected already.",

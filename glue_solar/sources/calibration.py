@@ -24,7 +24,7 @@ from glue_solar import describe
 from glue_solar.actions import layer_action
 from glue_solar.coordinates import WCS_LOCK
 from glue_solar.sources import analysis
-from glue_solar.sources.loaders.iris import _add_exposure, _add_time, _BroadcastComponent, _dataset, _irispy_meta
+from glue_solar.sources.loaders.iris import _add_exposure, _add_time, _BroadcastComponent, _dataset
 from glue_solar.sources.loaders.lazy import at_ceiling
 from glue_solar.sources.loaders.scan import strip_pooch
 
@@ -178,7 +178,7 @@ def radiometric_calibration(data):
     cid = data.main_components[0]
     label = f"{cid.label} radiance"
     rate, unit = data.id[f"{cid.label} DN / s"], analysis.unit(data)
-    meta = _irispy_meta(data, (0,) * (data.ndim - 3))  # its DATE_OBS, a stack's first scan's
+    meta = analysis.irispy_meta(data, (0,) * (data.ndim - 3))  # its DATE_OBS, a stack's first scan's
     factor = calculate_dn_to_radiance_factor(  # of 1 DN / s
         response=get_response(meta.date_start),
         wavelength=describe.wavelengths(data)[0] * u.AA,  # a bin's at its middle, its pixels' mean

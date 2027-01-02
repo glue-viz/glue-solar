@@ -76,6 +76,7 @@ from glue_solar.quicklook import (
 )
 from glue_solar.regrid import north_up_iris, regrid_on_time
 from glue_solar.sources import analysis
+from glue_solar.sources.analysis import RUNNING
 from glue_solar.sources.iris import export_ecsv, link_iris, shift_pointing_iris
 from glue_solar.sources.loaders.iris import _RUNNING, image_data, raster_data
 from glue_solar.sources.moments import line_moments
@@ -5021,7 +5022,7 @@ def test_frames_and_movies_save_what_save_plot_saves(bare_app, qtbot, monkeypatc
 
 def saved():
     """Whether 'Save frames or movie…' has drawn its frames and encoded its movie."""
-    return not _SAVING and not _RUNNING
+    return not _SAVING and not _RUNNING and not RUNNING
 
 
 def test_frames_and_movies_save_while_glue_runs(bare_app, qtbot, monkeypatch, tmp_path, irispy_test_files):
@@ -6819,7 +6820,7 @@ def test_an_analysis_opens_its_maps_in_the_tab_it_was_started_from(bare_app, qtb
 
     run()
     viewers["map"].toolbar.active_tool = "select:rectangle"
-    qtbot.waitUntil(lambda: not _RUNNING)
+    qtbot.waitUntil(lambda: not _RUNNING and not RUNNING)
     assert [viewer.state.layers[0].attribute.label for viewer in results(started)] == ["intensity", "velocity"]
     assert results(shown) == []
     # the tab shown is left as it was, its tool on, and the maps have the point of their own tab
@@ -6829,7 +6830,7 @@ def test_an_analysis_opens_its_maps_in_the_tab_it_was_started_from(bare_app, qtb
         assert {layer.layer.group for layer in viewer.state.layers if getattr(layer.layer, "group", None)} == {theirs}
     run()
     bare_app.close_tab(tabs.indexOf(started), warn=False)
-    qtbot.waitUntil(lambda: not _RUNNING)
+    qtbot.waitUntil(lambda: not _RUNNING and not RUNNING)
     assert len(results(shown)) == 2
 
 
