@@ -37,7 +37,7 @@ dependencies = [
   "scipy>=1.18.1",
   "sunpy[map,net]>=8.0.2",
   # irispy main at a commit glue-solar is tested with, until irispy releases it
-  "irispy-lmsal @ git+https://github.com/LM-SAL/irispy.git@4c255006cfe59114680f4eff87d95e62895c8dd7",
+  "irispy-lmsal @ git+https://github.com/LM-SAL/irispy.git@85dcbf7d2d23c9eb97084a93ca313cde337ad239",
 ]
 dynamic = ["version"]
 keywords = ["solar physics", "solar", "science", "sun", "visualization", "coordinates", "glueviz"]
