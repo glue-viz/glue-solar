@@ -21,14 +21,16 @@ LICENSES AND SOURCE
 
 glue-solar is under the BSD 3-Clause license. The app holds PyQt6, which is under the GNU General Public License
 version 3, so the app as a whole is passed on under that license: you may share it further on the same terms.
-It also holds Qt (LGPL version 3) and FFmpeg (LGPL version 2.1 or later, built without its GPL parts), as separate
-libraries that you may replace.
+It also holds Qt (LGPL version 3) and FFmpeg (LGPL version 3 or later, built without its GPL parts), as separate
+libraries that you may replace, and GNU readline (GPL version 3), which Python uses.
 
-The version and license of each Python package are in the app, in Contents/Resources/<package>.dist-info. The version
-of glue-solar ends in the commit it was built from. The sources:
+The version and license of each Python package are in the app, in Contents/Resources/<package>.dist-info, and the
+licenses of Python, FFmpeg and the libraries they use in Contents/Resources/licenses. The version of glue-solar ends in
+the commit it was built from. The sources:
 
 glue-solar   https://github.com/glue-viz/glue-solar, with the build in packaging/macos
 PyQt6        https://pypi.org/project/PyQt6
 Qt           https://download.qt.io/official_releases/qt
 FFmpeg       https://ffmpeg.org/download.html, built by https://github.com/conda-forge/ffmpeg-feedstock
-the others   https://pypi.org, by their names
+Packages     https://pypi.org, the other Python packages by their names
+Libraries    https://conda-forge.org/packages, Python and those in Contents/Resources/licenses by their names
